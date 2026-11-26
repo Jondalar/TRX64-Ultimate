@@ -20,8 +20,10 @@
 // RISC-V, REU/JTAG port, drive and cart_fill at full load. Then the still
 // slot STILL_STATUS names is compared with the VIC pattern.
 // U23, the A/V port's copy, on the synthetic VIC's raster as av_out drives it (6569, tv_hc = dot x 4 + clock): every
-// pixel of every frame against the buffer's source pixel at floor(j W / 1440), floor(k H / 270) (key: off), its global
-// alpha, nothing outside the layer; a line shown fully or not at all, and none missing outside the hog.
+// pixel of every frame against the average of the buffer's source pixels at floor(j W / clocks) on lines
+// m = floor(k H / L) and m + 1 (L = H / 2 lines centred on line 157, 2 clocks a pixel up to 1440 centred on clock 1168;
+// a key pixel of the pair leaves the other, two keys: off), its global alpha, nothing outside the layer; a line shown
+// fully or not at all, and none missing outside the hog.
 `timescale 1ps/1ps
 module tb;
     reg cpu_clk = 0, ui_clk = 0, pix_clk = 0, vclk = 0;
@@ -247,8 +249,9 @@ module tb;
     integer    tx_w = 960, tx_h = 540, tx_ga = 255, tx_id = 0, tv_i;
     integer    hh [0:4], tt [0:4];
     integer    tv_frames = 0, tv_lines = 0, tv_late = 0, tv_err = 0, tv_shown = 0;
-    integer    t_match = 0, t_miss = 0, t_bad = 0, tx_j, tx_k;
-    reg [15:0] tx_e;
+    integer    t_match = 0, t_miss = 0, t_bad = 0, tx_j, tx_k, tx_lv, tx_t0, tx_hs, tx_xs, tx_m, tx_m2, tx_i;
+    reg [15:0] tx_e, tx_a, tx_b;
+    reg        tx_ka, tx_kb;
     reg [8:0]  tl_prev = 9'd0;
     initial for (tv_i = 0; tv_i < 5; tv_i = tv_i + 1) begin hh[tv_i] = 0; tt[tv_i] = 0; end
     always @(negedge vclk) begin
@@ -257,13 +260,22 @@ module tb;
         if (tv_tl == 9'd0 && tl_prev != 9'd0) begin
             tv_frames = tv_frames + 1;
             tx_en = nx_en; tx_w = nx_w; tx_h = nx_h; tx_ga = nx_ga; tx_id = nx_id; tx_ken = nx_ken;
+            tx_lv = (tx_h / 2 > 288) ? 288 : (tx_h / 2 == 0 ? 1 : tx_h / 2);
+            tx_t0 = 157 - tx_lv / 2;
+            tx_hs = (2 * tx_w > 1440) ? 1440 : 2 * tx_w;
+            tx_xs = 1168 - tx_hs / 2;
         end
         tl_prev = tv_tl;
         if (hog) tx_hog_cur = 1;
-        if (tx_en && hh[4] >= 448 && hh[4] < 448 + 1440 && tt[4] >= 15 && tt[4] < 15 + 270) begin
-            tx_j = hh[4] - 448; tx_k = tt[4] - 15;
-            tx_e = fbpix(tx_id, tx_j * tx_w / 1440, tx_k * tx_h / 270);
-            tx_e_on = !(tx_ken && tx_e == KEY);
+        if (tx_en && hh[4] >= tx_xs && hh[4] < tx_xs + tx_hs && tt[4] >= tx_t0 && tt[4] < tx_t0 + tx_lv) begin
+            tx_j = hh[4] - tx_xs; tx_k = tt[4] - tx_t0;
+            tx_i = tx_j * tx_w / tx_hs; tx_m = tx_k * tx_h / tx_lv; tx_m2 = (tx_m + 1 < tx_h) ? tx_m + 1 : tx_m;
+            tx_a = fbpix(tx_id, tx_i, tx_m); tx_b = fbpix(tx_id, tx_i, tx_m2);
+            tx_ka = tx_ken && tx_a == KEY; tx_kb = tx_ken && tx_b == KEY;
+            tx_e = tx_ka ? tx_b : tx_kb ? tx_a :
+                   {5'(({1'b0, tx_a[15:11]} + {1'b0, tx_b[15:11]}) >> 1), 6'(({1'b0, tx_a[10:5]} + {1'b0, tx_b[10:5]}) >> 1),
+                    5'(({1'b0, tx_a[4:0]} + {1'b0, tx_b[4:0]}) >> 1)};
+            tx_e_on = !(tx_ka && tx_kb);
             if (tv_on) begin
                 if (tx_e_on && tv_fg == tx_e && tv_ga == tx_ga + (tx_ga >= 128)) t_match = t_match + 1;
                 else begin
@@ -287,13 +299,13 @@ module tb;
             if (t_bad) tv_err = tv_err + 1;
             if (t_match && t_miss) begin
                 tv_err = tv_err + 1;
-                $display("FAIL A/V line %0d shown in part: %0d shown, %0d not", tt[4] - 15, t_match, t_miss);
+                $display("FAIL A/V line %0d shown in part: %0d shown, %0d not", tt[4] - tx_t0, t_match, t_miss);
             end
             if (t_miss && !t_match) begin
                 tv_late = tv_late + 1;
                 if (!tx_hog_cur && !tx_hog_prev) begin
                     tv_err = tv_err + 1;
-                    $display("FAIL A/V line %0d missing (frame %0d of the raster)", tt[4] - 15, tv_frames);
+                    $display("FAIL A/V line %0d missing (frame %0d of the raster)", tt[4] - tx_t0, tv_frames);
                 end
             end
             if (t_match) tv_lines = tv_lines + 1;

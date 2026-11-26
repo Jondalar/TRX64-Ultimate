@@ -28,8 +28,10 @@ the video standards, not measured and iterated (Alex: "Einfach mal machen. Und d
   the VIC's picture is black while the machine is halted, as on HDMI.
 - **Menu (Alex 2026-11-26: everything the monitor shows, on the TV too, with the analogue settings; no still):** the app's menu is the
   pixel layer (`pix_layer.v`, RGB565 in DDR2, the base's LVGL canvas 960 x 540). `pix_layer` reads its lines a second time for the TV
-  (own two-line buffer, the same DDR2 client, HDMI's line first when both wait) on av_out's raster: W x H spread over 1440 clocks from
-  clock 448 (6569 raster) / 480 (6567R8) and over 270 lines from line 15 / 240 lines from line 6 after the vertical sync, nearest pixel;
+  (own buffers for a pair of lines, the same DDR2 client, HDMI's line first when both wait) on av_out's raster, halved (Alex 2026-11-26:
+  the 576p / 480p canvas at half; T265 D10 "A": two lines averaged): H / 2 lines (at most 288 / 240), each the average of two source
+  lines, centred on line 157 (6569 raster) / 132 (6567R8) after the vertical sync; 2 clocks a source pixel (at most 1440; 960 wide: 1.5),
+  centred on clock 1168 / 1200. HDMI at 576p (720 x 576 canvas) gives 288 x 360 on PAL, 480p (640 x 480) 240 x 320 on NTSC;
   PX_CTRL, PX_SIZE, PX_STRIDE, PX_GALPHA, PX_KEY, PX_FRONT / PX_BACK as on HDMI (a flip at the TV frame start), scale and position HDMI's.
   `av_out` lays it over the picture as HDMI does (key transparent, bg + a (fg - bg) / 256), then encodes RGB or Y/C.
   overlay.v and c64_text.v stay HDMI only: trx64u's app does not use them.
@@ -51,4 +53,8 @@ the video standards, not measured and iterated (Alex: "Einfach mal machen. Und d
   `cor_pack.py check`.
 - Board 2026-11-26: SCART RGB on Alex's Sony: C64 picture and colours good; the menu missing (HDMI only then): added since.
 - Benches `avout` and `pixlayer` extended for the layer (TV pixels against the buffer, the halt), not run before the build (Alex).
-- Open: the menu on the TV (board), NTSC, Y/C / composite on a CRT or monitor.
+- Board 2026-11-26, first menu build (`7d896cc9`: 960 x 540 to 270 lines, every second line, from line 15): the menu on the Sony,
+  about 10 lines too high (top row cut, black below), text not readable. Changed to the halving above.
+- Open: the halved menu on the board (HDMI at 576p), NTSC, Y/C / composite on a CRT or monitor; a setting "Primary out: HDMI /
+  Analog" that picks the 576p / 480p canvas for the TV whatever the HDMI mode is (the canvas is the base's, `video.cc`
+  `menu_canvas_of`: MultiCore, after Alex has seen the core's part).
