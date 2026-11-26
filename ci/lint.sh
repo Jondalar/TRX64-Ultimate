@@ -21,7 +21,7 @@
 #  - ci/sims.txt: every bench's script exists
 # core:trx64u:
 #  - software/trx64u (U18): the pinned SDK's reverse lint (rtl_check.py lint-src) on our libraries' sources and uci/; the SDK from SDK_FETCH
-#    (fetch_sdk.sh: --download, the default, our Gitea registry; --release, the builds repository, GitHub's runners)
+#    (fetch_sdk.sh: --release, the default, MultiCore's release in the builds repository; --download, our Gitea registry, for a pin with sdk_package)
 #  - c64_basic's TOML A against designs/c64_basic (the same SDK's rtl_check.py check)
 set -uo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
@@ -135,7 +135,7 @@ if group_has core:trx64u; then
 check "reverse lint (software/trx64u)" bash -c '
   T="$PWD/software/trx64u"
   [ -f "$T/sdk.pin" ] || exit 0
-  GITEA_URL="${GITEA_URL:-${GITHUB_SERVER_URL:-}}" sh "$T/fetch_sdk.sh" "${SDK_FETCH:---download}" >/tmp/lint-sdk.log 2>&1 || { cat /tmp/lint-sdk.log; exit 1; }
+  GITEA_URL="${GITEA_URL:-${GITHUB_SERVER_URL:-}}" sh "$T/fetch_sdk.sh" "${SDK_FETCH:---release}" >/tmp/lint-sdk.log 2>&1 || { cat /tmp/lint-sdk.log; exit 1; }
   S="$T/.sdk/trx64-sdk-$(sed -n "s/^sdk_version=//p" "$T/sdk.pin")"
   cd "$T" && python3 -I "$S/tools/rtl_check.py" lint-src base ring monitor uci --toml-a gateware/c64_basic.toml --maps "$S/maps" \
       --allow trx_sha256.c:0x106aa070u'

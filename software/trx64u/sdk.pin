@@ -6,7 +6,8 @@
 # lib_slot), only those of the libraries they `needs`; register functions have C linkage; CoreDialogs (coredlg.h). Its rtl_check.py has
 # MultiCore's round 4 (rule C, "a decoded constant-0 arm counts as a read", is gone), which ci/lint.sh runs as `check` on c64_basic's TOML A.
 # A library or sub-app built against 0.5.x does not load on it (ABI major 4).
-# fetch_sdk.sh --release takes the tarball there and checks it against the SHA-256 GitHub lists and the release's SHA256SUMS. There is no copy in
+# fetch_sdk.sh --release takes the tarball there (GitHub's runners and Gitea's CI alike, ci/cor.sh and ci/lint.sh) and checks it against the SHA-256
+# GitHub lists and the release's SHA256SUMS. There is no copy in
 # our Gitea registry (U20: Gitea is the archive; a registry upload is Alex's), so the pin names no sdk_package and --download refuses.
 # build.sh checks the unpacked VERSION against source_commit and the hashes below. The SDK ships no app image (since 0.4.0): the app is linked
 # here from the base archive (pack_cor.sh), and base_archive_sha256 is the hash of its lib/libtrxbase.a as VERSION names it.

@@ -1439,3 +1439,18 @@ Nothing decided yet.
     187 properties agree. The same tool on the TOML A of `integration` (still with `command_start`) gives the one finding MultiCore reported.
     The check takes about 2.5 minutes; the lint leg about 2 min 40 s locally.
   - Not yet: the pipeline run of this branch, the board test (S2).
+- **2026-11-26: Gitea's CI fetches the SDK from MultiCore's release.** MultiCore's package refuses our pinned `trx64u.cor` (`u18-82fe1b90`,
+  SDK 0.4.6: `cor_pack: libs: version 1 holds library files (.u2a); base 4.0 loads no library file`); the local build of `u18-base4` passes
+  their `tools/cor_pack.py check`. Their pin wants a build of our Gitea registry, so the Gitea pipeline runs on `u18-base4` (by hand, Alex).
+  `ci/cor.sh` took the SDK with `fetch_sdk.sh --download`, which refuses a pin without `sdk_package`, and the 0.6.0 pin has none (no
+  registry copy). Alex: take it from MultiCore's release. `ci/cor.sh` now runs `--release`, and `ci/lint.sh`'s default is `--release`
+  (GitHub's matrix already set it); `--download` stays for a pin that names a package. Measured first: `tools/builds.sh fetch` of
+  `sdk-0.6.0-b3f13bfc` in `u64-build-env:ci` on the runner's host gives the pinned sha256. The later 0.6.0 releases (`02e28716`,
+  `75a5e93e`) differ in the tarball's library bytes but not in `base/` (git diff `b3f13bfc..02e28716`: CI and release scripts only); the pin
+  stays.
+  - Open (MultiCore's base): F7 does not offer TREX CRT on trx64u. Base 4.0 offers a `cart_port` app only when the bundle's record 6 has the
+    TOML A block `c64cart` (`run.cc:784`, `descrec_block(*bundle.desc, "c64cart")`); trx64u's TOML A is linked into the app (D31), its
+    record 6 is menu and desc, and descrec refuses TOML A mixed into it. The same test sets the c64cart library's port (`c64cart_exports.cc`
+    `g_port`): on trx64u `ram_size` is 0, `ram_read` gives zeros, `ram_write`, `eeprom_get` and `eeprom_put` do nothing, so Timewarp keeps no
+    cartridge RAM and no GMod2 EEPROM; `cart_run` is not gated. In 0.5.2 both asked `appsvc_c64()`. On the board (2026-11-26, Alex): the
+    `.u2a` is installed under `cores/trx64u/apps/`, F7 does not list it.

@@ -102,7 +102,8 @@ the online search is ours (U20 D22: `apps/online`, linked against this SDK's `on
 
 ## Packing trx64u.cor
 
-1. The SDK: `./fetch_sdk.sh --release` takes the pinned tarball from MultiCore's SDK release (`sdk.pin` `sdk_release`, U20 D11),
+1. The SDK: `./fetch_sdk.sh --release` takes the pinned tarball from MultiCore's SDK release (`sdk.pin` `sdk_release`, U20 D11; the CI of
+   GitHub and of Gitea both fetch it so),
    `./fetch_sdk.sh --download` from our Gitea registry when `sdk.pin` names an `sdk_package` (TREX generic `trx64-sdk/<version>-<commit8>`; the
    0.6.0 pin names none: there is no registry copy of it, and the script says so), `./fetch_sdk.sh <tarball>` a local file
    (MultiCore's `.ci/sdk/` holds them). A new pin: fetch the SDK of a MultiCore release, put its sha256 and hashes into `sdk.pin`, and compare
