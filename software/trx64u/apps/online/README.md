@@ -7,7 +7,7 @@ D22); Alex Damhuis' code in both repositories. MultiCore's `PROVENANCE.md` (rows
 GPL-3.0-or-later; the host name, the URLs, the headers of a request (`Client-Id`, `User-Agent`, `Connection: close`) and the URL encoding follow Gideon's
 `software/network/assembly.cc` and `components/pattern.cc` (`url_encode`), the Assembly64 query is built the way his `software/userinterface/assembly_search.cc`
 builds it; none of his client (BSD sockets, `HttpRequest`, the server library's body parser, `json.h`) is copied. U21 rewrote `online_search.cc` and `app.toml`
-on SDK 0.5.0 (now 0.5.2) and added the Beyond64 client (its public JSON API, https://beyond64.org/#help/json-api); MultiCore's copy is no longer the reference.
+on SDK 0.5.0 (now 0.6.0, base 4.0, linked into the app) and added the Beyond64 client (its public JSON API, https://beyond64.org/#help/json-api); MultiCore's copy is no longer the reference.
 
 The parts. `online_lib.cc` is `online_register`, the library's entry (TOML B `register`): it registers the operations `online.*` and the state values of the
 form and the results (`online_search.cc`) and exports the table "online" (`online_api.h` of the SDK, major 1; TOML B `exports`), which the base's file manager

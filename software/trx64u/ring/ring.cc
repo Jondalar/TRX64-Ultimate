@@ -284,7 +284,7 @@ static void ep_anchor(void)
 // hw there. Called with the machine stopped, before the log is put on again with a flush.
 static void ep_push(uint64_t tc_start, uint32_t hw)
 {
-    if (!(trx_io_caps() & DRV_ident_caps_debug_MASK) || !ep_n) {
+    if (!(ring_io_caps() & DRV_ident_caps_debug_MASK) || !ep_n) {
         return;
     }
     Epoch &c = ep[ep_n - 1];
@@ -462,7 +462,7 @@ static void parse_locked(void)
 
 static void rebase_cycles(TrxFrame &e, uint32_t c24)
 {
-    if (!(trx_io_caps() & DRV_ident_caps_debug_MASK)) {
+    if (!(ring_io_caps() & DRV_ident_caps_debug_MASK)) {
         return;
     }
     e.c24 = c24 & 0xFFFFFF;
@@ -481,7 +481,7 @@ static void rebase_cycles(TrxFrame &e, uint32_t c24)
 // back.
 static bool dbg_handover(void)
 {
-    if (!(trx_io_caps() & DRV_ident_caps_debug_MASK) || !(HW_RD(trx_debug_status) & DBG_ST_OWNER)) {
+    if (!(ring_io_caps() & DRV_ident_caps_debug_MASK) || !(HW_RD(trx_debug_status) & DBG_ST_OWNER)) {
         return false;
     }
     HW_WR(trx_gate_ctrl, GATE_FRZ);
@@ -1409,7 +1409,7 @@ static void scrub_ram(void *ctx)
 // the hardware matrix (KEYB_COL / KEYB_ROW) and the CIA stays the program's.
 static void scrub_keyboard_io(void)
 {
-    if (trx_io_slim()) {
+    if (ring_io_slim()) {
         return;
     }
     io_memonly(false);
@@ -3017,7 +3017,7 @@ const char *trx_ring_engine_init(void)
     }
     tried = true;
     const SvcSync *sync = g_ring_api->sync;
-    if (!(trx_io_caps() & DRV_ident_caps_engine_MASK) || !g_ring_api->io || !sync) {
+    if (!(ring_io_caps() & DRV_ident_caps_engine_MASK) || !g_ring_api->io || !sync) {
         return NULL;
     }
     f4_after_blocks = !(HW_RD(ident_caps2) & DRV_ident_caps2_f4_after_f3_MASK);

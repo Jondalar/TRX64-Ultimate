@@ -247,16 +247,16 @@ void r_copy(char *out, int outlen, const char *s, size_t n)
 }
 
 // ---- the registers ---------------------------------------------------------------------------------------------------------------------------------
-uint8_t trx_io_caps(void)
+uint8_t ring_io_caps(void)
 {
     return HW_RD(ident_caps);
 }
 
-bool trx_io_slim(void)
+bool ring_io_slim(void)
 {
     static int slim = -1;                           // not looked yet
     if (slim < 0 && g_ring_api->io) {
-        slim = (trx_io_caps() & DRV_ident_caps_video_MASK) &&
+        slim = (ring_io_caps() & DRV_ident_caps_video_MASK) &&
                ((HW_RD(trx_text_ctrl) & DRV_trx_text_ctrl_version_MASK) >> DRV_trx_text_ctrl_version_SHIFT) >= 2;
     }
     return slim > 0;

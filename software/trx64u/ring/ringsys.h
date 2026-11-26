@@ -72,9 +72,10 @@ static inline uint32_t hw_rd32(uint32_t addr) { return g_ring_api->io ? *DRV_PTR
 // The offset of a property in its block, for the io group's calls that take one (cart_rd, cart_wr).
 #define DRV_OFF(b, p) ((uint32_t)(DRV_##b##_##p##_ADDR - DRV_##b##_ADDR))
 
-uint8_t trx_io_caps(void);                     // ident.caps, 0 before the hand-over
+// ring_ names: the base archive has its own trx_io_caps and trx_io_slim (trx_io.o), linked into the same app since base 4.0.
+uint8_t ring_io_caps(void);                     // ident.caps, 0 before the hand-over
 // The slim core: the text layer's version (trx_text.ctrl b31:24) reads 2 or more; false without the video layers (ident.caps video).
-bool trx_io_slim(void);
+bool ring_io_slim(void);
 
 // The ITU capability bits of board.fpga_caps (the firmware's itu.h CAPAB_*; a library keeps its own, api.md 4.16.2.1).
 #define CAPAB_COMMAND_INTF 0x00040000u

@@ -30,14 +30,14 @@ TREX CRT is an asset of the `fw-<branch>-<sha8>` pre-release beside `trx64u.cor`
 
 ## State
 
-Base 4.0 (MultiCore T239.3 P2-6, D57, D58; our P2-5, one joint cut, 2026-11-26): the sources are written against MultiCore's draft of the base 4.0
-headers (`t239.3-p26`) and compile against them (each source of the four libraries, `uci/trxuci_exports.cc` and TREX CRT, `-fsyntax-only`, 2026-11-26);
-`app/toml_b.toml` passes the SDK's `libtab.py` of that branch (register order ring, trx64u, monitor, online). Not linked, packed or run yet: that waits
-for the SDK that carries P2-6 (`sdk.pin` still names 0.5.2, which this tree no longer builds against). What changed: the C64's memory through the io
+Base 4.0 (MultiCore T239.3 P2-6, D57, D58; our P2-5, one joint cut, 2026-11-26): built on MultiCore's SDK 0.6.0 (base 4.0, the release
+`sdk-0.6.0-b3f13bfc`): the app links with our four libraries and TREX CRT, the symbol check passes, `trx64u.cor` packs with its ops and heap checks,
+and `--emu` runs it in ue2emu 0.7.4 (BASIC READY, the 414 lines of `base/ops_trx64u.txt`, none missing either way; U18 §5). What changed: the C64's memory through the io
 group (`io->ram_read`, `ram_write`; `api->c64` is gone), the cartridge mode through `cart_regs.mode`, the port's pins through the TOML A block
 `u64_sys` (`cart_detect`), the monitor's port through `net->announce`, the debug block's hold in the monitor library (the TOML A's `trx_dbg_run.owner`,
 `trx_debug.cmd`, `dbg_ctrl`, `watch_ctrl`, `drv_cmp`), the exports reached at the slots of the link (`lib_slot`, `libslots.h`; `lib->find` is gone),
-each library's entry `<name>_register` and its own `g_api` name, the library's C calls from the app's C library (`base/libc_extra.c` is gone), and
+each library's entry `<name>_register` and its own `g_api` name, the ring's `ring_io_caps` and `ring_io_slim` (the base archive has its own
+`trx_io_caps` and `trx_io_slim` in the same link), the library's C calls from the app's C library (`base/libc_extra.c` is gone), and
 `portdiag.cc` out of the TOML B (T260).
 
 Before base 4.0: the three libraries and the two sub-apps built on MultiCore's SDK 0.5.2 (base 3.6, the release `sdk-0.5.2-05fee8c7`, U21): every link
@@ -48,14 +48,14 @@ TOML, and `base/desc.toml`, the API TOML) compiles into record 6. The SDK ships 
 `app/toml_b.toml` (TOML B), runs the SDK's symbol check over it and packs `trx64u.cor` with the heap of word 0 (U18 §5
 has the figures and what is open). The ring library's Timewarp picture (U18 T-3) needs SDK 0.4.3 or later
 (`api->overlay->frame`, `still_palette`), and 0.4.5 for its bar on the smaller canvases (`canvas()`) and as the only
-bar (the base draws none since 0.4.5); the pin is 0.5.2 (U21 §7; 0.5.1, 0.5.0 and 0.4.6 before, U18 §5).
+bar (the base draws none since 0.4.5); the pin is 0.6.0 (base 4.0; 0.5.2, 0.5.1, 0.5.0 (U21 §7) and 0.4.6 before, U18 §5).
 `pack_cor.sh --emu` runs the packed `trx64u.cor` in ue2emu 0.7.4 on the Mac: BASIC READY from the started core, and what
 the app registers equals `base/ops_trx64u.txt` (2026-11-24, U18 §5 step 2b; on 0.4.6 too, and the UCI answers the DOS target from our own server,
 U18 §5). Earlier runs: ue2emu on MultiCore's shared
 3.3 image and the board (2026-11-23, U18 §5). With the submodule empty and the SID player gone (U20 A2, A3, 2026-11-24) the
 build, the pack and `--emu` pass the same way: 388 lines, none missing either way. On 0.5.0 (2026-11-25, U21 §7) the list is 384 lines: the base has
 no group "look" any more (MultiCore T239.3 D56), so `base.overlay`, `base.scheme`, `base.squeeze` and `base.nav` are gone. With the reworked online
-search (U21, 2026-11-25: 8 operations and 75 states of `online.*`) it is 412 lines (198 operations, 214 states), none missing either way; on 0.5.1 (2026-11-25) the same 412; on 0.5.2 414 (`online.file`, `online.files`).
+search (U21, 2026-11-25: 8 operations and 75 states of `online.*`) it is 412 lines (198 operations, 214 states), none missing either way; on 0.5.1 (2026-11-25) the same 412; on 0.5.2 414 (`online.file`, `online.files`); on 0.6.0 (base 4.0, 2026-11-26) the same 414.
 
 The SID and music player is gone (Alex, U20 D6, A3): no `.sid`, `.mus` or `.str` file types, no operations `c64.sid_play`,
 `c64.sid_songs`, `c64.sid_valid`, `c64.sid_info` and `dma.sidcrt`, no settings group "SID player behavior" (its two settings were read
@@ -104,7 +104,7 @@ the online search is ours (U20 D22: `apps/online`, linked against this SDK's `on
 
 1. The SDK: `./fetch_sdk.sh --release` takes the pinned tarball from MultiCore's SDK release (`sdk.pin` `sdk_release`, U20 D11),
    `./fetch_sdk.sh --download` from our Gitea registry when `sdk.pin` names an `sdk_package` (TREX generic `trx64-sdk/<version>-<commit8>`; the
-   0.5.2 pin names none: there is no registry copy of it, and the script says so), `./fetch_sdk.sh <tarball>` a local file
+   0.6.0 pin names none: there is no registry copy of it, and the script says so), `./fetch_sdk.sh <tarball>` a local file
    (MultiCore's `.ci/sdk/` holds them). A new pin: fetch the SDK of a MultiCore release, put its sha256 and hashes into `sdk.pin`, and compare
    `app/toml_b.toml`'s entries of the shared libraries with the package's `libs/shared.toml`.
 2. The bitstream: `c64_basic.bit` of our CI package `<branch>-<commit8>`:

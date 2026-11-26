@@ -1170,13 +1170,13 @@ static bool drive_powered(void)
 
 bool trx_drive_present(void)
 {
-    return (trx_io_caps() & DRV_ident_caps_debug_MASK) && drive_powered();
+    return (ring_io_caps() & DRV_ident_caps_debug_MASK) && drive_powered();
 }
 
 const char *trx_drive_read(TrxDriveState *st, bool with_regs)
 {
     memset(st, 0, sizeof(*st));
-    if (!(trx_io_caps() & DRV_ident_caps_debug_MASK)) {
+    if (!(ring_io_caps() & DRV_ident_caps_debug_MASK)) {
         return "This bitstream has no debug page, so drive A cannot be read";
     }
     if (!drive_powered()) {
@@ -1268,7 +1268,7 @@ const char *trx_drive_read(TrxDriveState *st, bool with_regs)
 
 const char *trx_drive_write(const TrxDriveState *st)
 {
-    if (!(trx_io_caps() & DRV_ident_caps_debug_MASK)) {
+    if (!(ring_io_caps() & DRV_ident_caps_debug_MASK)) {
         return "This bitstream has no debug page, so drive A cannot be written";
     }
     if (!drive_powered()) {

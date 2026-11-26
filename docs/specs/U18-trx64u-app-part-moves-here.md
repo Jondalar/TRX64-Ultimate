@@ -1423,3 +1423,19 @@ Nothing decided yet.
   `c_cmd_if_command_buffer_addr` = 0 (command_if_pkg.vhd:33); declaring it "w" is refused by descrec (+4's write is irq_mask_set). So the
   property is gone and `uci/command_intf.cc` takes the command buffer at the RAM base. command_end, response_* and status_* stay "r" (nonzero
   constants prove the decode). descrec drivers, the uci sources against the p26 headers and `rtl_check lint-src` (the lint's allow) pass.
+- **2026-11-26: SDK 0.6.0 (base 4.0) pinned; `rtl_check check` in the lint.** MultiCore published P2-6 as the pre-release
+  `sdk-0.6.0-b3f13bfc` (t239.3 `b3f13bfc`, base API 4.0, ABI major 4; tarball sha256 checked against the release's SHA256SUMS). `sdk.pin`
+  names it; the shared libraries of `app/toml_b.toml` equal the package's `libs/shared.toml`, and our four register functions already have C
+  linkage (what 0.6.0's generated table declares).
+  - The link failed once: `ring/ringsys.cc` defined `trx_io_caps()` and `trx_io_slim()`, and so does the base archive (`trx_io.o`), linked into
+    the same app since base 4.0 (as a library file the ring had its own). The ring's are `ring_io_caps` and `ring_io_slim` now, unchanged.
+  - Then: the app links (text 1,505,060, data 334,964, bss 3,248,308 bytes), the symbol check passes, `trex_crt.u2a` (`needs base>=4.0`, image
+    80,132 bytes) builds, `trx64u.cor` packs (3,877,827 bytes) with cor_pack.py's `--ops` check and the heap check: heap 0x965BA0 = 9,853,856
+    bytes, the libraries keep 1,486,893 (ring), 8,366,963 left. The online search declares heap_peak 16 MiB (its old Makefile's budget), more
+    than that heap; cor_pack.py does not refuse it. `--emu` (ue2emu 0.7.4): BASIC READY 3.6 s after the start, the app registers the 414 lines
+    of `base/ops_trx64u.txt`, none missing either way. Bitstream: `fw-bit-c64u-0dce5fff4ef99009` (built from 81cbb483).
+  - `ci/lint.sh core:trx64u` runs `rtl_check.py check --design designs/c64_basic --toml-a software/trx64u/gateware/c64_basic.toml --maps <SDK>/maps`
+    (MultiCore's command, round 4 of the tool: rule C, "a decoded constant-0 arm counts as a read", is gone) on the pinned SDK: 40 blocks,
+    187 properties agree. The same tool on the TOML A of `integration` (still with `command_start`) gives the one finding MultiCore reported.
+    The check takes about 2.5 minutes; the lint leg about 2 min 40 s locally.
+  - Not yet: the pipeline run of this branch, the board test (S2).
