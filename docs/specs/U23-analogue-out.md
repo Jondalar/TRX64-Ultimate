@@ -1,6 +1,6 @@
 # U23 — Analogue picture on the A/V port of c64_basic (RGB, Y/C, composite)
 
-**Status:** built 2026-11-26 on branch `u18-avout` (from `u18-base4`); bench `avout` green; Vivado run and board test open.
+**Status:** built 2026-11-26 on branch `u18-avout` (from `u18-base4`); bench `avout` green; Gitea run 488 green (timing met); board test open.
 
 **Goal (Alex, 2026-11-23 and 2026-11-26):** the C64U's 9-pin DIN gives a picture for CRTs and SCART TVs, as Gideon's firmware does:
 RGB for SCART, or luma, chroma and composite. It follows the core (the VIC's own raster), and it is built to the known pinouts and
@@ -38,5 +38,7 @@ the video standards, not measured and iterated (Alex: "Einfach mal machen. Und d
 - Bench `avout` (iverilog, 2026-11-26): in each System Mode one frame RGB, one Y/C, a halt of three lines: line period, hsync width,
   12 equalising and 6 broad pulses per frame; RGB white 175, black 0, FB 1; luma white 250, black 75 / 88, sync tip 0, FB 0; chroma 128 on
   white, red's swing, burst swing about 72 codes (0.3 V p-p); composite = luma + chroma - 128; three hsyncs through the halt. PASS.
-- Open: the Vivado run (cost and timing: c64_basic is at 84.7 % LUT; the colour math is on DSPs, the sine ROM one block RAM), the board
-  test: SCART RGB on Alex's Sony (picture, colours, PAL and NTSC), then Y/C / composite on a CRT or monitor.
+- Gitea run 488 (2026-11-26, `4a833868`): every stage green; c64_basic WNS +0.031 ns in impl pass 1; 27,919 LUT (85.6 %, +311 against
+  `u18-base4`), 62 block RAM tiles (+1), 31 DSP (+7). `trx64u_4a833868.cor` of version `u18-avout-4a833868` passes MultiCore's
+  `cor_pack.py check`.
+- Open: the board test: SCART RGB on Alex's Sony (picture, colours, PAL and NTSC), then Y/C / composite on a CRT or monitor.
