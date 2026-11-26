@@ -14,7 +14,8 @@
 #include "drvtab.h"
 
 // TRX64-Ultimate: the block cmd_if of c64_basic's TOML A (../gateware/c64_basic.toml, MultiCore T239.3 D48), its properties named as command_if_pkg.vhd's
-// c_cif_io_*; the firmware's names stay. +4 and +5 are two properties each: command_start and command_end read, irq_mask_set and irq_mask_clear write.
+// c_cif_io_*; the firmware's names stay. +4 is irq_mask_set (write; its read, command_start, is the constant 0 and not in the TOML A: command_intf.cc takes
+// the command buffer at the RAM base), +5 is two properties: command_end read, irq_mask_clear write.
 #define CMD_IF_REG(p)          (*DRV_PTR(uint8_t, DRV_cmd_if_##p##_ADDR))
 #define CMD_IF_RAM_BASE        DRV_cmd_if_buffer_ADDR
 
@@ -24,7 +25,6 @@
 #define CMD_IF_SLOT_ENABLE     CMD_IF_REG(slot_enable)
 #define CMD_IF_HANDSHAKE_OUT   CMD_IF_REG(handshake_out)
 #define CMD_IF_STATUSBYTE      CMD_IF_REG(handshake_in)
-#define CMD_IF_COMMAND_START   CMD_IF_REG(command_start)
 #define CMD_IF_COMMAND_END     CMD_IF_REG(command_end)
 #define CMD_IF_RESPONSE_START  CMD_IF_REG(response_start)
 #define CMD_IF_RESPONSE_END    CMD_IF_REG(response_end)

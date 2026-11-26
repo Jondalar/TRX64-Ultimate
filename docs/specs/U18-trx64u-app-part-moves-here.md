@@ -1418,3 +1418,8 @@ Nothing decided yet.
   - Checked: every source of the four libraries, `uci/trxuci_exports.cc` and TREX CRT compiles against the p26 headers (`-fsyntax-only`
     in u64-build-env, with the generated `drvtab.h`, `libslots.h`, `setlists.h`, `twfont.h`); the TOML B passes p26's `libtab.py`. Not yet:
     the link, the pack, `--emu`, the golden, the pipeline: they wait for MultiCore's scratch SDK of P2-6.
+- **2026-11-26: `cmd_if.command_start` leaves the TOML A (MultiCore T239.3 P1-7, their call).** rtl_check no longer counts a read arm that
+  answers the constant 0: such a register cannot be told from an undecoded byte. command_start (+4 read, command_protocol.vhd:263-264) answers
+  `c_cmd_if_command_buffer_addr` = 0 (command_if_pkg.vhd:33); declaring it "w" is refused by descrec (+4's write is irq_mask_set). So the
+  property is gone and `uci/command_intf.cc` takes the command buffer at the RAM base. command_end, response_* and status_* stay "r" (nonzero
+  constants prove the decode). descrec drivers, the uci sources against the p26 headers and `rtl_check lint-src` (the lint's allow) pass.
