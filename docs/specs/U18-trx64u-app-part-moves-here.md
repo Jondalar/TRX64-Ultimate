@@ -1448,6 +1448,12 @@ Nothing decided yet.
   `sdk-0.6.0-b3f13bfc` in `u64-build-env:ci` on the runner's host gives the pinned sha256. The later 0.6.0 releases (`02e28716`,
   `75a5e93e`) differ in the tarball's library bytes but not in `base/` (git diff `b3f13bfc..02e28716`: CI and release scripts only); the pin
   stays.
+  - Run 486 failed in stage package: "stage bit-c64u left nothing". The Gitea workflows of this tree mount the cache as
+    `/srv/trx64-build/cache` (the public tree's name, U20 A8), and the builder's runner allowed only the other name of the same directory in
+    its `valid_volumes`, so it dropped the mount and each stage kept its hand-over in its own workspace. The runner allows both names now
+    (Alex, 2026-11-26; its config on the builder, not in this tree). Run 487: every stage green; `trx64u_17da41f3.cor` of version
+    `u18-base4-17da41f3` (3,877,830 bytes, sha256 `ee8e381250f245cd2ebb00535982c0f0ff75ae667f3e51135a19db0f849b5cb1`) passes MultiCore's `cor_pack.py check`; handed to
+    MultiCore for `release/imports/trx64u.pin`.
   - Open (MultiCore's base): F7 does not offer TREX CRT on trx64u. Base 4.0 offers a `cart_port` app only when the bundle's record 6 has the
     TOML A block `c64cart` (`run.cc:784`, `descrec_block(*bundle.desc, "c64cart")`); trx64u's TOML A is linked into the app (D31), its
     record 6 is menu and desc, and descrec refuses TOML A mixed into it. The same test sets the c64cart library's port (`c64cart_exports.cc`
