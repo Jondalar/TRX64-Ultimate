@@ -47,7 +47,7 @@ int cart_read(uint16_t addr, void *dst, int len);
 #define EF3_DIR_SIZE     (EF3_DIR_SIGN_LEN + (EF3_DIR_SLOTS + EF3_DIR_KERNALS) * EF3_NAME_LEN + 2) // + checksum word
 
 // ---- the two cores (T57) ----------------------------------------------------------------------------------
-// Gideon's bitstream: api->trx is NULL, the app does what it always did. Our bitstream (TRX2): the port's slot
+// Gideon's bitstream: the ID block reads 0, the app does what it always did. Our bitstream (TRX2): the port's slot
 // block at 0x101A7000 is there, the app asks for the registers it needs and leaves every other access as it was.
 enum { CORE_GIDEON = 0, CORE_TRX = 1 };
 extern int g_core;
@@ -64,7 +64,7 @@ extern bool g_cart_touched; // the app accessed cartridge I/O or ROM space durin
 #define SLOT_ST_WR_EN   0x00040000u // b18
 #define SLOT_ST_BLOCK   0x80000000u // b31: our slot block is there
 
-// Decides the core once, at the start (api->trx and the "TRX2" ID); the slot block is checked by the session
+// Decides the core once, at the start (the "TRX2" ID); the slot block is checked by the session
 void core_detect(void);
 static inline bool is_trx(void) { return g_core == CORE_TRX; }
 

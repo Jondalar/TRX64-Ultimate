@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-3.0-or-later
 # U20 B (MultiCore T239.1 D1, ci/prerelease.sh form): the last job of a push to main or a v* tag. Its pre-release in the builds repository (D10, D12) is
-# what MultiCore's runners take trx64u.cor and the two sub-apps from (D22, MultiCore T261 D7), each by its SHA-256 and size, unchanged:
+# what MultiCore's runners take trx64u.cor and its sub-app from (D22, MultiCore T261 D7), each by its SHA-256 and size, unchanged:
 #   trx64u.cor      the .cor the core lane packed (artifact deliver-trx64u), byte for byte
 #   trex_crt.u2a    the sub-app TREX CRT, the file the .cor carries in record 8 (apps/trex_crt.u2a)
-#   online.u2a      the online search, the library the .cor carries in record 7
-#                   (the core lane's step deliver checked both against the .cor; softboot is not ours to ship, D22)
+#                   (the core lane's step deliver checked it against the .cor; softboot is not ours to ship, D22; the online search is no file since
+#                   base 4.0, MultiCore T239.3 D58: it is linked into the app)
 #   manifest.json   source repository, commit, ref, the .cor's version, the bitstream entry and its release, the SDK it was linked from, and `files`:
-#                   SHA-256 and size of each of the three files above
+#                   SHA-256 and size of each of the two files above
 #   SHA256SUMS      the four files
 # No ELF, report or bitstream goes in: the bitstream release <prefix>bit-<entry> holds the bitstream and its reports.
 #
@@ -26,7 +26,7 @@ done
 D="$CI_DELIVER_IN"
 stage="${CI_STAGE:-$PWD/prerelease-stage}"
 die() { echo "prerelease: $*" >&2; exit 1; }
-ASSETS=(trx64u.cor trex_crt.u2a online.u2a)
+ASSETS=(trx64u.cor trex_crt.u2a)
 for f in "${ASSETS[@]}" deliver.json SHA256SUMS; do [ -s "$D/$f" ] || die "the artifact deliver-trx64u has no $f"; done
 for f in "${ASSETS[@]}"; do grep -q "  $f\$" "$D/SHA256SUMS" || die "the artifact's SHA256SUMS does not list $f"; done
 (cd "$D" && sha256sum -c --quiet SHA256SUMS) || die "the artifact's SHA256SUMS does not match its files"

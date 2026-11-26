@@ -1,9 +1,9 @@
 // The two tables the library exports (LibRecord::export_list, lib_ring.cc). "ring", major 1: the firmware's u2p_ring_api_t (TREX/1541ultimate:software/
-// app_loader/app_api.h) as the firmware lays it out and fills it (app_api_net.cc s_ring), nothing behind it; the monitor and trex_crt get it with
-// api->lib->find("ring", U2A3_VERSION(1, 0), &size). "ringsteps", major 1: the dumps in steps (ring_steps.h RingSteps), which the monitor gets with
-// api->lib->find("ringsteps", U2A3_VERSION(1, 0), &size). Each table has its size first and is only appended to within its major.
-// A file of its own: app_api.h and the SDK's svctab.h both define u2p_ring_status_t and the other record types, so the two never meet in one file.
-#include "app_api.h"
+// app_loader/app_api.h) as the firmware lays it out and fills it (app_api_net.cc s_ring), nothing behind it; the monitor gets it at its slot of the app's
+// link, lib_slot(LIBSLOT_ring, &size). "ringsteps", major 1: the dumps in steps (ring_steps.h RingSteps), which the monitor gets the same way
+// (LIBSLOT_ringsteps). Each table has its size first and is only appended to within its major.
+// A file of its own: it reads the firmware's app_api.h for the record types and no header of the SDK.
+#include "../fwabi/app_api.h"
 #include "ring_steps.h"
 #include "trx_ring.h"
 #include "trx_c64re.h"

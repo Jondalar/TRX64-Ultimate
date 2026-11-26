@@ -22,7 +22,7 @@ void monsrv_drop_client(void);
 
 // The methods of the monitor socket that change the machine's state (a restore of ring state or of a snapshot, a goto in the ring, the monitor's own
 // commands, media): while the core's UI service gates the network (the state net.gated) the socket has no confirmation token, so these are refused there
-// (gate_refused). Every restore, undump and goto of the method list in trxmon's rpc.c is in it.
+// (gate_refused). Every restore, undump and goto of the method list in trxmon's trxmon_rpc.c is in it.
 inline bool monsrv_gated(const char *m)
 {
     static const char *const gated[] = { "monitor/exec", "checkpoint/restore", "transport/goto", "mark/goto", "runtime/reverse_step", "ringbuffer/restore",

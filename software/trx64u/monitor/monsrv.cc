@@ -1,7 +1,7 @@
 // The RPC server of the monitor library (monsrv.h). PROVENANCE: the network half of trxmon's main.c (TREX/1541ultimate:apps/trxmon/src; Gideon
 // Zweijtzer's firmware with the TRX64 line's additions, GPL-3.0) as MultiCore's core application had it in monsrv.cc (TRX64U-MultiCore 3b8e2955), here over
 // the base's net table (api->net) as main.c is over the firmware's. Changed against main.c: no blocking wait (the library's poll calls monsrv_poll), the
-// holder's buffers come from api->mem while it is connected, the confirmation gate (gate_refused); the dispatch is trxmon's rpc.c unchanged (srv_send,
+// holder's buffers come from api->mem while it is connected, the confirmation gate (gate_refused); the dispatch is trxmon's trxmon_rpc.c unchanged (srv_send,
 // srv_broadcast, srv_cork, srv_holder_idle_ms).
 #include "libapi.h"
 #include "monsrv.h"
@@ -10,11 +10,11 @@
 #include <stddef.h>
 
 extern "C" {
-#include "trxmon/mlib.h"
-#include "trxmon/mjson.h"
-#include "trxmon/ws.h"
-#include "trxmon/rpc.h"
-#include "trxmon/mach.h"
+#include "../trxmon/mlib.h"
+#include "../trxmon/mjson.h"
+#include "../trxmon/ws.h"
+#include "../trxmon/rpc.h"
+#include "../trxmon/mach.h"
 }
 
 #define RPC_PORT      4312
@@ -29,7 +29,7 @@ extern "C" {
 #define SEND_SLOW_MS  1000u              // a holder that stopped reading fills the send buffer: the first send that took this long drops it
 #define CORK_MAX      3072
 #define NET_NONE      (-5)               // SvcNet recv: nothing waiting
-#define GATE_TOK      512                // rpc.c's MAX_TOK: what rpc_request can parse, the gate parses too
+#define GATE_TOK      512                // trxmon_rpc.c's MAX_TOK: what rpc_request can parse, the gate parses too
 
 namespace {
 
@@ -75,7 +75,7 @@ void log_line(const char *a, const char *b, uint32_t n, const char *c)
 // 0 bytes: closed by the peer; -1: nothing now; -2: error
 int net_recv(int h, void *buf, int len)
 {
-    int n = g_api->net->recv(h, buf, len);
+    int n = g_mon_api->net->recv(h, buf, len);
     if (n >= 0) {
         return n;
     }
@@ -85,15 +85,15 @@ int net_recv(int h, void *buf, int len)
 // All len bytes (the base's send waits while the send buffer drains), or -2
 int net_send(int h, const void *buf, int len)
 {
-    return g_api->net->send(h, buf, len) == len ? len : -2;
+    return g_mon_api->net->send(h, buf, len) == len ? len : -2;
 }
 
-void net_close(int h) { g_api->net->close(h); }
+void net_close(int h) { g_mon_api->net->close(h); }
 
 void net_peer(int h, char *out, int n)
 {
     out[0] = 0;
-    if (g_api->net->peer && g_api->net->peer(h, out, n) < 0) {
+    if (g_mon_api->net->peer && g_mon_api->net->peer(h, out, n) < 0) {
         out[0] = 0;
     }
 }
@@ -160,7 +160,7 @@ void send_frame(Client *c, int opcode, const void *p, int n)
 // net.gated) the methods of monsrv_gated() are refused with the reason. A core without the state is as before.
 bool gated(void)
 {
-    const char *v = g_api->ops && g_api->ops->state ? g_api->ops->state("net.gated", 0) : 0;
+    const char *v = g_mon_api->ops && g_mon_api->ops->state ? g_mon_api->ops->state("net.gated", 0) : 0;
     return v && v[0] && strcmp(v, "0") && strcmp(v, "no");
 }
 
@@ -169,7 +169,7 @@ bool gate_refused(Client *c)
     if (!gated()) {
         return false;
     }
-    jtok_t *t = (jtok_t *)g_api->mem->malloc(GATE_TOK * sizeof(jtok_t));
+    jtok_t *t = (jtok_t *)g_mon_api->mem->malloc(GATE_TOK * sizeof(jtok_t));
     if (!t) {                                              // the request cannot be read: refused, so nothing gated slips through
         static const char nomem[] = "{\"jsonrpc\":\"2.0\",\"id\":null,\"error\":{\"code\":-32001,\"message\":\"no memory to check the request against the "
                                     "confirmation gate\"}}";
@@ -179,7 +179,7 @@ bool gate_refused(Client *c)
     bool refused = false;
     int n = json_parse(c->msg, c->msglen, t, GATE_TOK);
     int mi = n > 0 && json_is(t, 0, JT_OBJ) ? json_get(c->msg, t, 0, "method") : -1;
-    char m[64];                                            // rpc.c's: a method rpc_request can read, the gate reads too
+    char m[64];                                            // trxmon_rpc.c's: a method rpc_request can read, the gate reads too
     if (mi >= 0 && json_str(c->msg, t, mi, m, sizeof(m)) >= 0 && monsrv_gated(m)) {
         refused = true;
         char em[110], eid[80], id[40];
@@ -208,7 +208,7 @@ bool gate_refused(Client *c)
             send_frame(c, WS_TEXT, b, s.len);
         }
     }
-    g_api->mem->free(t);
+    g_mon_api->mem->free(t);
     return refused;
 }
 
@@ -223,7 +223,7 @@ void drop_client(void)
     }
     C->h = -1;
     rpc_client_gone(0);
-    g_api->mem->free(C);
+    g_mon_api->mem->free(C);
     C = 0;
 }
 
@@ -440,12 +440,12 @@ void refuse_start(int h)
 // The base's accept gives the connection non-blocking and with TCP_NODELAY.
 void accept_one(void)
 {
-    int h = g_api->net->accept(s_listener);
+    int h = g_mon_api->net->accept(s_listener);
     if (h < 0) {
         return;
     }
     if (!C) {
-        C = (Client *)g_api->mem->malloc(sizeof(Client));
+        C = (Client *)g_mon_api->mem->malloc(sizeof(Client));
         if (C) {
             memset(C, 0, offsetof(Client, cork));
             C->h = h;
@@ -490,13 +490,13 @@ void srv_broadcast(const char *text, int len) { srv_send(0, text, len); }
 
 void monsrv_start(void)
 {
-    if (s_listener >= 0 || !g_api->net) {
+    if (s_listener >= 0 || !g_mon_api->net) {
         return;
     }
     for (int i = 0; i < MAX_REFUSE; i++) {
         X[i].h = -1;
     }
-    int s = g_api->net->listen(RPC_PORT, 2);
+    int s = g_mon_api->net->listen(RPC_PORT, 2);
     if (s < 0) {
         if (!s_taken) {                                          // said once, not at every try
             monlib_log("TCP port 4312 is taken: no RPC");
@@ -506,8 +506,8 @@ void monsrv_start(void)
     }
     s_taken = false;
     s_listener = s;
-    if (g_api->trx && g_api->trx->announce) {
-        g_api->trx->announce(RPC_PORT);                          // the port the ident service and GET /v1/info report as trx64.rpc
+    if (SVC_HAS(g_mon_api->net, announce)) {
+        g_mon_api->net->announce(RPC_PORT);                          // the port the ident service reports as trx64.rpc (svctab.h SvcNet::announce)
     }
     monlib_log("serving the TRX64 runtime contract on TCP 4312");
 }
@@ -574,8 +574,8 @@ void monsrv_stop(void)
         }
         net_close(s_listener);
         s_listener = -1;
-        if (g_api->trx && g_api->trx->announce) {
-            g_api->trx->announce(0);
+        if (SVC_HAS(g_mon_api->net, announce)) {
+            g_mon_api->net->announce(0);
         }
     }
 }

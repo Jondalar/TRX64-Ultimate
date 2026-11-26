@@ -2,7 +2,7 @@
 // ROM settings, the machine's own actions. The register sequences of the cartridge port are Gideon's (vendor/gideon/software/io/c64/c64.cc
 // ConfigureU64SystemBus and set_emulation_flags, GPL-3.0), the fast reset patch is his (c64.cc fastresetPatch).
 // U18: built as the trx64u library against the TRX64 SDK (base 3.3). The settings are read through the settings group
-// (setting.cc), the files through api->fs, the C64's memory window through api->c64, the registers through the driver table of c64_basic's TOML A
+// (setting.cc), the files through api->fs, the C64's memory window through the io group (io->ram_read, ram_write), the registers through the driver table of c64_basic's TOML A
 // (trx64u_lib.h), the running core's state, the REU's memory and the board through the 3.3 groups ctx, io and board (g_api->ctx, io, board), the cartridge port,
 // drive A, the command interface and the temp disk through the exports of the app's libraries (X_GET; the command interface's is our UCI library's, ../uci). lib_trx64u.cc lists the
 // operations and states of this file with their names and arguments.
@@ -142,7 +142,7 @@ static bool port_taken(void)
 
 int fx_io(CoreCtx *, const OpArgs &, OpOut &)
 {
-    g_ext_cart_seen = g_api->c64 && (g_api->c64->cart_detect() & 3) != 3;         // U64_CART_DETECT: GAME and EXROM both high = nothing in the port
+    g_ext_cart_seen = g_api->io && (HW_RD(u64_sys_cart_detect) & 3) != 3;         // CART_DETECT (TOML A u64_sys): GAME and EXROM both high = nothing in the port
     HW_WR(trx_slot_ctrl, DRV_trx_slot_ctrl_rom_wr_en_MASK);                          // T228 R20 29: CPU writes reach a real cartridge (TRX-Ultimate trx_cart.cc:364-406 keeps
                                                                                      // ROM_WR_EN set); one 32-bit write, which commits at byte 3 (a byte write of +0 alone never did)
     HW_WR(c64_bus_bridge, bus_mode_values[setting_ix("Bus Operation Mode", 0)]);

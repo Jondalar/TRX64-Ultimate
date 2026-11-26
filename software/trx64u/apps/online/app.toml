@@ -1,5 +1,6 @@
 # The menu record of the online search (U21; MultiCore T239.3 D12, L-3: the sub-app brings its own tabs). Nothing here is code: the operations and state values are the ones
-# online_search.cc registers (online.*). A core that carries online.u2a in its .cor gets both tabs; one that does not has neither.
+# online_search.cc registers (online.*). The library online of trx64u's TOML B names this file (`menu`, base 4.0: the library is linked into the app, cor_pack.py
+# compiles the record into record 7 of the .cor); a core whose app does not link the library has neither tab.
 #  - F3 "Online" (U21 D9: where the search was before): the form. Source first; then the fields of that source (a row of another source is hidden: `hide`); a choice opens
 #    a list of its values (`pick = "@state"`, api.md 6.19.3); Search at the foot (`mainfoot`), a job with its busy words (`busy`), greyed without a network (`when_state`);
 #    the side panel: the source and the last search.

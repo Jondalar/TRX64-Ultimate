@@ -7,6 +7,13 @@
 
 #include "cart_base.h"
 #include "trex_ui.h"
+#ifndef HOST_TEST
+#include "drvtab.h"         // the driver table of c64_basic's TOML A (the Makefile makes it): the debug block, the C64's bus and cartridge port registers
+#endif
+
+// The base's io group (base 4.0: api->c64 is gone, MultiCore T239.3 P2-6): the C64's memory window (ram_read, ram_write), the DMA mode (ram_memonly) and
+// the cartridge port's page (cart_wr). trex_main checks it before anything runs.
+#define IO (g_api->root->io)
 
 // Scratch buffer for one 8K bank read back from the bus
 static uint8_t s_bank_buf[0x2000];
@@ -19,6 +26,17 @@ int g_core = CORE_GIDEON;
 bool g_cart_touched;
 
 static bool s_bus_open;     // between cart_setup_bus and cart_restore_bus
+
+// The C64's memory window, one byte (the io group's base RAM window)
+static uint8_t c64_rd(uint16_t addr)
+{
+    uint8_t v = 0;
+    IO->ram_read(addr, &v, 1);
+    return v;
+}
+static void c64_wr(uint16_t addr, uint8_t v) { IO->ram_write(addr, &v, 1); }
+// C64_MODE, the cartridge page's byte 0 (TOML A cart_regs.mode)
+static void cart_mode(uint8_t m) { IO->cart_wr(DRV_cart_regs_mode_ADDR - DRV_cart_regs_ADDR, m); }
 static bool s_session_live; // the session is open (T104.3: one for the whole application, the three tools share it)
 static bool s_touch_on;     // the session is open: accesses count
 static bool s_wr_open;      // ROM_WR_EN is raised by slot_wr_open
@@ -32,8 +50,8 @@ extern void mock_trx_wr8(uint32_t off, uint8_t v);
 #define TRX_RD8(off)    mock_trx_rd8(off)
 #define TRX_WR8(off, v) mock_trx_wr8(off, v)
 #else
-#define TRX_RD8(off)    (g_api->trx->regs[off])
-#define TRX_WR8(off, v) (g_api->trx->regs[off] = (v))
+#define TRX_RD8(off)    (DRV_PTR(uint8_t, DRV_ident_ADDR)[off])
+#define TRX_WR8(off, v) (DRV_PTR(uint8_t, DRV_ident_ADDR)[off] = (v))
 #endif
 
 // 32-bit registers over the byte bus (ARCH-lean-state-access 10): a read takes byte 0 first, then 1-3; a write
@@ -55,13 +73,11 @@ static void trx_wr32(uint32_t off, uint32_t v)
     TRX_WR8(off + 3, (uint8_t)(v >> 24));
 }
 
-// api->trx is there only when the firmware found "TRX2" and the debug page; Gideon's block reads 0, and nothing
-// at 0x101A0000 is touched on his core
+// Our bitstream's ID block (TOML A ident) reads "TRX2"; Gideon's reads 0
 void core_detect(void)
 {
     g_core = CORE_GIDEON;
-    if (g_api->trx && g_api->trx->regs && g_api->trx->regs[0] == 'T' && g_api->trx->regs[1] == 'R' &&
-        g_api->trx->regs[2] == 'X' && g_api->trx->regs[3] == '2') {
+    if (TRX_RD8(0) == 'T' && TRX_RD8(1) == 'R' && TRX_RD8(2) == 'X' && TRX_RD8(3) == '2') {
         g_core = CORE_TRX;
     }
     LOG("[CartBase] core: %s\n", g_core == CORE_TRX ? "TRX64 Ultimate" : "Gideon");
@@ -201,10 +217,10 @@ bool cart_session_open(bool gideon_normal)
     if (!is_trx()) {
         cart_setup_bus();
         if (gideon_normal) {
-            g_api->c64->cart_mode(MODE_NORMAL); // Release cart GAME/EXROM pins (freeze sets Ultimax)
+            cart_mode(MODE_NORMAL);             // Release cart GAME/EXROM pins (freeze sets Ultimax)
             // The mode write only reaches the C64 bus with the next bus cycle; one
             // discarded read through the aperture is that cycle.
-            (void)g_api->c64->peek(0x8000);
+            (void)c64_rd(0x8000);
             LOG("[CartDumper] C64_MODE = MODE_NORMAL (was Ultimax from freeze)\n");
         }
         s_session_live = true;
@@ -245,8 +261,8 @@ bool cart_session_open(bool gideon_normal)
     }
 
     cart_setup_bus();
-    g_api->c64->cart_mode(MODE_NORMAL); // the freeze's Ultimax keeps ROML/ROMH off the port
-    (void)g_api->c64->peek(0x8000);     // the mode reaches the bus with the next cycle
+    cart_mode(MODE_NORMAL);             // the freeze's Ultimax keeps ROML/ROMH off the port
+    (void)c64_rd(0x8000);               // the mode reaches the bus with the next cycle
 
     uint32_t want = SLOT_ST_ARMED | SLOT_ST_EXT_IO | SLOT_ST_EXT_ROM;
     bool ok = false;
@@ -298,7 +314,7 @@ uint8_t cart_peek(uint16_t addr)
     if (s_touch_on && addr >= 0xDE00 && addr < 0xE000) {
         g_cart_touched = true;
     }
-    return g_api->c64->peek(addr);
+    return c64_rd(addr);
 }
 
 void cart_poke(uint16_t addr, uint8_t val)
@@ -306,7 +322,7 @@ void cart_poke(uint16_t addr, uint8_t val)
     if (s_touch_on && addr >= 0x8000) {
         g_cart_touched = true;
     }
-    g_api->c64->poke(addr, val);
+    c64_wr(addr, val);
 }
 
 int cart_read(uint16_t addr, void *dst, int len)
@@ -314,16 +330,37 @@ int cart_read(uint16_t addr, void *dst, int len)
     if (s_touch_on && addr < 0xE000 && (uint32_t)addr + (uint32_t)len > 0xDE00u) {
         g_cart_touched = true;
     }
-    return g_api->c64->dma_read(addr, dst, len);
+    IO->ram_read(addr, dst, (uint32_t)len);
+    return len;
 }
 
 // =========================================================================
 //  Bus management
 // =========================================================================
+// PROVENANCE: cart_setup_bus and cart_restore_bus follow MultiCore's coreapp/src/appsvc.cc c64_cart_setup_bus, c64_cart_restore_bus (TRX64U-MultiCore
+// t239.3), which follow vendor/gideon/software/app_loader/app_api_impl.cc api_c64_* (GPL-3.0, submodule commit aa2ef5dc). Changed: the registers by name
+// from the driver table; no write of the cartridge page's byte 0x0D ("serve while stopped"): c64_basic decodes no such register (ultimate_sys.vhd:1089-1121
+// writes 0x00, 0x01, 0x05, 0x06, 0x08, 0x09, 0x0E of the page; 0x0D is page RAM only).
+static struct {
+    uint8_t bus_bridge, bus_internal, bus_external;
+    uint8_t cpu_ddr, cpu_port;
+    uint8_t dma_memonly;
+} s_saved;
 
 void cart_setup_bus(void)
 {
-    g_api->c64->cart_setup_bus();
+    s_saved.bus_bridge = DRV_c64_bus_bridge_RD();
+    s_saved.bus_internal = DRV_c64_bus_internal_RD();
+    s_saved.bus_external = DRV_c64_bus_external_RD();
+    s_saved.cpu_ddr = c64_rd(0x00);
+    s_saved.cpu_port = c64_rd(0x01);
+    s_saved.dma_memonly = DRV_c64_dma_mode_memonly_RD();
+    IO->ram_memonly(false);                             // DMA has to see the C64's memory map (I/O, the cartridge), not raw RAM
+    DRV_c64_bus_bridge_WR(0x03);                        // dynamic + writes
+    DRV_c64_bus_internal_WR(0);
+    DRV_c64_bus_external_WR(15);
+    c64_wr(0x00, 0x2F);
+    c64_wr(0x01, 0x37);                                 // LORAM = HIRAM = CHAREN = 1
     s_bus_open = true;
     LOG("[CartBase] Bus setup: bridge=03 int=0 ext=15 $01=37\n");
 }
@@ -331,7 +368,12 @@ void cart_setup_bus(void)
 void cart_restore_bus(void)
 {
     if (s_bus_open) {
-        g_api->c64->cart_restore_bus();
+        c64_wr(0x00, s_saved.cpu_ddr);
+        c64_wr(0x01, s_saved.cpu_port);
+        DRV_c64_bus_bridge_WR(s_saved.bus_bridge);
+        DRV_c64_bus_internal_WR(s_saved.bus_internal);
+        DRV_c64_bus_external_WR(s_saved.bus_external);
+        IO->ram_memonly(s_saved.dma_memonly != 0);
         s_bus_open = false;
     }
 }
@@ -376,7 +418,7 @@ void cart_switch_bank(int bank, int crt_hw_type)
 
 bool cart_detect_present(cart_base_t *cb)
 {
-    uint8_t detect = g_api->c64->cart_detect();
+    uint8_t detect = DRV_u64_sys_cart_detect_RD() & 3;
     cb->det_game = detect & 1;
     cb->det_exrom = (detect >> 1) & 1;
 

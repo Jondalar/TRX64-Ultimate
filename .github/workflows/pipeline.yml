@@ -50,11 +50,11 @@ jobs:
     if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository }}
     uses: ./.github/workflows/matrix.yml
 
-  # The pre-release of a push to main or a v* tag (U20 D10, D12, D22): trx64u.cor, trex_crt.u2a, online.u2a and their manifest.json under
-  # <prefix><branch>-<sha8> in the builds repository; MultiCore's runners take the three files from there. The environment `builds` lets only those refs in; the job runs the commit's own scripts with the token
+  # The pre-release of a push to main or a v* tag (U20 D10, D12, D22): trx64u.cor, trex_crt.u2a and their manifest.json under
+  # <prefix><branch>-<sha8> in the builds repository; MultiCore's runners take the two files from there (base 4.0: the online search is linked into the app). The environment `builds` lets only those refs in; the job runs the commit's own scripts with the token
   # of that environment, so the push must be one of Alex's (rulesets of main and v* tags).
   prerelease:
-    name: Pre-release (trx64u.cor, trex_crt.u2a, online.u2a into the builds repository)
+    name: Pre-release (trx64u.cor, trex_crt.u2a into the builds repository)
     needs: [matrix]
     if: >-
       ${{ !cancelled() && needs.matrix.result == 'success'

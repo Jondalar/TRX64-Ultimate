@@ -1,30 +1,32 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Pack trx64u.cor (U18) and check it. From the pinned SDK (sdk.pin): the base archive the app is linked from and its tools; from here: c64_basic's TOML A
-# (gateware/c64_basic.toml), the app's TOML B (app/toml_b.toml), our three libraries and the two sub-apps TREX CRT and online search (build.sh), our two
-# TOMLs (base/menu.toml, base/desc.toml), the icon (base/icon.rgb565) and a c64_basic bitstream.
+# (gateware/c64_basic.toml), the app's TOML B (app/toml_b.toml) with our libraries' sources, the sub-app TREX CRT (build.sh), our two TOMLs
+# (base/menu.toml, base/desc.toml), the icon (base/icon.rgb565) and a c64_basic bitstream.
 # Nothing of the firmware submodule (U20 A2, A3).
-#  - Record 7: our libraries trx64u, ring and monitor, and the online sub-app (apps/online, a resident image: it registers online.* and brings the F3 tab
-#    Online, MultiCore T239.3 L-3; ours since U20 D22). Record 8, the files the core installs in its folder: our sub-app TREX CRT as apps/trex_crt.u2a
-#    (T239.3 P2-5; the base finds a core's applications in <core folder>/apps/, appindex.h). No SID player (U20 D6: it is gone, its sidplayer/ files with
-#    it). No Softboot (Alex, 2026-11-24: it starts a .cfw's firmware application on the running bitstream, which c64_basic under this app is not; build.sh).
-#  - The app (MultiCore T239.3 D31, P3-3): record 6 is compiled against the TOML B's [sizes], then the SDK's tools/app_build.py links the app in
-#    build/app/ (the driver table and the I/O addresses of the TOML A, the library table of the TOML B, the base archive, the sources that depend on
-#    the core, and our UCI library's sources from uci/, --src) and the SDK's symbol check (libtab.py symcheck) runs over its objects. The TOML A is
+#  - Record 7 (base 4.0, MultiCore T239.3 D58: no library file): the menu records of the linked libraries that have one (the online search's
+#    apps/online/app.toml, TOML B `menu`), which cor_pack.py compiles from the TOML B. Record 8, the files the core installs in its folder: our sub-app
+#    TREX CRT as apps/trex_crt.u2a (T239.3 P2-5; the base finds a core's applications in <core folder>/apps/, appindex.h). No SID player (U20 D6: it is
+#    gone, its sidplayer/ files with it). No Softboot (Alex, 2026-11-24: it starts a .cfw's firmware application on the running bitstream, which
+#    c64_basic under this app is not; build.sh).
+#  - The app (MultiCore T239.3 D31, P3-3, D58): record 6 is compiled against the TOML B's [sizes], then the SDK's tools/app_build.py links the app in
+#    build/app/ (the driver table and the I/O addresses of the TOML A, the library table and the slot table of the TOML B, the base archive, the
+#    sources that depend on the core, and our libraries' sources: base/ (trx64u), ring/, monitor/ with trxmon/, apps/online/ and uci/, --src; the
+#    headers setting.cc and twbar.cc include are made in build/app/ first) and the SDK's symbol check (libtab.py symcheck) runs over its objects. The TOML A is
 #    in the app, not in the .cor: the .cor has one record 6, and a TOML A record (version 7) holds nothing but TOML A (api.md 6.14.1), so it cannot
 #    ride with our description (U18 §5).
 #  - The heap (T239.3 P4-1): word 0, the region left after the linked image and the stack reserve; cor_pack.py reports the figures, and this script
 #    checks them against the image: heap = 0xE70000 - align16(E), E the linker's _end of build/app/app.elf, 0xE70000 the end of the application region
 #    (__heap_limit) less the stack reserve, both as the image's heap record carries them.
-#  - The operations (T239.3 D31, P2-5): base/ops_trx64u.txt is what the application exports, the linked app with the libraries and sub-apps of record 7
-#    (ours, U18 R6). Two checks against it: cor_pack.py --ops checks every operation, state and binding record 6 names (always); --emu <ue2emu> runs the
+#  - The operations (T239.3 D31, P2-5): base/ops_trx64u.txt is what the application exports, the linked app with its libraries (ours, U18 R6).
+#    Two checks against it: cor_pack.py --ops checks every operation, state and binding record 6 names (always); --emu <ue2emu> runs the
 #    packed .cor in ue2emu and compares what the running app registers (REST /v1/ops and /v1/state) with the list, both ways (tools/emu_ops.py --check).
 #    The SDK's link step makes no operation table: app_build.py generates appsizes.h, the driver table, the library table (libtab_table.cc) and io.ld,
-#    and the operations are registered at run time by the code that table names and by the libraries of record 7, so the app's list is measured by
+#    and the operations are registered at run time by the code that table names (our libraries' entries among it), so the app's list is measured by
 #    running it. The Gitea stage cor runs only the first check; the GitHub matrix runs the second in its emulator job (ci/lane.sh core:trx64u emu, U20 B).
 #   software/trx64u/pack_cor.sh --bit <c64_basic.bit> --bit-commit <commit8> --version <v> [--out <file>] [--no-build] [--emu <ue2emu>]
 # --bit is the c64_basic.bit of a commit: the Gitea CI package <branch>-<commit8> (.../api/packages/TREX/generic/trx64-ultimate/...) or, on
-# GitHub, the builder's release fw-bit-c64u-<key> that ci/fetch_bits.sh restores (U20 B); --bit-commit names that commit. --no-build packs the libraries already in build/ (the app is always linked; make redoes only what changed).
+# GitHub, the builder's release fw-bit-c64u-<key> that ci/fetch_bits.sh restores (U20 B); --bit-commit names that commit. --no-build packs the sub-app already in build/ (the app is always linked; make redoes only what changed).
 # Default --out: build/cor/trx64u.cor. Needs the SDK unpacked (fetch_sdk.sh). Where riscv32-unknown-elf-g++ is missing it runs itself in
 # u64-build-env, as build.sh does (the bitstream is copied into build/cor/in/ first so that the container sees it), and the emulator check runs here after it.
 set -eu
@@ -90,8 +92,15 @@ except descrec.DescError as e:
     sys.exit("pack_cor.sh: record 6: %s" % e)
 open(sys.argv[3], "wb").write(blob)
 PY
+# the headers our libraries' sources include that are made, not kept (base/Makefile and ring/Makefile made them until base 4.0): setting.cc's choice lists
+# of menu.toml, twbar.cc's font of the overlay (c64_basic's ovl_font8.mem). In build/app/, the app's -I.; each is written only when its text changes.
+python3 -I "$HERE/base/setlists.py" "$SDK/tools" "$HERE/base/menu.toml" "$A/setlists.h.new"
+python3 -I "$HERE/ring/twfont.py" "$ROOT/designs/c64_basic/mem/ovl_font8.mem" "$A/twfont.h.new"
+for h in setlists.h twfont.h; do
+    if cmp -s "$A/$h.new" "$A/$h"; then rm -f "$A/$h.new"; else mv "$A/$h.new" "$A/$h"; fi
+done
 python3 -I "$SDK/tools/app_build.py" build --sdk "$SDK" --toml-a "$HERE/gateware/c64_basic.toml" --toml-b "$TB" --out "$A" --record "$A/desc.bin" \
-    --src "$HERE/uci"
+    --src "$HERE/base" --src "$HERE/ring" --src "$HERE/monitor" --src "$HERE/trxmon" --src "$HERE/apps/online" --src "$HERE/uci"
 # An object whose source left the link (a library the TOML B no longer names, or names with other sources, as uci since U18's owner split) stays in
 # obj/, and the symbol check reads every object there: one the link did not load (no LOAD line in app.map) goes, with its dependency file.
 for o in "$A"/obj/*.o; do
@@ -110,15 +119,11 @@ mkdir -p "$F/apps"
 for f in trex_crt; do
     cp "$HERE/build/$f/$f.u2a" "$F/apps/"
 done
-# record 7's online sub-app: our build (build.sh online, U20 D22)
-ONL="$HERE/build/online/online.u2a"
-[ -s "$ONL" ] || { echo "pack_cor.sh: no $ONL: run build.sh (or pack_cor.sh without --no-build)" >&2; exit 1; }
 
 mkdir -p "$(dirname "$OUT")"
 python3 -I "$SDK/tools/cor_pack.py" pack-large -o "$OUT" --id trx64u --name TRX64U --version "$VER" \
     --bit "$BIT" --app "$A/app.bin" --heap 0 --sizes "$TB" --icon "$HERE/base/icon.rgb565" \
     --desc "$HERE/base/menu.toml" --desc "$HERE/base/desc.toml" \
-    --lib "$HERE/build/trx64u/trx64u.u2a" --lib "$HERE/build/ring/ring.u2a" --lib "$HERE/build/monitor/monitor.u2a" --lib "$ONL" \
     --files "$F" --ops "$HERE/base/ops_trx64u.txt" --bit-commit "$BITC" --app-commit "$(pin source_commit)" > "$A/pack.log" 2>&1 \
     || { cat "$A/pack.log" >&2; exit 1; }
 cat "$A/pack.log"

@@ -1390,3 +1390,31 @@ Nothing decided yet.
     the base's too (`itu`, `c64cart`).
   - Our code needs no change. The ring keeps its three `c64cart.cmd` writes out: c64cart still drops the cached lines after `ram_write` and
     `image_write`. The UCI server's ITU writes are allowed. With the 0.4.7 pin, `sdk.pin`'s note on the read-only macros goes.
+- **2026-11-26: P2-5 / P2-6, base 4.0: one joint cut with MultiCore (T239.3 D57, D58), branch `u18-base4` (from `u21-online`).**
+  Alex: *"A aber ohne fallback. mC muss frei sein und der alte Mist weg ... Ihr solltet das zusammen machen, nicht aufhalten"* (no
+  parallel old API), and on MultiCore's item 1 *"A: Nein, wie D31"* (D58: base 4.0 loads no library file; our libraries are linked through
+  our TOML B in the same cut, P3-3 joins it). Built against MultiCore's draft headers (`t239.3-p26`, read only with their consent):
+  - The C64's memory: `io->ram_read`, `ram_write` (base/trx64u_lib.h, ring/ringsys.h, ring.cc, ringfile.cc); `api->c64` is gone.
+  - The cartridge mode: `cart_regs.mode` through `io->cart_wr` (ring); the port's pins: the TOML A's new block `u64_sys` with the property
+    `cart_detect` (0x10100403, ultimate_sys.vhd:1348; the name and span of MultiCore's host.toml), read by trx64u_ops.cc and TREX CRT.
+  - The monitor: `net->announce` for the RPC port (monsrv.cc); the debug block's hold is the monitor library's own (lib_monitor.cc:
+    acquire and release after MultiCore's appsvc.cc, from Gideon's app_api_net.cc, GPL-3.0), through the TOML A's `trx_dbg_run.owner`,
+    `cmp_en`, `trx_debug.cmd`, `drv_cmp` and the new properties `trx_debug.dbg_ctrl` (trx_dbg.v:339) and `watch_ctrl` (count 2, stride 0x20,
+    trx_dbg.v:200-202); the video timing from `c64_video_format`; the ring's tables at their slots.
+  - TREX CRT: `api->root`'s io group and the driver table (its Makefile makes `drvtab.h`, `needs base>=4.0`); its bus setup is a copy of
+    MultiCore's `c64_cart_setup_bus` without the write of cart page byte 0x0D, which c64_basic does not decode (ultimate_sys.vhd:1089-1121).
+  - The exports: `lib_slot(LIBSLOT_<name>)` (base/lib_trx64u.cc x_table, ring/ringsys.cc r_export, monitor); our UCI library's export is
+    `exports = [{ table = "uci_table" }]` instead of `add_export`.
+  - The link: `app/toml_b.toml` names trx64u, ring, monitor and online with `register` (`<name>_register`), `exports`, `needs`
+    (trx64u: c64cart, cbm1541, uci, tempdisk, cbmprg, ring; ring: c64cart, cbm1541, uci; monitor: ring), `heap_keep`/`heap_peak` (the
+    budgets of their Makefiles) and online's `menu`; the shared libraries in their 4.0 form (MultiCore's shared.toml); `portdiag.cc` out (T260).
+    `pack_cor.sh` hands app_build.py the source folders and makes `setlists.h` and `twfont.h`; `build.sh` builds only TREX CRT; the four
+    library Makefiles are gone. Each library's `g_api` has its own name (`g_ring_api`, `g_mon_api`, `g_online_api`), `base/libc_extra.c` is gone
+    (it would replace the base's printf family), trxmon's `ring.c`, `rpc.c`, `ui.c` are `trxmon_*.c` (objects are named by stem), and a
+    source of another folder is included by a relative path. MultiCore confirmed that base 4.0 deletes its monitor, monsrv, u64cfg, ring
+    and trxmon objects, so our names stay, and that `needs` orders the registration (ring, trx64u, monitor, online).
+  - No `online.u2a` any more: ci/lane.sh deliver, ci/prerelease.sh, tools/release_trx64u.sh and emu_ops.py ship and check `trx64u.cor` and
+    `trex_crt.u2a` only (ci/test_builds.py: all passed).
+  - Checked: every source of the four libraries, `uci/trxuci_exports.cc` and TREX CRT compiles against the p26 headers (`-fsyntax-only`
+    in u64-build-env, with the generated `drvtab.h`, `libslots.h`, `setlists.h`, `twfont.h`); the TOML B passes p26's `libtab.py`. Not yet:
+    the link, the pack, `--emu`, the golden, the pipeline: they wait for MultiCore's scratch SDK of P2-6.

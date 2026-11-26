@@ -1,9 +1,8 @@
 // What every file of the trx64u library shares: the base's table (lib_trx64u.cc keeps it), the log, the settings as the base holds them (setting.cc), the
-// groups of base 3.3 (g_api->sync, settings, ctx, io, board), the exports of the app's libraries (MultiCore's shared ones and our UCI library), and small
+// groups (g_api->sync, settings, ctx, io, board), the exports of the app's libraries (MultiCore's shared ones, our UCI library, the ring library), and small
 // helpers over them. A group or an export the base does not give (null) makes its helper do nothing and read 0; the code that needs one checks it first.
-// Nothing is read at the registration: the groups and the exports are read at each use (api->c64 is filled after the libraries are loaded, io once the
-// core is handed to the base, the shared libraries load in any order). The registers are the driver table's (drvtab.h, below), generated from c64_basic's
-// TOML A.
+// Nothing is read at the registration: the groups and the exports are read at each use (io once the core is handed to the base). The registers are the
+// driver table's (drvtab.h, below), generated from c64_basic's TOML A.
 #ifndef TRX64U_LIB_H
 #define TRX64U_LIB_H
 
@@ -14,7 +13,7 @@
 #include "libc_extra.h"
 #include "c64cart_api.h"
 #include "cbm1541_api.h"
-#include "trxuci_api.h"                // our UCI library's export "uci" (../uci, base/Makefile LIB_INC)
+#include "../uci/trxuci_api.h"                // our UCI library's export "uci"
 #include "tempdisk_api.h"
 #include "cbmprg_api.h"
 
@@ -35,7 +34,7 @@ bool setting_set(const char *key, int ix);          // settings.find + settings.
 void setting_override(const char *key, int ix);     // settings.find + settings.override_value: this run only, not applied
 
 // ---- the groups
-// The five groups base 3.3 added to LibApi are there on every base this library loads on (LIB_NEEDS base>=3.3; api.md 3.2.12): sync, settings, ctx and
+// The five groups base 3.3 added to LibApi are there on base 4.0, which this library is linked with (api.md 3.2.12): sync, settings, ctx and
 // board always, io on a core with a register window and once the core is handed over. Each is still tested for null before a call. A member 3.3 appended
 // to an older table (SvcSys, SvcFs) is called only when SVC_HAS says the table has it: its size covers the member and the member is set (api.md 3.2.2).
 #define SVC_HAS(T, t, m) ((t) && (t)->size >= offsetof(T, m) + sizeof(((T *)0)->m) && (t)->m)
@@ -152,36 +151,37 @@ static inline void c64_rom_write(uint32_t off, const void *p, uint32_t n)
 // An operation of the registry by name (api->ops->call), its message copied to msg. Returns its OpErr (OPE_NOT_FOUND: no library has it).
 int op_call(const char *name, const OpIn *in, int nin, char *msg, int msglen);
 
-// ---- the exports of the app's libraries (MultiCore's shared ones, our UCI library's "uci": ../uci) and the ring library's "ringstill"
-// (api->lib->find(name, U2A3_VERSION(1, 0), &size), major 1): found at the first use and kept, looked for again while not found.
-// x_table answers the table when its size covers the member at `off` and that member is set; else null. X_GET names the member.
+// ---- the exports of the app's libraries (MultiCore's shared ones, our UCI library's "uci": ../uci) and the ring library's "ringstill", major 1, at
+// the slots of the app's link (libslot.h, lib_trx64u.cc). x_table answers the table when its size covers the member at `off` and that member is set;
+// else null. X_GET names the member.
 enum { X_CART, X_DRIVE, X_UCI, X_TEMPDISK, X_PRG, X_RINGSTILL, X_N };   // "c64cart", "cbm1541", "uci", "tempdisk", "cbmprg", "ringstill"
 const void *x_table(int which, uint32_t off);
 #define X_GET(which, T, m) ((const T *)x_table((which), (uint32_t)offsetof(T, m)))
 
-// The C64's memory window (api->c64): the bus as the machine sees it, or the RAM's second port while c64_ram_memonly is on.
-static inline bool c64_window(void) { return g_api->c64 != 0; }
-static inline uint8_t c64_peek(uint32_t addr) { return g_api->c64 ? g_api->c64->peek((uint16_t)addr) : 0; }
-static inline void c64_poke(uint32_t addr, uint8_t v)
-{
-    if (g_api->c64) {
-        g_api->c64->poke((uint16_t)addr, v);
-    }
-}
+// The C64's memory window: the base RAM window of the io group (io->ram_read, ram_write): the bus as the machine sees it, or the RAM's second port while
+// io->ram_memonly is on. Byte by byte; addr is the C64's address. Without the io group a read gives 0 and a write is dropped.
+static inline bool c64_window(void) { return g_api->io != 0; }
 static inline void ram_write(uint32_t addr, const void *p, uint32_t n)
 {
-    if (g_api->c64) {
-        g_api->c64->dma_write((uint16_t)addr, p, (int)n);
+    if (g_api->io) {
+        g_api->io->ram_write(addr, p, n);
     }
 }
 static inline void ram_read(uint32_t addr, void *p, uint32_t n)
 {
-    if (g_api->c64) {
-        g_api->c64->dma_read((uint16_t)addr, p, (int)n);
+    if (g_api->io) {
+        g_api->io->ram_read(addr, p, n);
     } else {
         memset(p, 0, n);
     }
 }
+static inline uint8_t c64_peek(uint32_t addr)
+{
+    uint8_t v = 0;
+    ram_read((uint16_t)addr, &v, 1);
+    return v;
+}
+static inline void c64_poke(uint32_t addr, uint8_t v) { ram_write((uint16_t)addr, &v, 1); }
 
 // A transfer buffer from the library's own account (api->mem) while an operation runs: 64 KB, or 4 KB when the heap has no 64 KB in one piece. *cap is
 // its size; null: not even 4 KB. Given back with xfer_free.

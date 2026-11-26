@@ -144,7 +144,7 @@ int plat_rmdir(const char *path);
 void mach_init(void);
 int mach_own(void);
 /* The machine's cycle count as reported (c64Cycles): the debug block's
- * CYCLES, set back by ring lands (ring.c) */
+ * CYCLES, set back by ring lands (trxmon_ring.c) */
 uint64_t mach_cycles(void);
 int mach_running(void);
 /* Pause at the next instruction boundary (a cycle boundary if none comes).

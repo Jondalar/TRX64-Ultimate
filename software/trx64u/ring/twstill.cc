@@ -18,7 +18,7 @@
 // The bar lies at the bottom of that part. A base without canvas() (before SDK 0.4.5) has the canvas of 960 x 540.
 #define STILL_W 960
 #define STILL_H 540
-#define STILL_BYTES (STILL_W * STILL_H * 2)     // 1,036,800 bytes of the library's heap while the page shows (Makefile LIB_BUDGET)
+#define STILL_BYTES (STILL_W * STILL_H * 2)     // 1,036,800 bytes of the library's heap while the page shows (the TOML B's heap_peak of ring)
 
 static SvcMutex *g_mu;                          // made at the first page; the library's until its end (api.md 4.12.3)
 static SvcSurface g_sf;                         // the surface while the page shows; px null otherwise
@@ -29,7 +29,7 @@ static uint16_t g_pal[16];                      // the bar's colours (RGB565): t
 // The overlay group with frame() (SDK 0.4.3, a member after `error`), else null.
 static const SvcOverlay *overlay(void)
 {
-    const SvcOverlay *o = LIB_API_COVERS(g_api, overlay) ? g_api->overlay : 0;
+    const SvcOverlay *o = LIB_API_COVERS(g_ring_api, overlay) ? g_ring_api->overlay : 0;
     return SVC_HAS(SvcOverlay, o, frame) ? o : 0;
 }
 
@@ -131,7 +131,7 @@ static void open_page(const SvcOverlay *o, const uint8_t rgb[16][3])
 static void page(int behind, const uint8_t rgb[16][3])
 {
     const SvcOverlay *o = overlay();
-    const SvcSync *s = g_api->sync;
+    const SvcSync *s = g_ring_api->sync;
     if (!o || !s) {
         r_log("[RING] Timewarp still: %s", o ? "the base has no sync group" : "the base has no api->overlay->frame (SDK 0.4.3)");
         return;
@@ -151,7 +151,7 @@ static void page(int behind, const uint8_t rgb[16][3])
 
 void tw_still_scrubbed(void)
 {
-    const SvcSync *s = g_api->sync;
+    const SvcSync *s = g_ring_api->sync;
     SvcMutex *m = g_mu;
     if (!m || !s) {
         return;                                 // no page has come yet

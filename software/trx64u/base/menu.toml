@@ -7,7 +7,7 @@
 # the core's tabs C64, TRX and Expansion with headings, then Video, Audio (R5: "SID sockets" and "Emulated SIDs" are two rows under the heading reDIP:SID at its
 # end, each opens a page), Input. F7 is one tab of sections (T212 D12); the sub-apps' rows are not here: each brings them in its own menu record (TREX CRT's
 # Dump, Inspect and Flash on F7; no Softboot in trx64u, Alex 2026-11-24: it runs a .cfw's firmware application, not on this bitstream), and the F3 tabs Online
-# and Results come with the online sub-app (record 7, MultiCore T239.3 L-3, U21; their keys are in its record too, base 3.6). R6: F8 is the one generic System tab; under its Network heading
+# and Results come with the online library (linked into the app, its menu record apps/online/app.toml in record 7; MultiCore T239.3 L-3, D58, U21; their keys are in its record too). R6: F8 is the one generic System tab; under its Network heading
 # three rows open the pages Network settings, Streams and FTP hosts. R7: the Ultimate's device settings (power, wake on Wi-Fi, LEDs) are in no tab
 # (group "hidden": the stored values still apply); R8: no diagnostics rows (the generic Bug report).
 # Drive A and the cartridge port are media slots whose rows open the drive list (T212 D5); the generic items (Persist mounts, Enter home, Menu opens at, Home
