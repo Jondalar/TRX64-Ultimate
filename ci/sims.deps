@@ -53,6 +53,7 @@ reu_map: ci/sim_iv.sh designs/c64_basic/sim/tb_reu_map.v designs/c64_basic/reu_d
 udp_audio: ci/sim_iv.sh designs/c64_basic/sim/tb_udp_audio.v designs/c64_basic/udp_stream.v designs/c64_basic/udp_audio.v designs/c64_basic/stream_mux.v
 scaler: designs/c64_basic/sim/scaler/run.sh designs/c64_basic/sim/tb_scaler.v designs/c64_basic/vic_scaler.v designs/c64_basic/pal_ram.v
   designs/c64_basic/hdmi_timing.v designs/c64_basic/hdmi_modes.vh
+avout: designs/c64_basic/sim/avout/run.sh designs/c64_basic/sim/tb_av_out.v designs/c64_basic/av_out.v designs/c64_basic/pal_ram.v
 hdmi_timing: ci/sim_iv.sh designs/c64_basic/sim/tb_hdmi_timing.v designs/c64_basic/hdmi_timing.v designs/c64_basic/hdmi_modes.vh
 mode_req: ci/sim_iv.sh designs/c64_basic/sim/tb_mode_req.v designs/c64_basic/mode_req.v designs/c64_basic/cdce_mode.v
   designs/c64_basic/hdmi_timing.v designs/c64_basic/hdmi_modes.vh

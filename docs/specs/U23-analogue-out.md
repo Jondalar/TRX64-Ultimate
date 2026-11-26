@@ -1,0 +1,42 @@
+# U23 — Analogue picture on the A/V port of c64_basic (RGB, Y/C, composite)
+
+**Status:** built 2026-11-26 on branch `u18-avout` (from `u18-base4`); bench `avout` green; Vivado run and board test open.
+
+**Goal (Alex, 2026-11-23 and 2026-11-26):** the C64U's 9-pin DIN gives a picture for CRTs and SCART TVs, as Gideon's firmware does:
+RGB for SCART, or luma, chroma and composite. It follows the core (the VIC's own raster), and it is built to the known pinouts and
+the video standards, not measured and iterated (Alex: "Einfach mal machen. Und dann schauen wie es klappt.").
+
+## What it does
+
+- **Pins:** `AVID_R/G/B[9:2]` (MSB first) into the board's video DAC, `AVID_CLK` (the inverted `sys_clk`), `AVID_SYNCn`, `AVID_FB`;
+  pin numbers and IO standard as MultiCore's host and C128 (`designs/c64_basic/pins.xdc`). The names are the channels (MultiCore T259 §5,
+  board 2026-11-26): DIN 1 = G / luma, DIN 4 = R / composite, DIN 6 = B / chroma, DIN 7 = csync, DIN 8 = the SCART RGB switch.
+- **Mode:** C64_VIDEOFORMAT bit 2 (`rgb_output`), written by `fx_video` from the setting `Analog Video Mode` (Gideon's key and values,
+  `CVBS + SVideo` / `RGB`; F5 Video, section Output). Default RGB, as the host's analogue out (MultiCore T265 D9).
+  - RGB: the C64 palette (the HDMI one, written with it), x 11/16 (white 175: the level of MultiCore's Sony-RGB preset, Alex 2026-11-26),
+    black outside the picture; SYNCn = composite sync; FB = 1.
+  - CVBS + SVideo: luma with sync on G, chroma on B (centred on 128), composite (luma + chroma) on R; FB = 0. Y, U, V by BT.601 from the
+    palette's RGB; luma sync tip 0, blank 75 (0.3 V), black 75 (PAL) or 88 (NTSC, 7.5 IRE), white 250 (1.0 V). Chroma U sin + V cos of an
+    NCO at 4.43361875 MHz (PAL encoding) or 3.579545 MHz (NTSC encoding) for each System Mode's clock; PAL's V switch per line; burst
+    0.3 V p-p at 135/225 degrees (PAL) or 180 degrees (NTSC), 10 / 9 cycles from dot hsync end + 4, not on the vertical sync lines.
+- **Sync:** vicii-kawari's composite sync on the VIC raster (`comp_sync.v`, `equalization.v`, `serration.v`): hsync dots 10-48 (6569) /
+  10-49 (6567R8); nine vertical lines from the line after the last visible one: three of equalising pulses, three of broad pulses,
+  three of equalising pulses. All four System Modes: PAL and NTSC-50 on the 6569 raster (63 x 312), NTSC and PAL-60 on the 6567R8 raster
+  (65 x 263); the colour encoding follows the System Mode (NTSC, NTSC-50: NTSC).
+- **Halt:** the raster runs on by itself while the VIC stands (machine halted, the freeze menu, a DMA cycle), so the TV keeps its sync;
+  the picture is black while the machine is halted. The freeze menu itself shows on HDMI only.
+- Not used: Gideon's `C64_PHASE_INCR` (0x10180005) and the burst bit of C64_VIDEOFORMAT stay latched and ignored; the subcarrier comes
+  from the NCO.
+
+## Files
+
+`designs/c64_basic/av_out.v` (new), `top.v` (ports, instance, `fwd_avid`), `pins.xdc`, `build.tcl`; `software/trx64u/base/menu.toml`
+(the row); bench `designs/c64_basic/sim/tb_av_out.v`, `sim/avout/run.sh` (`ci/sims.txt` tier 1 `avout`, `ci/sims.deps`).
+
+## Checks
+
+- Bench `avout` (iverilog, 2026-11-26): in each System Mode one frame RGB, one Y/C, a halt of three lines: line period, hsync width,
+  12 equalising and 6 broad pulses per frame; RGB white 175, black 0, FB 1; luma white 250, black 75 / 88, sync tip 0, FB 0; chroma 128 on
+  white, red's swing, burst swing about 72 codes (0.3 V p-p); composite = luma + chroma - 128; three hsyncs through the halt. PASS.
+- Open: the Vivado run (cost and timing: c64_basic is at 84.7 % LUT; the colour math is on DSPs, the sine ROM one block RAM), the board
+  test: SCART RGB on Alex's Sony (picture, colours, PAL and NTSC), then Y/C / composite on a CRT or monitor.

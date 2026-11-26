@@ -33,7 +33,7 @@ when it is gone.
 | HDMI Picture Scale | Integer, Fit, Fill | Fit | How the C64 picture fills the screen. Fit: as large as it fits, in the shape of the 1080p picture. Integer: whole steps, the same on both axes (in SD the same as Fit). Fill: stretched to the whole screen |
 | HDMI Scan lines | Disabled, Enabled | Enabled | Darkens every other line |
 | Palette Definition | a `.vpl` file, empty = built-in | empty | The C64 colours |
-| Analog Video Mode | CVBS + SVideo, RGB | CVBS + SVideo | **No effect**: no analog video out |
+| Analog Video Mode | CVBS + SVideo, RGB | RGB | The A/V port (9-pin DIN). RGB: R, G, B with composite sync and the SCART RGB switch. CVBS + SVideo: luma, chroma and composite |
 | Digital Video Mode | Auto, HDMI, DVI | Auto | **No effect**: always HDMI |
 
 A settings file from a version before `main-31e69921` that holds SD keeps 576p (480p at 60 Hz) until you choose

@@ -111,7 +111,10 @@ module top #(
     output wire [0:0]  ddr2_ck_p, ddr2_ck_n, ddr2_cke, ddr2_cs_n, ddr2_odt,
     output wire [1:0]  ddr2_dm,
     output wire        BLING_LED,           // keyboard LEDs, WS2812 chain
-    output wire        LED_DATA, LED_CLOCK  // case LED strip, WS2812 or APA102
+    output wire        LED_DATA, LED_CLOCK, // case LED strip, WS2812 or APA102
+    // U23: the A/V port (the 9-pin DIN): RGB or Y/C + composite into the board's video DAC, csync, the SCART RGB switch (av_out.v)
+    output wire [9:2]  AVID_R, AVID_G, AVID_B,
+    output wire        AVID_CLK, AVID_SYNCn, AVID_FB
 );
 `include "hdmi_modes.vh"                // U16: the HDMI rows (hm_rate, hm_rate_alt, hm_aspect here)
     // The expansion port (T16 §13): c64_core's slot_port.v drives it; idle
@@ -1246,6 +1249,16 @@ module top #(
         vmode_s1  <= vmode;
         vmode_sys <= vmode_s1;
     end
+
+    // ---- U23: the analogue picture on the A/V port, on the VIC's own raster (av_out.v) ----------
+    av_out avo (
+        .clk(sys_clk), .pix(pix_color), .px(pix_x), .py(pix_y), .vmode(vmode_sys), .fmt(video_fmt), .blank(c64_halted),
+        .pal_clk(cpu_clk), .pal_we(pal_we), .pal_addr(pal_addr), .pal_wdata(pal_wdata),
+        .r_o(AVID_R), .g_o(AVID_G), .b_o(AVID_B), .syn_n(AVID_SYNCn), .fb(AVID_FB)
+    );
+    // the DAC's clock: the inverted sys_clk, so it takes each word (IOB flops on the rising edge) half a clock later
+    ODDR #(.DDR_CLK_EDGE("SAME_EDGE")) fwd_avid (.Q(AVID_CLK), .C(sys_clk), .CE(1'b1),
+        .D1(1'b0), .D2(1'b1), .R(1'b0), .S(1'b0));
     // the C64 keyboard and joysticks: the physical ones (keys_s2, pins_s2,
     // bl_restore) with the app's (T38); the physical ones stay on their own
     wire [63:0] c64_keys;

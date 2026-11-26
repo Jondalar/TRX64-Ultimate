@@ -1044,6 +1044,7 @@ period_ms = 16
 [lists]
 scanres_auto =["Auto", "SD (480p/576p)", "HD (720p)", "FullHD (1080p)", "PC 800 x 600", "PC 1024 x 768", "PC 1280 x 1024"]
 en_dis = ["Disabled", "Enabled"]
+analog_modes = ["CVBS + SVideo", "RGB"]   # Gideon's video_sel (u64_config.cc:275), key "Analog Video Mode"
 time_zones = ["US Baker Island", "America Samoa", "Hawaii", "French Polynesia", "Alaska", "Los Angeles", "Denver, Colorado", "Phoenix, Arizona", "Chicago, Illinois", "New York", "Argentina", "Newfoundland", "Greenland", "Cabo Verde", "Iceland", "UK", "Western Europe", "Greece", "Azerbaijan", "Iran", "Pakistan", "India", "Nepal", "Bangladesh", "Myanmar", "Indonesia", "China", "Western Australia", "Japan", "Central Australia", "Eastern Australia", "Lord Howe Island", "Solomon Islands", "New Zealand", "Chatham Islands", "Tonga", "Christmas Island"]
 yes_no = ["No", "Yes"]
 menu_opens = ["Home (F1)", "Last screen"]
@@ -1147,6 +1148,15 @@ group = "Output"
 key = "HDMI Scan lines"
 label = "HDMI scan lines"
 list = "en_dis"
+default = 1
+when = "live"
+apply = "u64.fx_video"
+
+[[core_setting]]                 # U23: the A/V port (av_out.v): C64_VIDEOFORMAT bit 2 (fx_video); RGB first, as the host's (MultiCore T265 D9)
+group = "Output"
+key = "Analog Video Mode"
+label = "Analog video mode"
+list = "analog_modes"
 default = 1
 when = "live"
 apply = "u64.fx_video"
