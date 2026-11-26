@@ -2,7 +2,7 @@
 // U23: the analogue picture on the A/V port (the 9-pin DIN of the C64U), following the VIC's own raster, in sys_clk (dot4x).
 //
 // Two modes, picked by C64_VIDEOFORMAT bit 2 (rgb_output; the app's "Analog Video Mode", as Gideon's firmware):
-//   RGB (1):   AVID_R/G/B = R, G, B of the C64 palette (the HDMI one, pal_ram), x 11/16 (white 175 = 0.7 V, the Sony-RGB preset of
+//   RGB (1):   AVID_R/G/B = R, G, B of the picture (the C64 palette, the HDMI one, pal_ram; the layer over it), x 11/16 (white 175 = 0.7 V, the Sony-RGB preset of
 //              MultiCore's T259), black outside the picture; AVID_SYNCn = composite sync; AVID_FB = 1 (the SCART TV's RGB switch).
 //   Y/C (0):   AVID_G = luma with sync (DIN 1), AVID_B = chroma (DIN 6), AVID_R = composite, luma + chroma (DIN 4); AVID_FB = 0.
 //              The DIN's pins carry the C64's Y/C/CVBS, the same channels as RGB (T259 §5: the xdc names are the channels).
@@ -12,7 +12,12 @@
 // vicii-kawari's comp_sync.v gives its luma (Randy Rossi, GPL-3.0: cores/icepi/vicii-kawari/hdl/comp_sync.v, equalization.v,
 // serration.v): hsync dots 10 to 48 (6569) / 49 (6567R8), and from the line after the last visible one three lines of equalising
 // pulses, three of broad (serration) pulses, three of equalising pulses. While the machine is halted (or the VIC's clock stands for
-// a DMA cycle) the raster runs on by itself from where the VIC stood, so the TV keeps its sync; the picture is black while halted.
+// a DMA cycle) the raster runs on by itself from where the VIC stood, so the TV keeps its sync; the VIC's picture is black while
+// halted, as on HDMI.
+//
+// The pixel layer (the app's menu, pix_layer.v) is laid over the VIC's picture as on HDMI: pix_layer takes this raster (hc, tl,
+// v60_o), places the layer on it and gives its pixel four clocks later (ly_fg, ly_on, ly_ga); here bg + a (fg - bg) / 256 per
+// channel, a = the global alpha where the layer is on. Both modes then encode the result.
 //
 // Colour (Y/C): Y = (77 R + 150 G + 29 B) / 256 of the palette's RGB, U = 0.493 (B - Y), V = 0.877 (R - Y) (BT.601 / PAL), on the
 // same 0.7 V scale as RGB: luma sync tip 0, blank 75 (0.3 V), black 75 (PAL) / 88 (NTSC, 7.5 IRE setup), white 250 (1.0 V). Chroma
@@ -31,6 +36,12 @@ module av_out (
     input  wire        pal_we,
     input  wire [5:0]  pal_addr,
     input  wire [7:0]  pal_wdata,
+    output wire [11:0] hc,              // the raster for the pixel layer: the clock of the line (dot x 4 + the dot's clock),
+    output reg  [8:0]  tl = 9'd0,       //   the line from the end of the vertical sync (0 = the first after it),
+    output wire        v60_o,           //   the 6567R8 raster
+    input  wire [15:0] ly_fg,           // the layer's pixel (RGB565), four clocks after hc
+    input  wire        ly_on,           //   inside the layer, its line in, not the key
+    input  wire [8:0]  ly_ga,           //   the frame's global alpha, 0..256
     (* IOB = "TRUE" *) output reg [7:0] r_o = 8'd0,
     (* IOB = "TRUE" *) output reg [7:0] g_o = 8'd0,
     (* IOB = "TRUE" *) output reg [7:0] b_o = 8'd0,
@@ -77,7 +88,10 @@ module av_out (
                 end else ax <= ax + 10'd1;
             end
         end
+        tl <= (ay > VVS) ? ay - VVS - 9'd1 : ay + (L - VVS - 9'd1);
     end
+    assign hc    = {ax, dc};
+    assign v60_o = v60;
 
     // ---- stage 1: sync, picture, burst flags; the colour index
     wire [8:0] vl    = ay - VBS;
@@ -87,81 +101,106 @@ module av_out (
     wire       hs    = ax >= 10'd10 && ax < HSE;
     wire [9:0] BS    = HSE + 10'd4;
     wire [9:0] BE    = BS + (ntsc ? 10'd20 : 10'd18);
-    reg        cs1 = 1'b0, act1 = 1'b0, bst1 = 1'b0, par1 = 1'b0;
+    reg        cs1 = 1'b0, act1 = 1'b0, bst1 = 1'b0, par1 = 1'b0, blk1 = 1'b0;
     reg  [3:0] col1 = 4'd0;
     always @(posedge clk) begin
         cs1  <= in_vs ? ((vl < 9'd3 || vl >= 9'd6) ? eq : se) : hs;
-        act1 <= ax >= 10'd90 && ax < HVE && !(ay >= VVE && ay <= VVS) && !blank_s[1];
+        act1 <= ax >= 10'd90 && ax < HVE && !(ay >= VVE && ay <= VVS);
         bst1 <= !in_vs && ax >= BS && ax < BE;
         par1 <= ay[0];
+        blk1 <= blank_s[1];
         col1 <= pix;
     end
 
     // the flags along the pipeline (index = the stage whose data they go with)
-    reg [7:2] cs_p = 6'd0, act_p = 6'd0, bst_p = 6'd0, par_p = 6'd0;
+    reg [12:2] cs_p = 11'd0, act_p = 11'd0, bst_p = 11'd0, par_p = 11'd0;
     always @(posedge clk) begin
-        cs_p  <= {cs_p[6:2],  cs1};
-        act_p <= {act_p[6:2], act1};
-        bst_p <= {bst_p[6:2], bst1};
-        par_p <= {par_p[6:2], par1};
+        cs_p  <= {cs_p[11:2],  cs1};
+        act_p <= {act_p[11:2], act1};
+        bst_p <= {bst_p[11:2], bst1};
+        par_p <= {par_p[11:2], par1};
     end
 
-    // ---- stage 2: the palette (pal_ram.v, its own copy: written with the HDMI one, read here in clk)
+    // ---- stage 2: the palette (pal_ram.v, its own copy: written with the HDMI one, read here in clk); black while the
+    //      machine is halted (as vic_scaler's blank). Stages 3, 4: the picture waits for the layer (four clocks after hc).
     wire [23:0] pal_rgb;
     pal_ram pal (.clk_w(pal_clk), .we(pal_we), .addr(pal_addr), .wdata(pal_wdata), .idx(col1), .rgb(pal_rgb));
-    reg [7:0] r2 = 8'd0, g2 = 8'd0, b2 = 8'd0;
-    always @(posedge clk) {r2, g2, b2} <= pal_rgb;
-
-    // ---- stage 3: Y (x 256)
-    (* use_dsp = "yes" *) reg [16:0] ys3 = 17'd0;
-    reg [7:0] r3 = 8'd0, g3 = 8'd0, b3 = 8'd0;
+    reg [23:0] bg2 = 24'd0, bg3 = 24'd0, bg4 = 24'd0;
     always @(posedge clk) begin
-        ys3 <= 17'd77 * r2 + 17'd150 * g2 + 17'd29 * b2;
-        {r3, g3, b3} <= {r2, g2, b2};
+        bg2 <= blk1 ? 24'd0 : pal_rgb;
+        bg3 <= bg2;
+        bg4 <= bg3;
     end
 
-    // ---- stage 4: B - Y, R - Y
-    wire [7:0] y3 = ys3[15:8];
-    reg  [7:0] y4 = 8'd0, r4 = 8'd0, g4 = 8'd0, b4 = 8'd0;
-    reg  signed [8:0] u4 = 9'sd0, v4 = 9'sd0;
+    // ---- stages 5-7: the layer over the picture (pix_layer.v's blend): fg - bg; x a; + bg
+    wire [23:0] fg4 = {ly_fg[15:11], ly_fg[15:13], ly_fg[10:5], ly_fg[10:9], ly_fg[4:0], ly_fg[4:2]};
+    reg  signed [8:0]  d5 [0:2];
+    reg  [8:0]  a5 = 9'd0;
+    (* use_dsp = "yes" *) reg signed [18:0] m6 [0:2];
+    reg  [23:0] bg5 = 24'd0, bg6 = 24'd0, c7 = 24'd0;
+    integer i;
     always @(posedge clk) begin
-        y4 <= y3;
-        u4 <= $signed({1'b0, b3}) - $signed({1'b0, y3});
-        v4 <= $signed({1'b0, r3}) - $signed({1'b0, y3});
-        {r4, g4, b4} <= {r3, g3, b3};
+        for (i = 0; i < 3; i = i + 1) begin
+            d5[i] <= $signed({1'b0, fg4[8*i +: 8]}) - $signed({1'b0, bg4[8*i +: 8]});
+            m6[i] <= d5[i] * $signed({1'b0, a5});
+            c7[8*i +: 8] <= bg6[8*i +: 8] + m6[i][15:8];
+        end
+        a5  <= ly_on ? ly_ga : 9'd0;
+        bg5 <= bg4;
+        bg6 <= bg5;
+    end
+    wire [7:0] r7 = c7[23:16], g7 = c7[15:8], b7 = c7[7:0];
+
+    // ---- stage 8: Y (x 256)
+    (* use_dsp = "yes" *) reg [16:0] ys8 = 17'd0;
+    reg [7:0] r8 = 8'd0, g8 = 8'd0, b8 = 8'd0;
+    always @(posedge clk) begin
+        ys8 <= 17'd77 * r7 + 17'd150 * g7 + 17'd29 * b7;
+        {r8, g8, b8} <= {r7, g7, b7};
     end
 
-    // ---- stage 5: scaled to the 0.7 V code scale (x 86 / 256, x 154 / 256), the luma level
-    (* use_dsp = "yes" *) reg signed [16:0] up5 = 17'sd0, vp5 = 17'sd0;
-    reg  [7:0] yl5 = 8'd0, r5 = 8'd0, g5 = 8'd0, b5 = 8'd0;
-    wire [15:0] yn = y4 * 8'd163;
+    // ---- stage 9: B - Y, R - Y
+    wire [7:0] y8 = ys8[15:8];
+    reg  [7:0] y9 = 8'd0, r9 = 8'd0, g9 = 8'd0, b9 = 8'd0;
+    reg  signed [8:0] u9 = 9'sd0, v9 = 9'sd0;
+    always @(posedge clk) begin
+        y9 <= y8;
+        u9 <= $signed({1'b0, b8}) - $signed({1'b0, y8});
+        v9 <= $signed({1'b0, r8}) - $signed({1'b0, y8});
+        {r9, g9, b9} <= {r8, g8, b8};
+    end
+
+    // ---- stage 10: scaled to the 0.7 V code scale (x 86 / 256, x 154 / 256), the luma level
+    (* use_dsp = "yes" *) reg signed [16:0] up10 = 17'sd0, vp10 = 17'sd0;
+    reg  [7:0] yl10 = 8'd0, r10 = 8'd0, g10 = 8'd0, b10 = 8'd0;
+    wire [15:0] yn = y9 * 8'd163;
     // x 11/16 = (8x + 2x + x) / 16
     function [7:0] lvl(input [7:0] x);
         reg [11:0] t;
         begin t = {1'b0, x, 3'd0} + {3'd0, x, 1'b0} + {4'd0, x}; lvl = t[11:4]; end
     endfunction
     always @(posedge clk) begin
-        up5 <= u4 * 17'sd86;
-        vp5 <= v4 * 17'sd154;
-        yl5 <= ntsc ? 8'd88 + yn[15:8] : 8'd75 + lvl(y4);
-        r5 <= lvl(r4); g5 <= lvl(g4); b5 <= lvl(b4);
+        up10 <= u9 * 17'sd86;
+        vp10 <= v9 * 17'sd154;
+        yl10 <= ntsc ? 8'd88 + yn[15:8] : 8'd75 + lvl(y9);
+        r10 <= lvl(r9); g10 <= lvl(g9); b10 <= lvl(b9);
     end
 
-    // ---- stage 6: U, V (burst, blank); PAL's V switch
-    reg signed [8:0] u6 = 9'sd0, v6 = 9'sd0;
-    reg [7:0] yl6 = 8'd0, r6 = 8'd0, g6 = 8'd0, b6 = 8'd0;
+    // ---- stage 11: U, V (burst, blank); PAL's V switch
+    reg signed [8:0] u11 = 9'sd0, v11 = 9'sd0;
+    reg [7:0] yl11 = 8'd0, r11 = 8'd0, g11 = 8'd0, b11 = 8'd0;
     always @(posedge clk) begin
-        if (bst_p[5]) begin
-            u6 <= ntsc ? -9'sd36 : -9'sd26;
-            v6 <= ntsc ? 9'sd0 : (par_p[5] ? -9'sd26 : 9'sd26);
-        end else if (act_p[5]) begin
-            u6 <= up5[16:8];
-            v6 <= (ntsc || !par_p[5]) ? $signed(vp5[16:8]) : -$signed(vp5[16:8]);
+        if (bst_p[10]) begin
+            u11 <= ntsc ? -9'sd36 : -9'sd26;
+            v11 <= ntsc ? 9'sd0 : (par_p[10] ? -9'sd26 : 9'sd26);
+        end else if (act_p[10]) begin
+            u11 <= up10[16:8];
+            v11 <= (ntsc || !par_p[10]) ? $signed(vp10[16:8]) : -$signed(vp10[16:8]);
         end else begin
-            u6 <= 9'sd0; v6 <= 9'sd0;
+            u11 <= 9'sd0; v11 <= 9'sd0;
         end
-        yl6 <= cs_p[5] ? 8'd0 : (act_p[5] ? yl5 : 8'd75);
-        {r6, g6, b6} <= act_p[5] ? {r5, g5, b5} : 24'd0;
+        yl11 <= cs_p[10] ? 8'd0 : (act_p[10] ? yl10 : 8'd75);
+        {r11, g11, b11} <= act_p[10] ? {r10, g10, b10} : 24'd0;
     end
 
     // ---- the subcarrier: a 32-bit NCO per System Mode clock (mode_ctl.v's four), sin / cos from one ROM
@@ -206,35 +245,35 @@ module av_out (
         sn[240] = -8'sd49; sn[241] = -8'sd46; sn[242] = -8'sd43; sn[243] = -8'sd40; sn[244] = -8'sd37; sn[245] = -8'sd34; sn[246] = -8'sd31; sn[247] = -8'sd28;
         sn[248] = -8'sd25; sn[249] = -8'sd22; sn[250] = -8'sd19; sn[251] = -8'sd16; sn[252] = -8'sd12; sn[253] = -8'sd9; sn[254] = -8'sd6; sn[255] = -8'sd3;
     end
-    reg signed [7:0] s6 = 8'sd0, c6 = 8'sd0;
+    reg signed [7:0] s11 = 8'sd0, c11 = 8'sd0;
     always @(posedge clk) begin
-        s6 <= sn[ph[31:24]];
-        c6 <= sn[ph[31:24] + 8'd64];
+        s11 <= sn[ph[31:24]];
+        c11 <= sn[ph[31:24] + 8'd64];
     end
 
-    // ---- stage 7: U sin, V cos
-    (* use_dsp = "yes" *) reg signed [16:0] cu7 = 17'sd0, cv7 = 17'sd0;
-    reg [7:0] yl7 = 8'd0, r7 = 8'd0, g7 = 8'd0, b7 = 8'd0;
+    // ---- stage 12: U sin, V cos
+    (* use_dsp = "yes" *) reg signed [16:0] cu12 = 17'sd0, cv12 = 17'sd0;
+    reg [7:0] yl12 = 8'd0, r12 = 8'd0, g12 = 8'd0, b12 = 8'd0;
     always @(posedge clk) begin
-        cu7 <= u6 * s6;
-        cv7 <= v6 * c6;
-        yl7 <= yl6; {r7, g7, b7} <= {r6, g6, b6};
+        cu12 <= u11 * s11;
+        cv12 <= v11 * c11;
+        yl12 <= yl11; {r12, g12, b12} <= {r11, g11, b11};
     end
 
-    // ---- stage 8: chroma (/ 127), composite
-    wire signed [17:0] cs8w = cu7 + cv7;
-    wire signed [10:0] ch   = cs8w[17:7];
-    wire signed [10:0] chc  = ch > 11'sd127 ? 11'sd127 : (ch < -11'sd127 ? -11'sd127 : ch);
-    wire signed [10:0] cvbs = $signed({3'b000, yl7}) + chc;
+    // ---- stage 13: chroma (/ 127), composite
+    wire signed [17:0] cs13w = cu12 + cv12;
+    wire signed [10:0] ch    = cs13w[17:7];
+    wire signed [10:0] chc   = ch > 11'sd127 ? 11'sd127 : (ch < -11'sd127 ? -11'sd127 : ch);
+    wire signed [10:0] cvbs  = $signed({3'b000, yl12}) + chc;
     always @(posedge clk) begin
         if (rgb_mode) begin
-            r_o <= r7; g_o <= g7; b_o <= b7;
+            r_o <= r12; g_o <= g12; b_o <= b12;
         end else begin
-            g_o <= yl7;
+            g_o <= yl12;
             b_o <= 8'd128 + chc[7:0];
             r_o <= cvbs < 11'sd0 ? 8'd0 : (cvbs > 11'sd255 ? 8'd255 : cvbs[7:0]);
         end
-        syn_n <= ~cs_p[7];
+        syn_n <= ~cs_p[12];
         fb    <= rgb_mode;
     end
 endmodule

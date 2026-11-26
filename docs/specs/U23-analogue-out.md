@@ -1,6 +1,7 @@
 # U23 — Analogue picture on the A/V port of c64_basic (RGB, Y/C, composite)
 
-**Status:** built 2026-11-26 on branch `u18-avout` (from `u18-base4`); bench `avout` green; Gitea run 488 green (timing met); board test open.
+**Status:** built 2026-11-26 on branch `u18-avout` (from `u18-base4`); Gitea run 488 green; board: SCART RGB picture good (Alex, Sony,
+2026-11-26). The app's menu on the TV (the pixel layer) added the same day, built without a bench run (Alex: "das board ist der test").
 
 **Goal (Alex, 2026-11-23 and 2026-11-26):** the C64U's 9-pin DIN gives a picture for CRTs and SCART TVs, as Gideon's firmware does:
 RGB for SCART, or luma, chroma and composite. It follows the core (the VIC's own raster), and it is built to the known pinouts and
@@ -24,13 +25,20 @@ the video standards, not measured and iterated (Alex: "Einfach mal machen. Und d
   three of equalising pulses. All four System Modes: PAL and NTSC-50 on the 6569 raster (63 x 312), NTSC and PAL-60 on the 6567R8 raster
   (65 x 263); the colour encoding follows the System Mode (NTSC, NTSC-50: NTSC).
 - **Halt:** the raster runs on by itself while the VIC stands (machine halted, the freeze menu, a DMA cycle), so the TV keeps its sync;
-  the picture is black while the machine is halted. The freeze menu itself shows on HDMI only.
+  the VIC's picture is black while the machine is halted, as on HDMI.
+- **Menu (Alex 2026-11-26: everything the monitor shows, on the TV too, with the analogue settings; no still):** the app's menu is the
+  pixel layer (`pix_layer.v`, RGB565 in DDR2, the base's LVGL canvas 960 x 540). `pix_layer` reads its lines a second time for the TV
+  (own two-line buffer, the same DDR2 client, HDMI's line first when both wait) on av_out's raster: W x H spread over 1440 clocks from
+  clock 448 (6569 raster) / 480 (6567R8) and over 270 lines from line 15 / 240 lines from line 6 after the vertical sync, nearest pixel;
+  PX_CTRL, PX_SIZE, PX_STRIDE, PX_GALPHA, PX_KEY, PX_FRONT / PX_BACK as on HDMI (a flip at the TV frame start), scale and position HDMI's.
+  `av_out` lays it over the picture as HDMI does (key transparent, bg + a (fg - bg) / 256), then encodes RGB or Y/C.
+  overlay.v and c64_text.v stay HDMI only: trx64u's app does not use them.
 - Not used: Gideon's `C64_PHASE_INCR` (0x10180005) and the burst bit of C64_VIDEOFORMAT stay latched and ignored; the subcarrier comes
   from the NCO.
 
 ## Files
 
-`designs/c64_basic/av_out.v` (new), `top.v` (ports, instance, `fwd_avid`), `pins.xdc`, `build.tcl`; `software/trx64u/base/menu.toml`
+`designs/c64_basic/av_out.v` (new), `pix_layer.v` (the TV copy), `top.v` (ports, instance, `fwd_avid`), `pins.xdc`, `build.tcl`; `software/trx64u/base/menu.toml`
 (the row); bench `designs/c64_basic/sim/tb_av_out.v`, `sim/avout/run.sh` (`ci/sims.txt` tier 1 `avout`, `ci/sims.deps`).
 
 ## Checks
@@ -41,4 +49,6 @@ the video standards, not measured and iterated (Alex: "Einfach mal machen. Und d
 - Gitea run 488 (2026-11-26, `4a833868`): every stage green; c64_basic WNS +0.031 ns in impl pass 1; 27,919 LUT (85.6 %, +311 against
   `u18-base4`), 62 block RAM tiles (+1), 31 DSP (+7). `trx64u_4a833868.cor` of version `u18-avout-4a833868` passes MultiCore's
   `cor_pack.py check`.
-- Open: the board test: SCART RGB on Alex's Sony (picture, colours, PAL and NTSC), then Y/C / composite on a CRT or monitor.
+- Board 2026-11-26: SCART RGB on Alex's Sony: C64 picture and colours good; the menu missing (HDMI only then): added since.
+- Benches `avout` and `pixlayer` extended for the layer (TV pixels against the buffer, the halt), not run before the build (Alex).
+- Open: the menu on the TV (board), NTSC, Y/C / composite on a CRT or monitor.
