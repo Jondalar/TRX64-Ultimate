@@ -85,7 +85,7 @@
 // layer line k averages source lines m = floor(k H / L) and m + 1. Width: 2 clocks a source pixel, at most 1440 clocks
 // (W = 960: 1.5), centred on clock 1168 / 1200; clock j shows source pixel floor(j W / clocks) (nearest). So 720 x 576
 // gives 288 lines of 1440 clocks, 640 x 480 240 lines of 1280, 960 x 540 270 lines of 1440. A flip takes effect at this
-// raster's own frame start (tv_tl back to 0). Its own line buffers (two pairs, 2 x 256 x 128 bit) are filled by the same
+// raster's own frame start (tv_tl back to 0). Its own line buffer (two pairs of lines, 512 x 128 bit) is filled by the same
 // DDR2 client: one job at a time (HDMI's line, or the A/V port's pair), HDMI's first when both wait; a new request of an
 // output stops that output's job in progress (late), never the other's. A line not in when it starts is not shown at
 // all. Out, four vclk after tv_hc: tv_fg (RGB565, the pair's average; a key pixel of the pair leaves the other) and tv_on
@@ -429,15 +429,14 @@ module pix_layer #(
     end
 
     // ======================= the A/V port's requests and line buffers (U23; driven at the end, in vclk)
-    // A request is a pair of source lines (the two averaged into one TV line): the first into tlb_a, the second into tlb_b.
+    // A request is a pair of source lines (the two averaged into one TV line), into one buffer: {slot, half, word}.
     reg         tq_tgl = 1'b0, tq_slot = 1'b0;
     reg  [6:0]  tq_n = 7'd0;
     reg  [9:0]  tq_tag = 10'd0;         // {frame parity, layer line}
     reg  [31:0] tq_addr = 32'd0, tq_addr2 = 32'd0;
     wire        ftd_tgl, ftd_slot;      // fetch done (ui_clk)
     wire [9:0]  ftd_tag;
-    (* ram_style = "block" *) reg [127:0] tlb_a [0:255];
-    (* ram_style = "block" *) reg [127:0] tlb_b [0:255];
+    (* ram_style = "block" *) reg [127:0] tlb [0:511];
 
     // ======================= DDR2 side (ui_clk) ================================
     // One job at a time for two outputs: HDMI's line (rq_*) and the A/V port's pair of lines (tq_*). A request waits until
@@ -452,7 +451,7 @@ module pix_layer #(
     reg [11:0] h_tag;
     reg [9:0]  t_tag;
     reg        run = 1'b0, cur_tv = 1'b0;      // a job in progress; it is the A/V port's
-    reg        t_b = 1'b0, t_half = 1'b0;      // the A/V job: its second line asked for; its words landing into tlb_b
+    reg        t_b = 1'b0, t_half = 1'b0;      // the A/V job: its second line asked for; its words landing in the second half
     reg [26:0] t_b_addr;
     reg [6:0]  t_ncur;
     reg [26:0] rd_a;                    // MIG address of the next read
@@ -510,9 +509,8 @@ module pix_layer #(
             end
         end
         if (v_rd_data_valid) begin
-            if (!cur_tv)     lb[wa]    <= v_rd_data;
-            else if (t_half) tlb_b[wa] <= v_rd_data;
-            else             tlb_a[wa] <= v_rd_data;
+            if (!cur_tv) lb[wa] <= v_rd_data;
+            else         tlb[{wa[7], t_half, wa[6:0]}] <= v_rd_data;
             if (cur_tv && !t_half && wa[6:0] == t_ncur - 7'd1) begin
                 wa <= {cur_slot, 7'd0}; t_half <= 1'b1;
             end else
@@ -729,20 +727,26 @@ module pix_layer #(
         end
     end
 
-    // pixels: T1 position, T2 line buffers, T3 their output registers, T4 lane, key and the average of the pair (per
-    // channel, RGB565; a key pixel of the pair leaves the other alone, two keys are transparent)
+    // pixels: the pair's two words of the current source word in tcur_a / tcur_b, of the next in tnx_a / tnx_b, read one a
+    // clock from the one buffer: before the line (from clock tf_xs - 12) words 0 and 1, then at each word change the
+    // word after the next. T1 position, T2 lane, T3 key and the pair's average (per channel, RGB565; a key pixel of the
+    // pair leaves the other, two keys are transparent), T4 out.
     reg         th = 1'b0;
     reg  [11:0] thc = 12'd0, thacc = 12'd0;     // clocks into the layer; thc W mod tf_ths
     reg  [9:0]  tidx = 10'd0;                   // floor(thc W / tf_ths)
-    reg [127:0] tqa_q, tqb_q, tqa_r, tqb_r;
-    reg  [2:0]  tln2 = 3'd0, tln3 = 3'd0;
+    reg [127:0] tq, tnx_a, tnx_b, tcur_a, tcur_b;
+    reg  [6:0]  trw = 7'd0;                     // the word read; its half (B), meant
+    reg         trb = 1'b0, trv = 1'b0, trv1 = 1'b0, trb1 = 1'b0;
+    reg  [2:0]  tps = 3'd0;                     // preload steps
+    reg  [1:0]  tadv = 2'd0;                    // the next word's reads
+    reg  [15:0] fa2, fb2, tfg3;
     reg         ton2 = 1'b0, ton3 = 1'b0;
     wire [11:0] thacc_n = thacc + {2'd0, tf_w};
-    wire [15:0] fa = tqa_r[16*tln3 +: 16], fb = tqb_r[16*tln3 +: 16];
-    wire        ka = tf_ken && fa == tf_key, kb = tf_ken && fb == tf_key;
-    wire [5:0]  sr = {1'b0, fa[15:11]} + {1'b0, fb[15:11]};
-    wire [6:0]  sg = {1'b0, fa[10:5]}  + {1'b0, fb[10:5]};
-    wire [5:0]  sb = {1'b0, fa[4:0]}   + {1'b0, fb[4:0]};
+    wire        tstep   = th && thc != tf_ths - 12'd1 && thacc_n >= tf_ths;    // tidx moves on at this clock
+    wire        ka = tf_ken && fa2 == tf_key, kb = tf_ken && fb2 == tf_key;
+    wire [5:0]  sr = {1'b0, fa2[15:11]} + {1'b0, fb2[15:11]};
+    wire [6:0]  sg = {1'b0, fa2[10:5]}  + {1'b0, fb2[10:5]};
+    wire [5:0]  sb = {1'b0, fa2[4:0]}   + {1'b0, fb2[4:0]};
     always @(posedge vclk) begin
         if (tv_hc == tf_xs) begin
             th <= trow && tok; thc <= 12'd0; thacc <= 12'd0; tidx <= 10'd0;
@@ -752,9 +756,36 @@ module pix_layer #(
             if (thacc_n >= tf_ths) begin thacc <= thacc_n - tf_ths; tidx <= tidx + 10'd1; end
             else thacc <= thacc_n;
         end
-        tqa_q <= tlb_a[{tslot, tidx[9:3]}]; tqb_q <= tlb_b[{tslot, tidx[9:3]}]; tln2 <= tidx[2:0]; ton2 <= th;
-        tqa_r <= tqa_q;                     tqb_r <= tqb_q;                     tln3 <= tln2;      ton3 <= ton2;
-        tv_fg <= ka ? fb : kb ? fa : {sr[5:1], sg[6:1], sb[5:1]};
-        tv_on <= ton3 && !(ka && kb);
+        // the buffer: a read a clock, its word into tnx_a / tnx_b a clock later
+        tq   <= tlb[{tslot, trb, trw}];
+        trv1 <= trv; trb1 <= trb;
+        if (trv1) begin if (trb1) tnx_b <= tq; else tnx_a <= tq; end
+        if (tv_hc == tf_xs - 12'd12) tps <= 3'd1;
+        else if (tps != 3'd0) tps <= tps + 3'd1;
+        case (tps)
+        3'd1: begin trw <= 7'd0; trb <= 1'b0; trv <= 1'b1; end
+        3'd2: trb <= 1'b1;
+        3'd3: trv <= 1'b0;
+        3'd5: begin tcur_a <= tnx_a; tcur_b <= tnx_b; trw <= 7'd1; trb <= 1'b0; trv <= 1'b1; end
+        3'd6: trb <= 1'b1;
+        3'd7: trv <= 1'b0;
+        default: ;
+        endcase
+        if (tstep && tidx[2:0] == 3'd7) begin
+            tcur_a <= tnx_a; tcur_b <= tnx_b;
+            trw <= tidx[9:3] + 7'd2; trb <= 1'b0; trv <= 1'b1; tadv <= 2'd1;
+        end else if (tadv == 2'd1) begin
+            trb <= 1'b1; tadv <= 2'd2;
+        end else if (tadv == 2'd2) begin
+            trv <= 1'b0; tadv <= 2'd0;
+        end
+        // T2, T3, T4
+        fa2  <= tcur_a[16*tidx[2:0] +: 16];
+        fb2  <= tcur_b[16*tidx[2:0] +: 16];
+        ton2 <= th;
+        tfg3 <= ka ? fb2 : kb ? fa2 : {sr[5:1], sg[6:1], sb[5:1]};
+        ton3 <= ton2 && !(ka && kb);
+        tv_fg <= tfg3;
+        tv_on <= ton3;
     end
 endmodule
