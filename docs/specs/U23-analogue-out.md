@@ -1,7 +1,8 @@
 # U23 — Analogue picture on the A/V port of c64_basic (RGB, Y/C, composite)
 
 **Status:** built 2026-11-26 on branch `u18-avout` (from `u18-base4`); Gitea run 488 green; board: SCART RGB picture good (Alex, Sony,
-2026-11-26). The app's menu on the TV (the pixel layer) added the same day, built without a bench run (Alex: "das board ist der test").
+2026-11-26). The app's menu on the TV (the pixel layer) added the same day, built without a bench run (Alex: "das board ist der test");
+interlaced while halted 2026-11-27 (board: good); SDK `sdk-0.6.0-bc16620f` pinned 2026-11-27 (576p canvas 720 x 540, the menu opaque).
 
 **Goal (Alex, 2026-11-23 and 2026-11-26):** the C64U's 9-pin DIN gives a picture for CRTs and SCART TVs, as Gideon's firmware does:
 RGB for SCART, or luma, chroma and composite. It follows the core (the VIC's own raster), and it is built to the known pinouts and
@@ -38,7 +39,8 @@ the video standards, not measured and iterated (Alex: "Einfach mal machen. Und d
   the 576p / 480p canvas at half; T265 D10 "A": two lines averaged): H / 2 lines (at most 288 / 240), each the average of two source
   lines, centred on line 157 (6569 raster) / 132 (6567R8) after the vertical sync; in an interlaced field (halted) layer line k is
   source line m + 1 alone in field X, m in field Y (m = floor(k H / L); 576 lines: 2k + 1 / 2k), no average; 2 clocks a source pixel (at most 1440; 960 wide: 1.5),
-  centred on clock 1168 / 1200. HDMI at 576p (720 x 576 canvas) gives 288 x 360 on PAL, 480p (640 x 480) 240 x 320 on NTSC;
+  centred on clock 1168 / 1200. HDMI at 576p (720 x 540 canvas, MultiCore T259 D17) and 1080p (960 x 540) give 270 lines (lines 22 to 291; 540 interlaced while
+  halted) of 1440 clocks on PAL, 480p (640 x 480) 240 lines of 1280 on NTSC;
   PX_CTRL, PX_SIZE, PX_STRIDE, PX_GALPHA, PX_KEY, PX_FRONT / PX_BACK as on HDMI (a flip at the TV frame start), scale and position HDMI's.
   `av_out` lays it over the picture as HDMI does (key transparent, bg + a (fg - bg) / 256), then encodes RGB or Y/C.
   overlay.v and c64_text.v stay HDMI only: trx64u's app does not use them.
@@ -66,6 +68,14 @@ the video standards, not measured and iterated (Alex: "Einfach mal machen. Und d
   the Sony shows, about 275; the window cannot go lower: the active lines end at 300); text soft (thin horizontal strokes smeared by
   the average). MultiCore's host does the same (540 canvas to 270 lines, white 175). Alex: try interlace (above), built 2026-11-27;
   the benches do not exercise it (`avout` halts for three lines, `pixlayer` ties `tv_il` to 0).
-- Open: the interlaced menu on the board (HDMI at 576p), NTSC, Y/C / composite on a CRT or monitor; a setting "Primary out: HDMI /
-  Analog" that picks the 576p / 480p canvas for the TV whatever the HDMI mode is (the canvas is the base's, `video.cc`
+- Board 2026-11-27, interlace (`8482650d`, run 492: 28,495 LUT (87.4 %), 64 block RAM tiles, 34 DSP): the menu sharp (Alex: "Das
+  interlacing ist fein"). HDMI at 576p (canvas 720 x 576 then, 288 lines a field): the Sony cuts the top and the bottom (it shows about
+  275 lines a field); Alex's HDMI monitor cuts left, right and bottom (it overscans 576p; our AVI InfoFrame sends SCAN_INFO 00). HDMI
+  at 1080p (960 x 540, 270 lines a field): the menu fits on the Sony, the top row slightly cut. Alex: 576p for its larger letters,
+  nothing cut. MultiCore T259 D17 (2026-11-27, our change on their branch `fw/canvas-576`, their PR #160): the 576p canvas is 720 x 540,
+  18 lines down, for the host and every core. Pinned with SDK `sdk-0.6.0-bc16620f` (their `integration` bc16620f, the API headers of
+  b3f13bfc), which also makes the menu opaque (T239.3 D56: fixed transparency position 0, was 25 %). The bitstream is unchanged.
+- Open: the 576p canvas and the opaque menu on the board (the TV gets the 1080p lines 22 to 291: top row slightly cut there; MultiCore's
+  host puts its 270 lines at 24 to 293), the HDMI monitor's left and right edge at 576p, NTSC, Y/C / composite on a CRT or monitor;
+  a setting "Primary out: HDMI / Analog" that picks the 576p / 480p canvas for the TV whatever the HDMI mode is (the canvas is the base's, `video.cc`
   `menu_canvas_of`: MultiCore, after Alex has seen the core's part).

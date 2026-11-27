@@ -31,7 +31,8 @@ TREX CRT is an asset of the `fw-<branch>-<sha8>` pre-release beside `trx64u.cor`
 ## State
 
 Base 4.0 (MultiCore T239.3 P2-6, D57, D58; our P2-5, one joint cut, 2026-11-26): built on MultiCore's SDK 0.6.0 (base 4.0, the release
-`sdk-0.6.0-b3f13bfc`): the app links with our four libraries and TREX CRT, the symbol check passes, `trx64u.cor` packs with its ops and heap checks,
+`sdk-0.6.0-b3f13bfc`; since U23 `sdk-0.6.0-bc16620f`, the same API headers: the 576p menu canvas 720 x 540, the menu opaque): the app links
+with our four libraries and TREX CRT, the symbol check passes, `trx64u.cor` packs with its ops and heap checks,
 and `--emu` runs it in ue2emu 0.7.4 (BASIC READY, the 414 lines of `base/ops_trx64u.txt`, none missing either way; U18 §5). What changed: the C64's memory through the io
 group (`io->ram_read`, `ram_write`; `api->c64` is gone), the cartridge mode through `cart_regs.mode`, the port's pins through the TOML A block
 `u64_sys` (`cart_detect`), the monitor's port through `net->announce`, the debug block's hold in the monitor library (the TOML A's `trx_dbg_run.owner`,

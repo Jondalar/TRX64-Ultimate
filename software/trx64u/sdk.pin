@@ -1,7 +1,9 @@
 # The TRX64 SDK that software/trx64u builds against (U18). fetch_sdk.sh checks the tarball against this file and
 # unpacks it into software/trx64u/.sdk/ (not in git).
 # RELEASE: 0.6.0 (base 4.0), the GitHub release sdk_release of MultiCore's SDK lane in the builds repository (ci/pkg.env MC_BUILDS_REPO), published
-# from their branch t239.3, commit b3f13bfc (T239.3 P2-6, D57/D58): LibApi major 4 without trx, ring, c64 and lib->find; the base loads no library
+# from their branch integration, commit bc16620f (the merge of their #160, T259 D17: the 576p menu canvas is 720 x 540, 18 lines down; with #158:
+# the menu opaque, its fixed transparency at position 0, T239.3 D56). Its API headers are those of t239.3 b3f13bfc (T239.3 P2-6, D57/D58), the pin before (U23):
+# LibApi major 4 without trx, ring, c64 and lib->find; the base loads no library
 # file (a .u2a of kind lib is refused); libraries are linked through the TOML B and reach each other's exports at the slots of the link (libslot.h,
 # lib_slot), only those of the libraries they `needs`; register functions have C linkage; CoreDialogs (coredlg.h). Its rtl_check.py has
 # MultiCore's round 4 (rule C, "a decoded constant-0 arm counts as a read", is gone), which ci/lint.sh runs as `check` on c64_basic's TOML A.
@@ -13,12 +15,12 @@
 # here from the base archive (pack_cor.sh), and base_archive_sha256 is the hash of its lib/libtrxbase.a as VERSION names it.
 sdk_version=0.6.0
 sdk_tarball=trx64-sdk-0.6.0.tar.gz
-sdk_tarball_sha256=769c7d1eaae54c38912bf021c673609f50ca5845ca310a2cc580e5c071877e2b
-source_branch=t239.3
-source_commit=b3f13bfc
+sdk_tarball_sha256=b3744188de29b0b84cd87d9f043d3479f751cff7d5db39605a0b767111d40aa3
+source_branch=integration
+source_commit=bc16620f
 base_api=4.0
 abi_major=4
 api_headers_sha256=908e382622e163388b76e59e0b2ec821228618ba3c12675202a18d8da03d4e4a
-base_archive_sha256=20721cce6737cfdeef8ad77caf1b73330dbe3936db780ed10b1f465a215d54b7
+base_archive_sha256=2c87d5659c519923a5ed93c0ebb56b789e8b2337a9283a7e080f0cca66eca249
 # The online search is no sub-app any more (base 4.0, D58): apps/online is linked into the app from app/toml_b.toml. The release's unzip.u2a is not taken.
-sdk_release=sdk-0.6.0-b3f13bfc
+sdk_release=sdk-0.6.0-bc16620f
