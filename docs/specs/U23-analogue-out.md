@@ -2,7 +2,8 @@
 
 **Status:** built 2026-11-26 on branch `u18-avout` (from `u18-base4`); Gitea run 488 green; board: SCART RGB picture good (Alex, Sony,
 2026-11-26). The app's menu on the TV (the pixel layer) added the same day, built without a bench run (Alex: "das board ist der test");
-interlaced while halted 2026-11-27 (board: good); SDK `sdk-0.6.0-bc16620f` pinned 2026-11-27 (576p canvas 720 x 540, the menu opaque).
+interlaced while halted 2026-11-27 (board: good); SDK `sdk-0.6.0-bc16620f` pinned 2026-11-27 (576p canvas 720 x 540, the menu opaque),
+then `sdk-0.6.0-bbf383ec` the same day (MultiCore T154 D6: the cartridge's write-back holds the flash only for the copy).
 
 **Goal (Alex, 2026-11-23 and 2026-11-26):** the C64U's 9-pin DIN gives a picture for CRTs and SCART TVs, as Gideon's firmware does:
 RGB for SCART, or luma, chroma and composite. It follows the core (the VIC's own raster), and it is built to the known pinouts and
@@ -75,7 +76,13 @@ the video standards, not measured and iterated (Alex: "Einfach mal machen. Und d
   nothing cut. MultiCore T259 D17 (2026-11-27, our change on their branch `fw/canvas-576`, their PR #160): the 576p canvas is 720 x 540,
   18 lines down, for the host and every core. Pinned with SDK `sdk-0.6.0-bc16620f` (their `integration` bc16620f, the API headers of
   b3f13bfc), which also makes the menu opaque (T239.3 D56: fixed transparency position 0, was 25 %). The bitstream is unchanged.
-- Open: the 576p canvas and the opaque menu on the board (the TV gets the 1080p lines 22 to 291: top row slightly cut there; MultiCore's
+- Board 2026-11-27 (Alex): the analogue picture good. Saving in a cartridge (Wasteland) about ten times slower than trx64g and than trx64u
+  before the SDK. Cause in MultiCore's base (T154): the write-back held the cartridge's flash (`C64_IRQ_FLASH` off, the C64 waits on a
+  flash write) for the whole rebuild of the `.crt` file; the firmware before held it only for the copy into RAM. MultiCore T154 D6 (Alex
+  2026-11-27, our change on their branch `fw/wb-async`, their PR #162): the changed 8 KiB blocks are copied under the hold, the hold ends,
+  the file is written from the copy and the old file. Pinned with SDK `sdk-0.6.0-bbf383ec` (their `integration` bbf383ec, base ca07a9ef,
+  the same API headers). The bitstream is unchanged.
+- Open: the save speed on the board (Wasteland on trx64u against trx64g, T154 S9); the 576p canvas and the opaque menu on the board (the TV gets the 1080p lines 22 to 291: top row slightly cut there; MultiCore's
   host puts its 270 lines at 24 to 293), the HDMI monitor's left and right edge at 576p, NTSC, Y/C / composite on a CRT or monitor;
   a setting "Primary out: HDMI / Analog" that picks the 576p / 480p canvas for the TV whatever the HDMI mode is (the canvas is the base's, `video.cc`
   `menu_canvas_of`: MultiCore, after Alex has seen the core's part).
