@@ -15,6 +15,15 @@
 // a DMA cycle) the raster runs on by itself from where the VIC stood, so the TV keeps its sync; the VIC's picture is black while
 // halted, as on HDMI.
 //
+// Interlace while halted (U23, T259 D11: the menu's 576 / 480 lines in two fields): from the first frame start the raster
+// reaches on its own while the machine is halted, frames alternate between field X (the sync block as above; on the 6569
+// raster the frame has one more line, the blank line 300 twice) and field Y (the sync block half a line away: from the middle
+// of line 301 on the 6569 raster, from the middle of line 13 on the 6567R8, which then skips line 23). Every field is 312.5 /
+// 262.5 lines from vertical sync to vertical sync, and Y's lines lie half a field line above X's: Y shows the layer's even
+// lines, X its odd ones (il_o, fo_o: the frame's, for pix_layer, which takes them at line tl 0). The first VIC dot that moves, or
+// the end of the halt, ends it at once (progressive again; the TV locks anew). The PAL V switch keeps alternating over the
+// repeated and the skipped line.
+//
 // The pixel layer (the app's menu, pix_layer.v) is laid over the VIC's picture as on HDMI: pix_layer takes this raster (hc, tl,
 // v60_o), places the layer on it and gives its pixel four clocks later (ly_fg, ly_on, ly_ga); here bg + a (fg - bg) / 256 per
 // channel, a = the global alpha where the layer is on. Both modes then encode the result.
@@ -39,6 +48,8 @@ module av_out (
     output wire [11:0] hc,              // the raster for the pixel layer: the clock of the line (dot x 4 + the dot's clock),
     output reg  [8:0]  tl = 9'd0,       //   the line from the end of the vertical sync (0 = the first after it),
     output wire        v60_o,           //   the 6567R8 raster
+    output reg         il_o = 1'b0,     //   interlaced (halted); as of line tl 0, for the field that starts there
+    output reg         fo_o = 1'b0,     //   that field shows the layer's odd lines (field X)
     input  wire [15:0] ly_fg,           // the layer's pixel (RGB565), four clocks after hc
     input  wire        ly_on,           //   inside the layer, its line in, not the key
     input  wire [8:0]  ly_ga,           //   the frame's global alpha, 0..256
@@ -71,43 +82,67 @@ module av_out (
     wire [9:0] SE0  = v60 ? 10'd234 : 10'd227;
     wire [9:0] SE1  = v60 ? 10'd494 : 10'd479;
 
-    // own counters: they follow the VIC whenever its raster x moves, and run on by themselves when it stands
+    // own counters: they follow the VIC whenever its raster x moves, and run on by themselves when it stands.
+    // il: interlaced (from a frame start reached on its own while halted); fy: this frame is field Y; rep: line 300 was
+    // repeated in this frame; pflip: the V switch's correction for the repeated / skipped line
     reg  [9:0] px_d = 10'd0, ax = 10'd0;
     reg  [8:0] ay = 9'd0;
     reg  [1:0] dc = 2'd0;
+    reg        il = 1'b0, fy = 1'b0, rep = 1'b0, pflip = 1'b0;
+    wire       rep_now  = il && !fy && !v60 && ay == VVE && !rep;     // field X, 6569 raster: line 300 once more
+    wire       skip_now = il && fy && v60 && ay == VVS - 9'd1;         // field Y, 6567R8 raster: past line 23
     always @(posedge clk) begin
         px_d <= px;
         if (px != px_d) begin
             ax <= px; ay <= py; dc <= 2'd0;
+            il <= 1'b0; fy <= 1'b0;
         end else begin
+            if (!blank_s[1]) begin il <= 1'b0; fy <= 1'b0; end
             dc <= dc + 2'd1;
             if (dc == 2'd3) begin
                 if (ax >= W - 10'd1) begin
                     ax <= 10'd0;
-                    ay <= (ay >= L - 9'd1) ? 9'd0 : ay + 9'd1;
+                    if (rep_now) begin
+                        rep <= 1'b1; pflip <= ~pflip;
+                    end else if (skip_now) begin
+                        ay <= ay + 9'd2; pflip <= ~pflip;
+                    end else if (ay >= L - 9'd1) begin
+                        ay  <= 9'd0;
+                        rep <= 1'b0;
+                        il  <= blank_s[1];
+                        fy  <= il && blank_s[1] && !fy;
+                    end else ay <= ay + 9'd1;
                 end else ax <= ax + 10'd1;
             end
         end
-        tl <= (ay > VVS) ? ay - VVS - 9'd1 : ay + (L - VVS - 9'd1);
+        tl   <= (ay > VVS) ? ay - VVS - 9'd1 : ay + (L - VVS - 9'd1);
+        il_o <= il;
+        fo_o <= !fy;
     end
     assign hc    = {ax, dc};
     assign v60_o = v60;
 
-    // ---- stage 1: sync, picture, burst flags; the colour index
-    wire [8:0] vl    = ay - VBS;
-    wire       in_vs = ay >= VBS && vl < 9'd9;
-    wire       eq    = (ax >= 10'd10 && ax < 10'd30) || (ax >= EQ0 && ax < EQ1);
-    wire       se    = (ax >= 10'd10 && ax < SE0) || (ax >= EQ0 && ax < SE1);
-    wire       hs    = ax >= 10'd10 && ax < HSE;
+    // ---- stage 1: sync, picture, burst flags; the colour index. The sync block by half lines (h: the line's second half,
+    //      from the second pulse on): kk counts half lines from line VBS - 1; the block is the 18 half lines from kk = 2
+    //      (field Y: 3 on the 6569 raster, 1 on the 6567R8), equalising, broad, equalising, six each
+    wire       h     = ax >= EQ0;
+    wire [9:0] kk    = {ay - VBS + 9'd1, h};
+    wire [9:0] kb    = (il && fy) ? (v60 ? 10'd1 : 10'd3) : 10'd2;
+    wire [9:0] kq    = kk - kb;
+    wire       in_vs = kq < 10'd18;
+    wire       eqh   = kq < 10'd6 || kq >= 10'd12;
+    wire       eq    = h ? ax < EQ1 : (ax >= 10'd10 && ax < 10'd30);
+    wire       se    = h ? ax < SE1 : (ax >= 10'd10 && ax < SE0);
+    wire       hs    = !h && ax >= 10'd10 && ax < HSE;
     wire [9:0] BS    = HSE + 10'd4;
     wire [9:0] BE    = BS + (ntsc ? 10'd20 : 10'd18);
     reg        cs1 = 1'b0, act1 = 1'b0, bst1 = 1'b0, par1 = 1'b0, blk1 = 1'b0;
     reg  [3:0] col1 = 4'd0;
     always @(posedge clk) begin
-        cs1  <= in_vs ? ((vl < 9'd3 || vl >= 9'd6) ? eq : se) : hs;
+        cs1  <= in_vs ? (eqh ? eq : se) : hs;
         act1 <= ax >= 10'd90 && ax < HVE && !(ay >= VVE && ay <= VVS);
         bst1 <= !in_vs && ax >= BS && ax < BE;
-        par1 <= ay[0];
+        par1 <= ay[0] ^ pflip;
         blk1 <= blank_s[1];
         col1 <= pix;
     end

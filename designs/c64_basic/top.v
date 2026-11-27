@@ -1253,12 +1253,12 @@ module top #(
     // ---- U23: the analogue picture on the A/V port, on the VIC's own raster (av_out.v), the pixel layer over it (pix_layer.v) --
     wire [11:0] av_hc;
     wire [8:0]  av_tl, av_ga;
-    wire        av_v60, av_on;
+    wire        av_v60, av_on, av_il, av_fo;
     wire [15:0] av_fg;
     av_out avo (
         .clk(sys_clk), .pix(pix_color), .px(pix_x), .py(pix_y), .vmode(vmode_sys), .fmt(video_fmt), .blank(c64_halted),
         .pal_clk(cpu_clk), .pal_we(pal_we), .pal_addr(pal_addr), .pal_wdata(pal_wdata),
-        .hc(av_hc), .tl(av_tl), .v60_o(av_v60), .ly_fg(av_fg), .ly_on(av_on), .ly_ga(av_ga),
+        .hc(av_hc), .tl(av_tl), .v60_o(av_v60), .il_o(av_il), .fo_o(av_fo), .ly_fg(av_fg), .ly_on(av_on), .ly_ga(av_ga),
         .r_o(AVID_R), .g_o(AVID_G), .b_o(AVID_B), .syn_n(AVID_SYNCn), .fb(AVID_FB)
     );
     // the DAC's clock: the inverted sys_clk, so it takes each word (IOB flops on the rising edge) half a clock later
@@ -1617,7 +1617,7 @@ module top #(
         .v_rdy(v_rdy), .v_wdf_data(v_wdf_data), .v_wdf_mask(v_wdf_mask), .v_wdf_wren(v_wdf_wren),
         .v_rd_data(c_rd_data), .v_rd_data_valid(v_rd_valid), .v_urgent(v_urgent),
         .vclk(sys_clk), .pix(pix_color), .px(pix_x), .py(pix_y), .v60(v60),
-        .tv_hc(av_hc), .tv_tl(av_tl), .tv_v60(av_v60), .tv_fg(av_fg), .tv_on(av_on), .tv_ga(av_ga),
+        .tv_hc(av_hc), .tv_tl(av_tl), .tv_v60(av_v60), .tv_il(av_il), .tv_fo(av_fo), .tv_fg(av_fg), .tv_on(av_on), .tv_ga(av_ga),
         .clk(pix_clk), .ce(pce), .hact(m_hact), .vact(m_vact), .xact0(m_xact0), .yact0(m_yact0),
         .rgb_in(o_rgb), .de_in(o_de), .hs_in(o_hs), .vs_in(o_vs), .cx_in(o_cx), .cy_in(o_cy),
         .rgb(p_rgb), .de(p_de), .hs(p_hs), .vs(p_vs), .cx(p_cx), .cy(p_cy)

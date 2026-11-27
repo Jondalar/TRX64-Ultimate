@@ -82,7 +82,9 @@
 // PX_CTRL's enable and format, PX_SIZE, PX_STRIDE, PX_GALPHA, PX_KEY, PX_FRONT and PX_BACK hold for it as for HDMI; the
 // scale and PX_POS are HDMI's. The layer is halved (Alex 2026-11-26: the 576p / 480p canvas shown at half; T265 D10 "A":
 // two lines averaged): L = H / 2 lines (at most 288 on the 6569 raster, 240 on the 6567R8), centred on line 157 / 132;
-// layer line k averages source lines m = floor(k H / L) and m + 1. Width: 2 clocks a source pixel, at most 1440 clocks
+// layer line k averages source lines m = floor(k H / L) and m + 1; in an interlaced field (tv_il, taken at the frame
+// start with tv_fo; T259 D11: while the machine is halted) it shows source line m + tv_fo alone (both words of the pair
+// fetched from it, so the average is that line). Width: 2 clocks a source pixel, at most 1440 clocks
 // (W = 960: 1.5), centred on clock 1168 / 1200; clock j shows source pixel floor(j W / clocks) (nearest). So 720 x 576
 // gives 288 lines of 1440 clocks, 640 x 480 240 lines of 1280, 960 x 540 270 lines of 1440. A flip takes effect at this
 // raster's own frame start (tv_tl back to 0). Its own line buffer (two pairs of lines, 512 x 128 bit) is filled by the same
@@ -124,6 +126,8 @@ module pix_layer #(
     input  wire [11:0]  tv_hc,          // U23: av_out's raster (vclk)
     input  wire [8:0]   tv_tl,
     input  wire         tv_v60,
+input  wire         tv_il,          // av_out: interlaced field (taken at tv_tl 0)
+input  wire         tv_fo,          //   the field shows the odd layer lines
     output reg  [15:0]  tv_fg = 16'd0,
     output reg          tv_on = 1'b0,
     output reg  [8:0]   tv_ga = 9'd256,
@@ -658,6 +662,7 @@ module pix_layer #(
     reg  [10:0] tf_h = 11'd540;
     reg  [15:0] tf_stride = 16'd1920, tf_key = 16'd0;
     reg  [8:0]  tf_lv = 9'd270, tf_t0 = 9'd22;
+    reg         tf_il = 1'b0, tf_fo = 1'b0;
     reg  [11:0] tf_ths = 12'd1440, tf_xs = 12'd448;
     // requests: layer line tq_k (its first source line tq_m at tq_a) is asked for when line tf_t0 - 1 + tq_k starts; tq_acc
     // is tq_k H mod tf_lv, the step's remainder, brought below tf_lv one subtraction (and one source line) a clock
@@ -670,6 +675,7 @@ module pix_layer #(
     reg         trow = 1'b0, tok = 1'b0, tslot = 1'b0;
     wire        tnl = tv_tl != tl_d;
     wire [8:0]  tk  = tv_tl - tf_t0;
+    wire [31:0] tq_nx = (tq_m + 11'd1 < tf_h) ? tq_a + {16'd0, tf_stride} : tq_a;   // source line m + 1 (m at the end)
     always @(posedge vclk) begin
         tv_fr_s <= {tv_fr_s[1:0], front_tgl};
         tv_bk_s <= {tv_bk_s[1:0], back_tgl};
@@ -691,6 +697,8 @@ module pix_layer #(
             tf_ths    <= hs_c;
             tf_xs     <= TXC - {1'b0, hs_c[11:1]};
             tf_stride <= t_stride;
+            tf_il     <= tv_il;
+            tf_fo     <= tv_fo;
             tv_ga     <= {1'b0, t_gai} + t_gai[7];
             tf_ken    <= t_key[16];
             tf_key    <= t_key[15:0];
@@ -704,8 +712,8 @@ module pix_layer #(
             end else
                 tq_a    <= t_front;
         end else if (tnl && tf_en && tv_tl + 9'd1 >= tf_t0 && tq_k < tf_lv) begin
-            tq_addr  <= tq_a;
-            tq_addr2 <= (tq_m + 11'd1 < tf_h) ? tq_a + {16'd0, tf_stride} : tq_a;
+            tq_addr  <= (tf_il && tf_fo) ? tq_nx : tq_a;
+            tq_addr2 <= (tf_il && !tf_fo) ? tq_a : tq_nx;
             tq_n     <= tf_w[9:3] + (tf_w[2:0] != 3'd0);
             tq_slot  <= tq_k[0];
             tq_tag   <= {tpar, tq_k};

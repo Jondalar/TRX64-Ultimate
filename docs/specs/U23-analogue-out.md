@@ -26,11 +26,18 @@ the video standards, not measured and iterated (Alex: "Einfach mal machen. Und d
   (65 x 263); the colour encoding follows the System Mode (NTSC, NTSC-50: NTSC).
 - **Halt:** the raster runs on by itself while the VIC stands (machine halted, the freeze menu, a DMA cycle), so the TV keeps its sync;
   the VIC's picture is black while the machine is halted, as on HDMI.
+- **Interlace while halted (Alex 2026-11-27, T259 D11 option b: all 576 / 480 menu lines):** from the first frame start the raster
+  reaches on its own while the machine is halted, frames alternate between field X (sync block as above; the 6569 frame has the blank
+  line 300 twice, 313 lines) and field Y (sync block half a line later, from the middle of line 301, 312 lines; on the 6567R8 half a
+  line earlier, from the middle of line 13, and line 23 skipped, 262 lines; X 263). Every field is 312.5 / 262.5 lines from vertical
+  sync to vertical sync; Y's lines lie half a field line above X's. The PAL V switch keeps alternating. The first VIC dot that moves,
+  or the end of the halt, makes it progressive again (the TV locks anew when the menu opens and closes).
 - **Menu (Alex 2026-11-26: everything the monitor shows, on the TV too, with the analogue settings; no still):** the app's menu is the
   pixel layer (`pix_layer.v`, RGB565 in DDR2, the base's LVGL canvas 960 x 540). `pix_layer` reads its lines a second time for the TV
   (own buffers for a pair of lines, the same DDR2 client, HDMI's line first when both wait) on av_out's raster, halved (Alex 2026-11-26:
   the 576p / 480p canvas at half; T265 D10 "A": two lines averaged): H / 2 lines (at most 288 / 240), each the average of two source
-  lines, centred on line 157 (6569 raster) / 132 (6567R8) after the vertical sync; 2 clocks a source pixel (at most 1440; 960 wide: 1.5),
+  lines, centred on line 157 (6569 raster) / 132 (6567R8) after the vertical sync; in an interlaced field (halted) layer line k is
+  source line m + 1 alone in field X, m in field Y (m = floor(k H / L); 576 lines: 2k + 1 / 2k), no average; 2 clocks a source pixel (at most 1440; 960 wide: 1.5),
   centred on clock 1168 / 1200. HDMI at 576p (720 x 576 canvas) gives 288 x 360 on PAL, 480p (640 x 480) 240 x 320 on NTSC;
   PX_CTRL, PX_SIZE, PX_STRIDE, PX_GALPHA, PX_KEY, PX_FRONT / PX_BACK as on HDMI (a flip at the TV frame start), scale and position HDMI's.
   `av_out` lays it over the picture as HDMI does (key transparent, bg + a (fg - bg) / 256), then encodes RGB or Y/C.
@@ -55,6 +62,10 @@ the video standards, not measured and iterated (Alex: "Einfach mal machen. Und d
 - Benches `avout` and `pixlayer` extended for the layer (TV pixels against the buffer, the halt), not run before the build (Alex).
 - Board 2026-11-26, first menu build (`7d896cc9`: 960 x 540 to 270 lines, every second line, from line 15): the menu on the Sony,
   about 10 lines too high (top row cut, black below), text not readable. Changed to the halving above.
-- Open: the halved menu on the board (HDMI at 576p), NTSC, Y/C / composite on a CRT or monitor; a setting "Primary out: HDMI /
+- Board 2026-11-27, halving (`fb7e6eae`, HDMI 576p): the menu on the Sony, top row cut, black band below (288 lines are more than
+  the Sony shows, about 275; the window cannot go lower: the active lines end at 300); text soft (thin horizontal strokes smeared by
+  the average). MultiCore's host does the same (540 canvas to 270 lines, white 175). Alex: try interlace (above), built 2026-11-27;
+  the benches do not exercise it (`avout` halts for three lines, `pixlayer` ties `tv_il` to 0).
+- Open: the interlaced menu on the board (HDMI at 576p), NTSC, Y/C / composite on a CRT or monitor; a setting "Primary out: HDMI /
   Analog" that picks the 576p / 480p canvas for the TV whatever the HDMI mode is (the canvas is the base's, `video.cc`
   `menu_canvas_of`: MultiCore, after Alex has seen the core's part).
