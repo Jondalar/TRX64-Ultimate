@@ -220,6 +220,7 @@ static const LibOpDecl ops[] = {
     { "u64.set_palette", file_name_arg, 1, op_palette_default },
     { "u64.power_off", 0, 0, op_power_off },
     { "u64.power_cycle", 0, 0, op_power_cycle },
+    { "machine.power_off", 0, 0, op_power_off },                // U24 T3: the base's machine:poweroff names it
     // c64core.cc: what desc.toml names (put_op, service_op, type_op, run_op), the program and cartridge runs of the menu, the base's "Run with App" (MultiCore
     // PRG_APP_OP), the Library's T64 list (menuvlist.cc), the DMA service (dmasvc.cc) and the machine's memory (MultiCore memops.h)
     { "machine.read_mem", mem_read_args, 2, c64_mem_read },
@@ -232,6 +233,8 @@ static const LibOpDecl ops[] = {
     { "files.run_with_app", path_arg, 1, c64_run_with_app },
     { "prg.load", load_args, 2, c64_load },
     { "c64.run_crt", path_arg, 1, c64_run_crt },
+    { "crt.run", path_arg, 1, c64_run_crt },                    // U24 T3: the base's runners:run_crt names the generic name
+    { "prg.load_reset", path_arg, 1, c64_load_reset },          // U24 T3: the base's runners:load_prg
     { "c64.dma_prg", path_arg, 1, c64_dma },
     { "dma.write", dma_write_args, 2, c64_dma_write },
     { "dma.kernal", rom_arg, 1, c64_put_kernal },

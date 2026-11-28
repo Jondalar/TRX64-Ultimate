@@ -1,6 +1,7 @@
 # U24 — C64RE drives trx64u as it drives trx64g: the Ultimate's REST shape in the base, the keys, the uploads, the token
 
-**Status:** SPEC 2026-11-28, nothing built. §6 answered (D4, D5); next: the parts of §4 in their order.
+**Status:** BUILDING 2026-11-28. §6 answered (D4, D5). Built: T3 (here, local build), C1-C3 (C64RE branch), B1, B2, B4 (MultiCore
+branch `fw/u24-ultimate-rest`, their T268). Next: B5-B9, then T1, T2, T4, the board test.
 **Repo:** TRX64U-MultiCore (the base: REST routes, the body path, the token check for libraries; one `fw/` branch that MultiCore reviews
 and pushes, Alex merges); TRX64-Ultimate (the trx64u library: the monitor socket, two operations, the SDK pin, the board test);
 C64ReverseEngineeringMCP (the token; its own spec, §4 "C64RE").
@@ -239,3 +240,10 @@ needs a new spec (next free number 922 on 2026-11-28, `specs/README.md:8-9`).
   Found on the way: the REST keyboard and joystick of trx64g are in the base already; `runners:load_prg` names the wrong operation;
   the monitor socket's gate; trx64g's own 4096-byte input cap; the trx64g tap timing is 40 ms down / 20 ms up (the 60/40 ms constants
   of `route_input.cc:170-172` are only used by `tap_live_keyboard_matrix`, which nothing calls).
+- **2026-11-28: T3 built.** `crt.run` and `machine.power_off` are second names of `c64.run_crt` and `u64.power_off`;
+  `prg.load_reset` is a new job kind `J_PLACE` in `c64core.cc`: reset, the file placed as "Run PRG" places it (BASIC at $0801
+  relinked, pointers set), the device id poked, READY, nothing typed. `ops_trx64u.txt` lists the three. Local build against SDK
+  0.6.0 (bbf383ec): app links, `trx64u.cor` packs and passes cor_pack's checks; the emulator's operation check (`--emu`) runs in CI.
+  C64RE's side (C1-C3) is spec 922 there, built on its own branch with its smokes green. The base (MultiCore T268): B1 body path,
+  B2 info/version/refusals, B4 runners built on `fw/u24-ultimate-rest`; D4 covers every alias row, `runners:run_crt` names `crt.run`
+  (no D24 ledger exception).

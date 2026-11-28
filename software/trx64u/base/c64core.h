@@ -15,6 +15,7 @@ int c64_run(CoreCtx *c, const OpArgs &a, OpOut &o);
 int c64_run_with_app(CoreCtx *c, const OpArgs &a, OpOut &o);
 int c64_load(CoreCtx *c, const OpArgs &a, OpOut &o);
 int c64_run_crt(CoreCtx *c, const OpArgs &a, OpOut &o);
+int c64_load_reset(CoreCtx *c, const OpArgs &a, OpOut &o);
 int c64_dma(CoreCtx *c, const OpArgs &a, OpOut &o);
 int c64_dma_write(CoreCtx *c, const OpArgs &a, OpOut &o);
 int c64_run_t64(CoreCtx *c, const OpArgs &a, OpOut &o);
