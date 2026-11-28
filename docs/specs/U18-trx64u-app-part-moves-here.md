@@ -1460,3 +1460,6 @@ Nothing decided yet.
     `g_port`): on trx64u `ram_size` is 0, `ram_read` gives zeros, `ram_write`, `eeprom_get` and `eeprom_put` do nothing, so Timewarp keeps no
     cartridge RAM and no GMod2 EEPROM; `cart_run` is not gated. In 0.5.2 both asked `appsvc_c64()`. On the board (2026-11-26, Alex): the
     `.u2a` is installed under `cores/trx64u/apps/`, F7 does not list it.
+- **2026-11-28: a gap of the move, now U24.** C64RE's `c64u` backend (REST in the Ultimate's shape, `machine:input`, uploads, the
+  monitor socket) worked with trx64g and was never carried over to trx64u's base; the move did not list it. U24
+  ([U24-c64re-on-trx64u.md](U24-c64re-on-trx64u.md)) builds it.
