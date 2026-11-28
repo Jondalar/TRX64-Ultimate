@@ -1,6 +1,6 @@
 # U24 — C64RE drives trx64u as it drives trx64g: the Ultimate's REST shape in the base, the keys, the uploads, the token
 
-**Status:** SPEC 2026-11-28, nothing built. Open: Alex's answers to §6, then the parts of §4 in their order.
+**Status:** SPEC 2026-11-28, nothing built. §6 answered (D4, D5); next: the parts of §4 in their order.
 **Repo:** TRX64U-MultiCore (the base: REST routes, the body path, the token check for libraries; one `fw/` branch that MultiCore reviews
 and pushes, Alex merges); TRX64-Ultimate (the trx64u library: the monitor socket, two operations, the SDK pin, the board test);
 C64ReverseEngineeringMCP (the token; its own spec, §4 "C64RE").
@@ -75,6 +75,15 @@ What the base already has, so U24 builds routes and not machinery:
 - **D3:** parity. Everything C64RE's `c64u` backend does with trx64g works with trx64u: keys, joystick, PRG/CRT/disk upload and run,
   drives, reset/reboot/poweroff, the video/audio streams for screenshots, ident/probe/select. Done means end to end on the board; a
   part not built is a decision of Alex's, listed here (§6), never left out silently.
+- **D4 (Q1, option a):** the token counts as the person's consent. A token holder's Ultimate routes (`machine:reset`, `:reboot`)
+  and a monitor connection with a valid token run unasked; `/v1/ops/...` and the menu keep asking (MultiCore D19a). MultiCore
+  records it against D19a.
+- **D5 (Q2, option b):** the six things C64RE does not send are built too, as trx64g has them: mouse events in `machine:input`
+  (the fork's `rest_mouse_queue.h` path), `multipart/form-data` uploads (the file part and its name, as the fork's routes take them),
+  chunked request bodies (as the fork's `httpd/c-version/lib/http_protocol.c`), `GET /v1/version` (`{"version":"0.1"}`), the IEC
+  file system (`softiec`) and printer entries of `/v1/drives` from what the core has (as `IecInterface::info` lists them), and the
+  image types d64/g64/d71/g71/d81 on a drive as far as the drive library and the bitstream take them (on the same bitstream, the
+  same answer as trx64g's).
 
 ## 3. The contract, route by route
 
@@ -104,8 +113,8 @@ for start-monitor) and 404 (start-monitor). Every answer of a U24 route carries 
 
 Contract points that hold for every row:
 
-- **Bodies.** A body is read by its `Content-Length`; chunked stays 501. Uploads are raw (`application/octet-stream` or none); a
-  `multipart/*` body is 415 "send the file as the raw body" (Q2). trx64g ignores write errors and truncates an upload that does not
+- **Bodies.** A body is read by its `Content-Length` or chunked (D5). Uploads are raw (`application/octet-stream` or none) or
+  `multipart/form-data` with one file part, as trx64g takes them (D5). trx64g ignores write errors and truncates an upload that does not
   fit (`attachment_writer.h:134-139`); the base does not take that over: a body larger than the free space of Temp is 413 before it is
   read, a failed write is 507 and the file is removed.
 - **Temp files.** One managed temp file per upload (`create_temp_file("upload", "upload.<ext>")`, the FileManager's cleanup as on
@@ -134,16 +143,17 @@ monitor socket), **T228 R21** (trx64u does what TRX64-Ultimate's firmware does, 
   the ones below), into a heap buffer up to a cap the route names (`machine:input`: 16 KB, the worst batch of `input_api.h`'s schema:
   64 events of 8 names of up to 17 characters), or into a managed temp file on Temp (the upload routes of B4, B5). 413 when
   `Content-Length` is above the cap or the free space; 507 and the file removed on a write error; the per-`recv` timeout stays 5 s;
-  the start gate and the host application (`hostapp/webnet.cc`, which gets no sink) unchanged. `HttpReq` keeps its 1024-byte inline body
+  the start gate and the host application (`hostapp/webnet.cc`, which gets no sink) unchanged. Chunked bodies and
+  `multipart/form-data` (one file part, its file name) as trx64g takes them (D5). `HttpReq` keeps its 1024-byte inline body
   for everything else. Files: `coreapp/src/httpreq.h/.cc`, `nettransport.h/.cc`, `restsrv.cc`, `rest.h/.cc`.
-- **B2 — `/v1/info` and the refusals in the Ultimate's shape.** One builder of the identity fields for UDP 64 and `/v1/info`
+- **B2 — `/v1/info`, `/v1/version` (D5) and the refusals in the Ultimate's shape.** One builder of the identity fields for UDP 64 and `/v1/info`
   (out of `netsvc.cc`'s ident task): `/v1/info` adds `product` (the bare name, `getProductString`), `firmware_version`,
   `git_commit_hash`, `fpga_version`, `core_version`, `hostname`, `ethernet_mac`/`wifi_mac` as trx64g, `trx64` (`trx_io_ident()`),
   `errors` to its own fields (none collides). The password refusal is 403 `{"errors":["Forbidden."]}` as trx64g's (T228 R21); the token
   refusal stays 401 and carries `errors` beside `msg`. Files: `rest.cc`, `netsvc.cc/.h`.
 - **B3 — `machine:input`.** POST and GET as row 4/5: `input_api.h` parses (taken unchanged), the apply part of `route_input.cc` is
   ported onto `system_usb_keyboard`'s `rest*` calls and `JoystickOutput`'s REST sources under one mutex (provenance row: derived from
-  the fork's `route_input.cc`, GPL-3.0); the menu path as `route_input_menu.h`. Mouse events per Q2. Files: new
+  the fork's `route_input.cc`, GPL-3.0); the menu path as `route_input_menu.h`. Mouse events per D5. Files: new
   `coreapp/src/restinput.cc/.h`, `rest.cc`, `PROVENANCE.md`; the two vendored host tests join `tests/coreapp`.
 - **B4 — runners.** `POST` (body to temp file, its path as `path`) and `PUT` (`file` -> `path`) for `run_prg` -> `prg.run`, `load_prg` ->
   `prg.load_reset` (T3; the row naming `prg.load` goes), `run_crt` -> `c64.run_crt`. The alias row learns the body kind. Files:
@@ -153,7 +163,8 @@ monitor socket), **T228 R21** (trx64u does what TRX64-Ultimate's firmware does, 
   left out). `POST`/`PUT {letter}:mount` -> `drive.mount(slot, path, mode)` (`readwrite`->`rw`, `readonly`->`ro`, `unlinked`; `type` is the
   temp file's extension; a type the drive library does not take is refused with its reason, ≥ 400 as trx64g's 1541-only drive);
   `:remove` -> `drive.eject`, `:on`/`:off` -> `drive.set_power(1|0)`, `:reset` -> `drive.reset`. A letter without a drive: 400
-  "Invalid Drive". `RestAlias` learns fixed arguments and value maps. Files: `rest.cc/.h`.
+  "Invalid Drive". The `softiec` and printer entries and the d71/g71/d81 image types per D5. `RestAlias` learns fixed arguments and
+  value maps. Files: `rest.cc/.h`.
 - **B6 — streams.** `PUT /v1/streams/{video,audio,debug}:start?ip=` -> `stream.start_to(0|1|2, ip, 0)`, `:stop` -> `stream.stop`; 404
   for another name. Files: `rest.cc`.
 - **B7 — machine and apps.** `PUT /v1/machine:poweroff` -> `machine.power_off` (T3). `machine:reset` and `:reboot` as Q1 decides, and
@@ -209,12 +220,12 @@ needs a new spec (next free number 922 on 2026-11-28, `specs/README.md:8-9`).
 
 ## 6. Open questions for Alex (one at a time)
 
-1. **Does the token count as the person's consent?** MultiCore's D19a asks on the screen before a destructive operation runs over REST,
+1. **Answered (D4, option a).** **Does the token count as the person's consent?** MultiCore's D19a asks on the screen before a destructive operation runs over REST,
    and the monitor socket refuses machine-changing methods while the gate is on. trx64g asks nothing. (a) A token holder's Ultimate
    routes (`machine:reset`, `:reboot`) and a monitor connection with a valid token run unasked; `/v1/ops/...` and the menu keep asking.
    (b) Only the monitor socket; the resets ask (C64RE's reset waits for a key on the board). (c) Neither (C64RE cannot restore a
    checkpoint or run at an address on trx64u). Recommendation: (a), it is what parity needs; MultiCore records it against D19a.
-2. **What stays out of U24?** C64RE sends none of these: mouse events in `machine:input`, multipart uploads, chunked bodies,
+2. **Answered (D5, option b).** **What stays out of U24?** C64RE sends none of these: mouse events in `machine:input`, multipart uploads, chunked bodies,
    `GET /v1/version`, the IEC and printer entries of `/v1/drives`, a 1571 on drive A. (a) Out, each answered with a ≥ 400 that names
    it, listed in the TODO row. (b) In, as trx64g. Recommendation: (a).
 
