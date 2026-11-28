@@ -10,8 +10,8 @@
 #     core:trx64u      changed | build | package | deliver | emu
 #   The tree lane has step 1 only (ci/lint.sh tree, its own job).
 #
-# The steps (MultiCore T239.5 D8): 1 lint (ci/lint.sh <lane>), 2 unit tests (the bitstream lane: the benches, on demand, job sims; the core has no unit
-# tests of its own), 3 changed, 4 comparison (in step 1: the reverse lint and the TOML A against the RTL, rtl_check.py check),
+# The steps (MultiCore T239.5 D8): 1 lint (ci/lint.sh <lane>), 2 unit tests (the bitstream lane: the benches, on demand, job sims; the core's one host
+# test, tests/monsrv of software/trx64u, runs in step 1 beside the reverse lint, U24 T2), 3 changed, 4 comparison (in step 1: the reverse lint and the TOML A against the RTL, rtl_check.py check),
 # 5 what must be in it and 7 complete and fits (both inside pack_cor.sh: app_build.py's link against the TOML A and B, the symbol check, cor_pack.py's
 # --ops check, the heap check), 6 build, 8-10 none (the SDK's coreapp test units name no trx64u test), 11 package, 12 emulator (emu, its own job),
 # 13 deliver (the artifact of the job).

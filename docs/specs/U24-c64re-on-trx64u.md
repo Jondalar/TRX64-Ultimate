@@ -1,7 +1,7 @@
 # U24 — C64RE drives trx64u as it drives trx64g: the Ultimate's REST shape in the base, the keys, the uploads, the token
 
-**Status:** BUILDING 2026-11-28. §6 answered (D4, D5). Built: T3 (here, local build), C1-C3 (C64RE branch), B1, B2, B4 (MultiCore
-branch `fw/u24-ultimate-rest`, their T268). Next: B5-B9, then T1, T2, T4, the board test.
+**Status:** BUILDING 2026-11-28. §6 answered (D4, D5). Built: B1-B9 (MultiCore branch `fw/u24-ultimate-rest`, their T268, reviewed),
+T2, T3, T4 (here), C1-C3 (C64RE branch). Next: MultiCore's push and Alex's merge, the SDK 0.6.1 release, T1 (the pin), the board test.
 **Repo:** TRX64U-MultiCore (the base: REST routes, the body path, the token check for libraries; one `fw/` branch that MultiCore reviews
 and pushes, Alex merges); TRX64-Ultimate (the trx64u library: the monitor socket, two operations, the SDK pin, the board test);
 C64ReverseEngineeringMCP (the token; its own spec, §4 "C64RE").
@@ -142,8 +142,8 @@ monitor socket), **T228 R21** (trx64u does what TRX64-Ultimate's firmware does, 
 `base_api`). MultiCore records the work under its own number on its side.
 
 - **B1 — the body path.** After the head, the transport asks the application where the body goes: nowhere (today, every route but
-  the ones below), into a heap buffer up to a cap the route names (`machine:input`: 16 KB, the worst batch of `input_api.h`'s schema:
-  64 events of 8 names of up to 17 characters), or into a managed temp file on Temp (the upload routes of B4, B5). 413 when
+  the ones below), into a heap buffer up to a cap the route names (`machine:input`: 4096 bytes and 400 above it, trx64g's cap and answer; the
+  review of 2026-11-28 took it back from 16 KB / 413), or into a managed temp file on Temp (the upload routes of B4, B5). 413 when
   `Content-Length` is above the cap or the free space; 507 and the file removed on a write error; the per-`recv` timeout stays 5 s;
   the start gate and the host application (`hostapp/webnet.cc`, which gets no sink) unchanged. Chunked bodies and
   `multipart/form-data` (one file part, its file name) as trx64g takes them (D5). `HttpReq` keeps its 1024-byte inline body
@@ -247,3 +247,19 @@ needs a new spec (next free number 922 on 2026-11-28, `specs/README.md:8-9`).
   C64RE's side (C1-C3) is spec 922 there, built on its own branch with its smokes green. The base (MultiCore T268): B1 body path,
   B2 info/version/refusals, B4 runners built on `fw/u24-ultimate-rest`; D4 covers every alias row, `runners:run_crt` names `crt.run`
   (no D24 ledger exception).
+- **2026-11-28: the base built (T268 B3, B5-B9) and reviewed; T2 and T4 built.** MultiCore's branch has B5 drives, B6 streams, B8
+  `SvcNet::token_ok` (base API 4.1), B3 `machine:input` (keyboard, joystick, mouse; the base had never pointed `Keyboard_USB` at the key
+  matrix, the first request does), B7 (the token is the consent for every alias row, `machine:poweroff`, reset and reboot release the
+  REST input, the apps rows 423/404), B9 (api.md 5.7, SDK 0.6.1). The review matched two answers to trx64g: the `machine:input` cap
+  (4096, 400 `JSON body is too large.`) and the stream names without case. Kept and listed in T268 §5: `PUT drives/a:mount` with a
+  `type` that is not the file's extension is 400 (the drive library reads by extension; D5's "as far as the drive library takes
+  them"; an upload is named after `type`); a stream start without `ip` is 400 naming `dest` (trx64g's route does not check `ip`); a
+  typed script (`c64.type_script`, the matrix) and REST keys at the same time: the last writer wins (the runners type through the
+  keyboard buffer, not the matrix). T2: `monsrv.cc` takes `t=` of the upgrade's query, asks `token_ok` once per connection
+  (`SVC_HAS`: a base before 4.1 has no `token_ok`, the gate stays shut), `gate_refused` lets that connection through, the refusal
+  names `t=<token>`; host test `tests/monsrv` (41 checks; both negative controls, no `c->tok` in the gate and a token taken without
+  asking, fail as they must), run by `ci/lint.sh core:trx64u`. T2 needs T1: SDK 0.6.0's `SvcNet` has no `token_ok`, so this branch
+  builds only on 0.6.1. Built here against a local SDK 0.6.1 packed from MultiCore's branch (bd3d3c67, `make sdkbase`,
+  `sdk_pack.sh`) with a temporary pin in a scratch copy: `trx64u.cor` 3913363 bytes, cor_pack's checks pass. T4: this file, the TODO
+  row, `docs/board-tests-pending.md` (1c), the manual's monitor chapter (the token on 4312); `BOUNDARY.md` is the measurement of
+  2026-11-22 and lists no `SvcNet` call by name: unchanged.

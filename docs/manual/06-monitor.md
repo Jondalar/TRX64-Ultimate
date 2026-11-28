@@ -159,5 +159,8 @@ Media, reset and input are not `trxmon` commands; use the menu or the REST API.
 method names. Point C64RE (or any client of the TRX64 runtime) at `<machine IP>:4312`.
 
 - One connection at a time. A second client is refused with a message naming the holder.
+- When the network asks for the UI token (trx64u; `POST /v1/ui/grant` hands it out once), the methods that change the machine
+  (restore, goto, monitor commands, media) need it on the connection: `ws://<machine IP>:4312/?t=<token>`. C64RE sends it when `runtime_backend` was given the token.
+  Without it they are refused with a message naming `t=<token>`; reading memory and registers works without it.
 - An idle connection is pinged after 20 s and dropped after 50 s without an answer.
 - Stops (breakpoints, observers) arrive as notifications.

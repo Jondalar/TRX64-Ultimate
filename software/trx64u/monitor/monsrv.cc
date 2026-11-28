@@ -37,6 +37,7 @@ namespace {
 struct Client {
     int h;
     int ws, dead, rxlen, msglen;
+    int tok;                             // U24 T2: the upgrade carried t=<token> and the base took it (SvcNet::token_ok, once per connection)
     uint32_t t0, t_rx, t_ping;
     char peer[24];
     int cork_n;
@@ -156,8 +157,9 @@ void send_frame(Client *c, int opcode, const void *p, int n)
     }
 }
 
-// D19a on the monitor's socket (T192 M1): it has no token and cannot hold a question, so while the core's UI service gates the network (the state
-// net.gated) the methods of monsrv_gated() are refused with the reason. A core without the state is as before.
+// D19a on the monitor's socket (T192 M1): it cannot hold a question, so while the core's UI service gates the network (the state net.gated) the methods
+// of monsrv_gated() are refused with the reason, unless the connection's upgrade carried the UI service's token (U24 T2, U24 D4: the token is the
+// person's consent, as it is for the base's Ultimate routes). A core without the state is as before.
 bool gated(void)
 {
     const char *v = g_mon_api->ops && g_mon_api->ops->state ? g_mon_api->ops->state("net.gated", 0) : 0;
@@ -166,7 +168,7 @@ bool gated(void)
 
 bool gate_refused(Client *c)
 {
-    if (!gated()) {
+    if (!gated() || c->tok) {
         return false;
     }
     jtok_t *t = (jtok_t *)g_mon_api->mem->malloc(GATE_TOK * sizeof(jtok_t));
@@ -203,7 +205,7 @@ bool gate_refused(Client *c)
         sb_put(&s, str ? "\"" : "");
         sb_put(&s, ",\"error\":{\"code\":-32001,\"message\":\"");
         sb_put(&s, em);
-        sb_put(&s, " changes the machine: it needs the confirmation gate (POST /v1/ops with the token); this socket has no token\"}}");
+        sb_put(&s, " changes the machine: connect with t=<token> (the UI service's token), or confirm it through POST /v1/ops\"}}");
         if (!s.full) {
             send_frame(c, WS_TEXT, b, s.len);
         }
@@ -234,6 +236,34 @@ void close_ws(Client *c, int code)
     c->dead = 1;
 }
 
+// U24 T2: the value of t= in the upgrade's query (the path keeps it, trxmon/ws.h), checked once with the base's token_ok (base API 4.1). A value longer
+// than a token, or none, is no token.
+int upgrade_token(const char *path)
+{
+    const char *q = strchr(path, '?');
+    if (!q || !SVC_HAS(g_mon_api->net, token_ok)) {
+        return 0;
+    }
+    for (const char *p = q + 1; *p;) {
+        const char *e = strchr(p, '&');
+        int n = e ? (int)(e - p) : (int)strlen(p);
+        if (n > 2 && p[0] == 't' && p[1] == '=') {
+            char t[48];
+            if (n - 2 >= (int)sizeof(t)) {
+                return 0;
+            }
+            memcpy(t, p + 2, (size_t)(n - 2));
+            t[n - 2] = 0;
+            return g_mon_api->net->token_ok(t) ? 1 : 0;
+        }
+        if (!e) {
+            break;
+        }
+        p = e + 1;
+    }
+    return 0;
+}
+
 void http_head(Client *c)
 {
     http_req_t r;
@@ -253,6 +283,7 @@ void http_head(Client *c)
     int ol = ws_http_accept(&r, out, sizeof(out));
     send_all(c, out, ol);
     c->ws = 1;
+    c->tok = upgrade_token(r.path);
     memmove(c->rx, c->rx + n, (size_t)(c->rxlen - n));
     c->rxlen -= n;
 }
