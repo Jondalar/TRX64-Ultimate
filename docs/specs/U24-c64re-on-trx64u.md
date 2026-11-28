@@ -77,7 +77,8 @@ What the base already has, so U24 builds routes and not machinery:
   part not built is a decision of Alex's, listed here (§6), never left out silently.
 - **D4 (Q1, option a):** the token counts as the person's consent. A token holder's Ultimate routes (`machine:reset`, `:reboot`)
   and a monitor connection with a valid token run unasked; `/v1/ops/...` and the menu keep asking (MultiCore D19a). MultiCore
-  records it against D19a.
+  records it against D19a (T268 D2). It covers every row of the alias table (`configs:reset_to_default` and `machine:reload_roms`
+  too): Alex's choice was "REST and the socket without asking".
 - **D5 (Q2, option b):** the six things C64RE does not send are built too, as trx64g has them: mouse events in `machine:input`
   (the fork's `rest_mouse_queue.h` path), `multipart/form-data` uploads (the file part and its name, as the fork's routes take them),
   chunked request bodies (as the fork's `httpd/c-version/lib/http_protocol.c`), `GET /v1/version` (`{"version":"0.1"}`), the IEC
@@ -156,7 +157,8 @@ monitor socket), **T228 R21** (trx64u does what TRX64-Ultimate's firmware does, 
   the fork's `route_input.cc`, GPL-3.0); the menu path as `route_input_menu.h`. Mouse events per D5. Files: new
   `coreapp/src/restinput.cc/.h`, `rest.cc`, `PROVENANCE.md`; the two vendored host tests join `tests/coreapp`.
 - **B4 — runners.** `POST` (body to temp file, its path as `path`) and `PUT` (`file` -> `path`) for `run_prg` -> `prg.run`, `load_prg` ->
-  `prg.load_reset` (T3; the row naming `prg.load` goes), `run_crt` -> `c64.run_crt`. The alias row learns the body kind. Files:
+  `prg.load_reset` (T3; the row naming `prg.load` goes), `run_crt` -> `crt.run` (a generic name as `prg.run`, registered by trx64u in T3: no D24 ledger exception for a C64 name in the
+  base). The alias row learns the body kind. Files:
   `rest.cc` (table, `serve_alias`), `rest.h` (`RestAlias`).
 - **B5 — drives.** `GET /v1/drives`: one `{"<letter>":{...}}` per drive slot of the core, all six fields from the drive library's states
   and settings (`enabled`, `bus_id`, `type` "1541", `rom`, `image_file`, `image_path`; a value not known is `""` or false, a field is never
@@ -167,7 +169,7 @@ monitor socket), **T228 R21** (trx64u does what TRX64-Ultimate's firmware does, 
   value maps. Files: `rest.cc/.h`.
 - **B6 — streams.** `PUT /v1/streams/{video,audio,debug}:start?ip=` -> `stream.start_to(0|1|2, ip, 0)`, `:stop` -> `stream.stop`; 404
   for another name. Files: `rest.cc`.
-- **B7 — machine and apps.** `PUT /v1/machine:poweroff` -> `machine.power_off` (T3). `machine:reset` and `:reboot` as Q1 decides, and
+- **B7 — machine and apps.** `PUT /v1/machine:poweroff` -> `machine.power_off` (T3). `machine:reset` and `:reboot` per D4 (every alias row runs unasked for a token holder), and
   they release the REST input on success. `PUT /v1/apps:run_file` and `/v1/apps/{id}:run`: 423 `{"errors":["the runtime service
   runs already (part of the core)"]}` while a runtime port is announced, else 404. The comment above the alias table (`rest.cc:13-17`:
   readmem/writemem have no registering core "yet") is stale: trx64u registers both (`lib_trx64u.cc:234-235`); fixed here. Files: `rest.cc`.
@@ -184,7 +186,7 @@ monitor socket), **T228 R21** (trx64u does what TRX64-Ultimate's firmware does, 
 - **T2 — the monitor socket's token.** `monsrv.cc` reads `t=<token>` from the upgrade's query (`trxmon/ws.h:18`, the path keeps it),
   checks it once with `token_ok` and keeps the answer for the connection; `gate_refused` lets a connection with a valid token through
   (Q1). The refusal text names `t=`. Comments of `monsrv.h:22-24` and `monsrv.cc:159-160` follow. A host test of the gate (none exists).
-- **T3 — two operations.** `prg.load_reset(path)`: reset, DMA load at the file's address, BASIC pointers as after LOAD, READY, no run
+- **T3 — three operations.** `crt.run(path)`: the function of `c64.run_crt` under the generic name the base's `runners:run_crt` names. `prg.load_reset(path)`: reset, DMA load at the file's address, BASIC pointers as after LOAD, READY, no run
   (Gideon's `RUNCODE_DMALOAD`); `machine.power_off`: the function of `u64.power_off`. Files: `base/lib_trx64u.cc`, `base/c64core.cc`.
 - **T4 — docs.** This spec's status, the TODO row, `docs/board-tests-pending.md`, `BOUNDARY.md` where it lists base calls.
 
