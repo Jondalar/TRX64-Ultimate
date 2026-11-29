@@ -280,3 +280,7 @@ needs a new spec (next free number 922 on 2026-11-28, `specs/README.md:8-9`).
   `build.sh`, `ci/lint.sh core:trx64u` (the monitor gate 41 checks), record 6 (62,060 bytes) and `pack_cor.sh` with the same bitstream
   (3,904,798 bytes, checked) pass. MultiCore's pin takes the GitHub pre-release of our main (`RELEASE=fw-main-<sha8>`, the asset
   `trx64u.cor`, its sha256 and size): `ci/imports.py` reads RELEASE before PACKAGE, and no workflow sets the URL the PACKAGE form needs.
+- **2026-11-29: the monitor's heap budget.** The pipeline on 0.6.2 (0bc824b) passed `/v1/info` and stopped at the ping on TCP 4312: the
+  base refused the monitor's gate tokens (`10240 bytes asked with 40004 held, over its declared heap peak of 50240`). T2's `tok` made
+  `Client` 4 bytes longer; the TOML B's `heap_peak` was exactly the old holder plus the gate's tokens. It is now 50244, with what it is
+  made of beside it. The host test of the gate does not run against the base's budget, so it could not see this.

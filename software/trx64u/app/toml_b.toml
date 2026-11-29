@@ -159,7 +159,9 @@ register = "monitor_register"
 exports = [{ name = "textgrid", major = 1 }]
 needs = ["ring"]
 heap_keep = 0
-heap_peak = 50240
+# The holder (monsrv.cc Client, 40004 bytes since U24 T2's tok) and, while it holds, the gate's tokens (GATE_TOK 512 x jtok_t 20 = 10240); the other
+# blocks (PlatFile 24, a listing of 64 SvcFsEntry 4608) come after the gate has freed its tokens.
+heap_peak = 50244
 
 # The online search (MultiCore T239.3 L-3; ours since U20 D22): the F3 tabs Online and Results (its menu record, app.toml), the operations online.*, and
 # the export "online" the base's file manager reads the folder /Online through.
