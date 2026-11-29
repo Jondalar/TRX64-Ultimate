@@ -1,7 +1,8 @@
 # U24 — C64RE drives trx64u as it drives trx64g: the Ultimate's REST shape in the base, the keys, the uploads, the token
 
-**Status:** BUILDING 2026-11-29. §6 answered (D4, D5). Built: B1-B9 (MultiCore T268, merged as their #181, SDK 0.6.1), T1-T4 (here),
-C1-C3 (C64RE branch). Next: our CI's trx64u.cor for MultiCore's pin, the board test.
+**Status:** BUILDING 2026-11-29. §6 answered (D4, D5). Built: B1-B9 (MultiCore T268, merged as their #181) with the `/v1/info` fix
+(their #184, SDK 0.6.2), T1-T4 (here), C1-C3 (C64RE branch). Next: the green pipeline on 0.6.2, the merges into integration and main
+(Alex), whose pre-release `fw-main-<sha8>` MultiCore pins; the board test.
 **Repo:** TRX64U-MultiCore (the base: REST routes, the body path, the token check for libraries; one `fw/` branch that MultiCore reviews
 and pushes, Alex merges); TRX64-Ultimate (the trx64u library: the monitor socket, two operations, the SDK pin, the board test);
 C64ReverseEngineeringMCP (the token; its own spec, §4 "C64RE").
@@ -272,3 +273,10 @@ needs a new spec (next free number 922 on 2026-11-28, `specs/README.md:8-9`).
   same task names, and `descrec.py` refused ours (`menu.pad_map_port` labelled "Map USB controller buttons"). The label is now "Map
   buttons, port 2" (`base/menu.toml`); record 6 compiles and `pack_cor.sh` packs and checks the .cor here (3,904,582 bytes) with that
   run's bitstream.
+- **2026-11-29: T1, SDK 0.6.2.** The second pipeline (2809c14) stopped in the emulator's operation check: the body of `GET /v1/info`
+  was no JSON (`Expecting ',' delimiter`). B2's `rest_ident` cut the closing brace of the last member (`trx64`) together with the
+  object's own. MultiCore's #184 (`rest_object_members`, a host test of the render's shape) merged as integration 64bc8486 and was
+  released as `sdk-0.6.2-64bc8486`; `sdk.pin` takes it (API headers as 0.6.1, base archive 7f4b791b...). Here: `fetch_sdk.sh`,
+  `build.sh`, `ci/lint.sh core:trx64u` (the monitor gate 41 checks), record 6 (62,060 bytes) and `pack_cor.sh` with the same bitstream
+  (3,904,798 bytes, checked) pass. MultiCore's pin takes the GitHub pre-release of our main (`RELEASE=fw-main-<sha8>`, the asset
+  `trx64u.cor`, its sha256 and size): `ci/imports.py` reads RELEASE before PACKAGE, and no workflow sets the URL the PACKAGE form needs.
