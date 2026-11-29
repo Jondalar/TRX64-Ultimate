@@ -20,10 +20,11 @@ op	media.flush_for_core
 op	media.persist_apply	value:int:0:1:0:
 op	config.save	name:string:0:0:32:
 op	config.load	name:string:0:0:32:
-op	picture.apply	value:int:0:9:0:
+op	picture.apply	value:int:0:10:0:
 op	scale.apply	value:int:0:2:0:
 op	smooth.apply	value:int:0:1:0:
 op	follow.apply	value:int:0:1:0:
+op	analog.apply	value:int:0:3:0:
 op	volume.apply	value:int:0:40:0:
 op	volume.change	value:int:-2:2:0:
 op	tone.apply	value:int:0:2:0:

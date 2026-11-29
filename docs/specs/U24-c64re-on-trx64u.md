@@ -284,3 +284,6 @@ needs a new spec (next free number 922 on 2026-11-28, `specs/README.md:8-9`).
   base refused the monitor's gate tokens (`10240 bytes asked with 40004 held, over its declared heap peak of 50240`). T2's `tok` made
   `Client` 4 bytes longer; the TOML B's `heap_peak` was exactly the old holder plus the gate's tokens. It is now 50244, with what it is
   made of beside it. The host test of the gate does not run against the base's budget, so it could not see this.
+  The next pipeline (cda910a) passed the ping and stopped at the list of operations: the base of 0.6.1/0.6.2 (MultiCore's T259 P5 /
+  T235 D4) has `picture.apply` 0-10 (was 0-9) and the new `analog.apply` 0-3. `base/ops_trx64u.txt` takes both (418 lines, the same set
+  as the running app's list).
