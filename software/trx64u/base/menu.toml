@@ -622,7 +622,7 @@ pick_dir = true
 
 [[task]]                           # T228 R10: a row of F5 > Input (T226: its group is a settings tab's); the dialog opens without a pad and waits for one (T225 D3)
 group = "input"
-label = "Map USB controller buttons"
+label = "Map buttons, port 2"         # MultiCore T273 D4 (SDK 0.6.1): every core's Input tab names this task alike; descrec.py refuses another label
 op = "menu.pad_map_port"
 
 [[media]]

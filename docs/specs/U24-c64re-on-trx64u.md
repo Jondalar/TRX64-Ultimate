@@ -268,3 +268,7 @@ needs a new spec (next free number 922 on 2026-11-28, `specs/README.md:8-9`).
   integration (U20 F-b, no conflicts); it carries U18's base 4 and U23. Here: `fetch_sdk.sh` and `build.sh --check` pass, `build.sh`
   builds `trex_crt.u2a`, `ci/lint.sh core:trx64u` passes (reverse lint, rtl_check, the monitor gate 41 checks). The `.cor` comes from
   the pipeline of the push (artifact `deliver-trx64u`); its sha256 and size go to MultiCore's `release/imports/trx64u.pin`.
+  The first pipeline (7f1ceeb) stopped in pack_cor: SDK 0.6.1 carries MultiCore's T273 (#182), whose D4 gives every core's Input tab the
+  same task names, and `descrec.py` refused ours (`menu.pad_map_port` labelled "Map USB controller buttons"). The label is now "Map
+  buttons, port 2" (`base/menu.toml`); record 6 compiles and `pack_cor.sh` packs and checks the .cor here (3,904,582 bytes) with that
+  run's bitstream.
