@@ -1,7 +1,7 @@
 # U24 — C64RE drives trx64u as it drives trx64g: the Ultimate's REST shape in the base, the keys, the uploads, the token
 
-**Status:** BUILDING 2026-11-28. §6 answered (D4, D5). Built: B1-B9 (MultiCore branch `fw/u24-ultimate-rest`, their T268, reviewed),
-T2, T3, T4 (here), C1-C3 (C64RE branch). Next: MultiCore's push and Alex's merge, the SDK 0.6.1 release, T1 (the pin), the board test.
+**Status:** BUILDING 2026-11-29. §6 answered (D4, D5). Built: B1-B9 (MultiCore T268, merged as their #181, SDK 0.6.1), T1-T4 (here),
+C1-C3 (C64RE branch). Next: our CI's trx64u.cor for MultiCore's pin, the board test.
 **Repo:** TRX64U-MultiCore (the base: REST routes, the body path, the token check for libraries; one `fw/` branch that MultiCore reviews
 and pushes, Alex merges); TRX64-Ultimate (the trx64u library: the monitor socket, two operations, the SDK pin, the board test);
 C64ReverseEngineeringMCP (the token; its own spec, §4 "C64RE").
@@ -263,3 +263,8 @@ needs a new spec (next free number 922 on 2026-11-28, `specs/README.md:8-9`).
   `sdk_pack.sh`) with a temporary pin in a scratch copy: `trx64u.cor` 3913363 bytes, cor_pack's checks pass. T4: this file, the TODO
   row, `docs/board-tests-pending.md` (1c), the manual's monitor chapter (the token on 4312); `BOUNDARY.md` is the measurement of
   2026-11-22 and lists no `SvcNet` call by name: unchanged.
+- **2026-11-29: T1, the pin.** MultiCore's #181 merged (integration 6802cbfd, green), SDK 0.6.1 released as `sdk-0.6.1-6802cbfd` in
+  their builds repository. `sdk.pin` takes it (base 4.1, ABI major 4; tarball sha256 6b0ce1b8...). The branch is rebased onto our
+  integration (U20 F-b, no conflicts); it carries U18's base 4 and U23. Here: `fetch_sdk.sh` and `build.sh --check` pass, `build.sh`
+  builds `trex_crt.u2a`, `ci/lint.sh core:trx64u` passes (reverse lint, rtl_check, the monitor gate 41 checks). The `.cor` comes from
+  the pipeline of the push (artifact `deliver-trx64u`); its sha256 and size go to MultiCore's `release/imports/trx64u.pin`.
