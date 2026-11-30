@@ -133,6 +133,7 @@ ring, Timewarp, monitor and SID sockets, with Gideon's app until the generic cor
 | U21 | 🔨 | The online search of trx64u: a form, a results tab, Beyond64 as a third source | Built 2026-11-25 on SDK 0.5.0 (D1-D11), now on SDK 0.5.2 (keys in the sub-app, free texts, "-" size, grey rows, a result opens its file's sheet), run in ue2emu against the real servers. Open: board test | [U21](docs/specs/U21-online-search-rework.md) |
 | U23 | 🔨 | Analogue picture on the A/V port: RGB (SCART) or luma/chroma/composite, on the VIC's raster, setting `Analog Video Mode` | Runs 488/492 green; board: RGB, TV menu sharp; SDK bbf383ec (576p 720x540, opaque, T154 D6 save); open: board, NTSC, Y/C | [U23](docs/specs/U23-analogue-out.md) |
 | U24 | 📅 | C64RE drives trx64u as it drives trx64g: the Ultimate's REST in the base, keys, uploads, token | Built: base (MC #181, #184, SDK 0.6.2), T1-T4, C64RE C1-C3 (spec 922). Next: green CI, merge to main (pre-release for MC's pin), board test | [U24](docs/specs/U24-c64re-on-trx64u.md) |
+| U26 | 📅 | The USB pad as a Protopad (optional, beside the 1351 mouse): compatibility mode (POT buttons) and native mode (12 buttons) | Spec complete: Q1 from Steel Ranger 2 (0 = pressed), D1-D4; building (P1 RTL) | [U26](docs/specs/U26-protopad.md) |
 | T69 | ❌ | SID filter profiles for reSID8 | – (won't do) | [T69](docs/todo/T69.md) |
 
 ## Parked: platform, other cores, the old U64
