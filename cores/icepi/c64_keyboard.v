@@ -65,6 +65,10 @@ module c64_keyboard #(
 
   input wire [9:0] joy_a,
   input wire [9:0] joy_b,
+  // U26: POTX (b0) and POTY (b1) charged by port 1's (pot_a) and port 2's (pot_b) Protopad (c64_protopad.v); its own inputs, because a
+  // pull on joy bit 5 also presses SPACE (joy_button_space below)
+  input wire [1:0] pot_a,
+  input wire [1:0] pot_b,
 
   input wire       hid_key_report,
   input wire [7:0] hid_key_modifiers,
@@ -380,8 +384,11 @@ assign joy_b_combined = (joy_emulation[1] ? {1'b0, key_space, key_F, key_right, 
 assign joy_a_i = (joy_keyboard_control || joy_reset) ? 7'b0 : (joy_invert ? joy_b_combined[6:0] : joy_a_combined[6:0]);
 assign joy_b_i = (joy_keyboard_control || joy_reset) ? 7'b0 : (joy_invert ? joy_a_combined[6:0] : joy_b_combined[6:0]);
 
-assign pot_x = (pa_out_od[6] && joy_a_i[5]) || (pa_out_od[7] && joy_b_i[5]);  // B
-assign pot_y = (pa_out_od[6] && joy_a_i[6]) || (pa_out_od[7] && joy_b_i[6]);  // X
+wire [1:0] pot_a_i = (joy_keyboard_control || joy_reset) ? 2'b0 : (joy_invert ? pot_b : pot_a);
+wire [1:0] pot_b_i = (joy_keyboard_control || joy_reset) ? 2'b0 : (joy_invert ? pot_a : pot_b);
+
+assign pot_x = (pa_out_od[6] && (joy_a_i[5] || pot_a_i[0])) || (pa_out_od[7] && (joy_b_i[5] || pot_b_i[0]));  // B
+assign pot_y = (pa_out_od[6] && (joy_a_i[6] || pot_a_i[1])) || (pa_out_od[7] && (joy_b_i[6] || pot_b_i[1]));  // X
 
 assign joy_keyboard_control = enable && !joy_reset && (joy_a[7] || joy_b[7]);  // Y
 assign joy_button_space_i   = enable && !joy_reset && joy_button_space && (joy_a[5] || joy_b[5]);  // B

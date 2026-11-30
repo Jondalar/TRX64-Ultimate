@@ -97,6 +97,10 @@ size = 0x10
     name = "resid8"
     shift = 0
     bits = 1
+    [[block.property.field]]
+    name = "protopad"
+    shift = 2
+    bits = 1
   [[block.property]]
   name = "build"
   offset = 0x08
@@ -235,6 +239,57 @@ size = 0x4
   offset = 0x3
   width = 8
   dir = "rw"
+
+# page 0 0x054-0x058: U26, the USB pad as a Protopad or a joystick (trx_io.v:304-308 write, :383-387 read; pad_cfg :202 goes to c64_core, top.v:833,
+# :1430, and the two c64_protopad.v of cores/icepi/c64_top.v:908-928). port1 / port2: the pad's 12 buttons, bit n = button n of menu.toml's [pad]
+# (A B X Y L R Select Start Up Down Left Right), 1 = pressed, 16-bit, low byte first; the base's pad service writes them ([pad] regs). mode: per port
+# a Protopad (else a joystick: Up Down Left Right and B), and port 1's POT lines given to the mouse (D3); u64cfg.cc's c64.pad_mode / c64.pad_port /
+# c64.pad_pace write it.
+[[block]]
+name = "trx_pad"
+module = "trx_io"
+owner = "core"
+address = 0x101A0054
+size = 0x5
+  [[block.property]]
+  name = "port1"
+  offset = 0x00
+  width = 16
+  dir = "rw"
+    [[block.property.field]]
+    name = "buttons"
+    shift = 0
+    bits = 12
+  [[block.property]]
+  name = "port2"
+  offset = 0x02
+  width = 16
+  dir = "rw"
+    [[block.property.field]]
+    name = "buttons"
+    shift = 0
+    bits = 12
+  [[block.property]]
+  name = "mode"
+  offset = 0x04
+  width = 8
+  dir = "rw"
+    [[block.property.field]]
+    name = "protopad1"
+    shift = 0
+    bits = 1
+    [[block.property.field]]
+    name = "protopad2"
+    shift = 1
+    bits = 1
+    [[block.property.field]]
+    name = "pot_off1"
+    shift = 2
+    bits = 1
+    [[block.property.field]]
+    name = "pot_off2"
+    shift = 3
+    bits = 1
 
 # page 0 0x100-0x117 (trx_sys.v, the C64's clock): the gate, the frame capture, the stop position (trx_sys.v:206-212 read, :347-365 write)
 [[block]]

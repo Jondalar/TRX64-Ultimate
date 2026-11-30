@@ -165,6 +165,7 @@ static const ArgSpec dma_mount_args[] = { ARG_PATH("path"), ARG_INT("run", 0, 1)
 static const ArgSpec dma_reu_args[] = { ARG_INT("offset", 0, 0xFFFFFF), ARG_BLOB("data") };
 static const ArgSpec rom_arg[] = { ARG_BLOB("data") };
 static const ArgSpec freeze_arg[] = { ARG_INT("value", 0, 1) };
+static const ArgSpec pad_arg[] = { ARG_INT("value", 0, 1) };
 static const ArgSpec load_args[] = { ARG_PATH("path"), ARG_INT("start", 0, 0xFFFF) };
 static const ArgSpec t64_args[] = { ARG_PATH("path"), ARG_INT("index", 0, 255) };
 static const ArgSpec rom_set_args[] = { ARG_PATH("path"), ARG_INT("which", 0, 2) };
@@ -221,6 +222,9 @@ static const LibOpDecl ops[] = {
     { "u64.power_off", 0, 0, op_power_off },
     { "u64.power_cycle", 0, 0, op_power_cycle },
     { "machine.power_off", 0, 0, op_power_off },                // U24 T3: the base's machine:poweroff names it
+    { "c64.pad_mode", pad_arg, 1, op_pad_mode },                 // U26: the USB pad as a Protopad
+    { "c64.pad_port", pad_arg, 1, op_pad_port },
+    { "c64.pad_pace", 0, 0, op_pad_pace },
     // c64core.cc: what desc.toml names (put_op, service_op, type_op, run_op), the program and cartridge runs of the menu, the base's "Run with App" (MultiCore
     // PRG_APP_OP), the Library's T64 list (menuvlist.cc), the DMA service (dmasvc.cc) and the machine's memory (MultiCore memops.h)
     { "machine.read_mem", mem_read_args, 2, c64_mem_read },

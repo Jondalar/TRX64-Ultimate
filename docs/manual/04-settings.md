@@ -233,6 +233,14 @@ the list). Each item exists for engine 1 and engine 2.
 | Mouse Wheel Sensitivity, Mouse Wheel Direction | 1 ... 16, Normal/Reversed | 8, Normal | |
 | USB Mouse, USB Keyboard (+ HID Mode) | (read only) | | Detected devices |
 
+### USB controller (trx64u: F5, tab Input)
+
+| Item | Values | Default | Effect |
+|---|---|---|---|
+| USB controller mode | Joystick, Protopad | Joystick | **Joystick**: the pad's D-pad and B are the joystick (up, down, left, right, fire). **Protopad**: the pad behaves as a Protovision Protopad. A game that knows it reads all 12 buttons (A, B, X, Y, L, R, Select, Start and the D-pad); for any other game it is a joystick with fire on B, plus A and Y as the second and third fire button on the paddle lines (POTX, POTY), as games for multi-button sticks read them. While a USB mouse is plugged, A and Y on the paddle lines of port 1 are off |
+| USB controller port | Port 1, Port 2 | Port 2 | The port the USB controller plays in; the Protopad follows it |
+| Map buttons, port 2 | | | Asks for the 12 buttons one by one (in both modes), kept per controller |
+
 ## Network
 
 ![Network services](img/settings-network-services.png)
