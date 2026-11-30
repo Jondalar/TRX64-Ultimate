@@ -30,7 +30,7 @@ block = "ident"
 
 # ---- trx_io.v (0x101A0000-0x101AFFFF, ultimate_sys.vhd:883 region r_cw, page = addr[15:12]) ------------------------------------------------------
 
-# page 0 0x000-0x00F: the standard block (trx_io.v:328-340): "TRX2", the capability bytes (constants of the bitstream: 0xFF, 0xF7, caps3), BUILD
+# page 0 0x000-0x00F: the standard block (trx_io.v:346-358): "TRX2", the capability bytes (constants of the bitstream: 0xFF, 0xF7, caps3), BUILD
 [[block]]
 name = "ident"
 module = "trx_io"
@@ -97,14 +97,18 @@ size = 0x10
     name = "resid8"
     shift = 0
     bits = 1
+    [[block.property.field]]
+    name = "protopad"
+    shift = 2
+    bits = 1
   [[block.property]]
   name = "build"
   offset = 0x08
   width = 32
   dir = "r"
 
-# page 0 0x040-0x04D: the reSID8 filter control of the two UltiSIDs' engines (trx_io.v:277-290 write, :351-364 read; rs8_cfg :188-189 goes to the SID
-# engine, top.v:828, :1380). Per engine u = 0, 1: fcsel the cutoff source (c64_redip_sid/sid_multi.sv:105, reDIP-SID/gateware/sid_filter.sv:260: 0 the
+# page 0 0x040-0x04D: the reSID8 filter control of the two UltiSIDs' engines (trx_io.v:290-303 write, :369-382 read; rs8_cfg :196-197 goes to the SID
+# engine, top.v:829, :1382). Per engine u = 0, 1: fcsel the cutoff source (c64_redip_sid/sid_multi.sv:105, reDIP-SID/gateware/sid_filter.sv:260: 0 the
 # chip model's own, 1 the 6581 curve, 2 the 8580's), auto b0 the resonance and b1 the digis follow the chip model (sid_multi.sv:103-104), the 6581
 # curve's base (9 bits) and offset (11 bits) as 16-bit registers, low byte first, the two engines' pairs interleaved (stride 4), bypass b0 the filter
 # off. Written by u64cfg.cc (trx64u's SID settings); the names are those of the SDK's map `sid`.
@@ -178,6 +182,57 @@ size = 0xE
     [[block.property.field]]
     name = "filter_off"
     shift = 0
+    bits = 1
+
+# page 0 0x050-0x054: U26, the USB pad as a Protopad or a joystick (trx_io.v:304-308 write, :383-387 read; pad_cfg :202 goes to c64_core, top.v:833,
+# :1430, and the two c64_protopad.v of cores/icepi/c64_top.v:908-928). port1 / port2: the pad's 12 buttons, bit n = button n of menu.toml's [pad]
+# (A B X Y L R Select Start Up Down Left Right), 1 = pressed, 16-bit, low byte first; the base's pad service writes them ([pad] regs). mode: per port
+# a Protopad (else a joystick: Up Down Left Right and B), and port 1's POT lines given to the mouse (D3); u64cfg.cc's c64.pad_mode / c64.pad_port /
+# c64.pad_pace write it.
+[[block]]
+name = "trx_pad"
+module = "trx_io"
+owner = "core"
+address = 0x101A0050
+size = 0x5
+  [[block.property]]
+  name = "port1"
+  offset = 0x00
+  width = 16
+  dir = "rw"
+    [[block.property.field]]
+    name = "buttons"
+    shift = 0
+    bits = 12
+  [[block.property]]
+  name = "port2"
+  offset = 0x02
+  width = 16
+  dir = "rw"
+    [[block.property.field]]
+    name = "buttons"
+    shift = 0
+    bits = 12
+  [[block.property]]
+  name = "mode"
+  offset = 0x04
+  width = 8
+  dir = "rw"
+    [[block.property.field]]
+    name = "protopad1"
+    shift = 0
+    bits = 1
+    [[block.property.field]]
+    name = "protopad2"
+    shift = 1
+    bits = 1
+    [[block.property.field]]
+    name = "pot_off1"
+    shift = 2
+    bits = 1
+    [[block.property.field]]
+    name = "pot_off2"
+    shift = 3
     bits = 1
 
 # page 0 0x100-0x117 (trx_sys.v, the C64's clock): the gate, the frame capture, the stop position (trx_sys.v:206-212 read, :347-365 write)
@@ -757,7 +812,7 @@ size = 0xCC
   width = 32
   dir = "r"
 
-# page 4: the cartridge (trx_io.v:293-319 write, :367-379 read), the cartridge library's map; the descriptor ends at 0x06A
+# page 4: the cartridge (trx_io.v:311-337 write, :390-402 read), the cartridge library's map; the descriptor ends at 0x06A
 [[block]]
 name = "c64cart"
 module = "trx_io"
@@ -766,7 +821,7 @@ address = 0x101A4000
 size = 0x6B
 map = "c64cart"
 
-# page 6 0x060-0x0A7: the pixel layer and the still capture (trx_io.v:223-224 hands page 6 over; top.v:1580-1582 pix_layer.v: bytes 0-2 stage, byte 3
+# page 6 0x060-0x0A7: the pixel layer and the still capture (trx_io.v:236-237 hands page 6 over; top.v:1582-1584 pix_layer.v: bytes 0-2 stage, byte 3
 # commits :181-202, byte 0 latches a read :204-210; the registers :160-166, :188-197). The base's: its video service (video.cc) takes the still
 # (still_en, still_base, still_status) and the menu's layer, by the offsets of its own video.h (PX_*, STILL_*), not through this table; the ring library
 # only reads still_status's count (ring.cc scrub_show_locked). No SDK map has the block, so it keeps its properties.
@@ -889,7 +944,7 @@ size = 0x48
     shift = 16
     bits = 16
 
-# page 6 0x0C0-0x0C7: the freeze menu's text layer (top.v:1594-1596 c64_text.v:103-120: ctrl's b1:0 written at byte 3, b31:24 read the layer's version 2)
+# page 6 0x0C0-0x0C7: the freeze menu's text layer (top.v:1596-1598 c64_text.v:103-120: ctrl's b1:0 written at byte 3, b31:24 read the layer's version 2)
 [[block]]
 name = "trx_text"
 module = "c64_text"
@@ -1443,8 +1498,8 @@ size = 0x3
   dir = "r"
 
 # 0x10100500: the mixer's gains (ultimate_sys.vhd:1257-1274, a write decode of its own at address bits 23:8 = 0x1005 outside the regions; writes only,
-# no read). A right and a left byte per source: 0x00-0x03 the two UltiSIDs (sid_gains to the SID mixer, top.v:1382), 0x04-0x07 the two SID sockets
-# (sock_gains, top.v:955), 0x08-0x0B the sampler's two channels (sid_gains2, top.v:1383). Nothing decodes a byte from 0x0C up.
+# no read). A right and a left byte per source: 0x00-0x03 the two UltiSIDs (sid_gains to the SID mixer, top.v:1384), 0x04-0x07 the two SID sockets
+# (sock_gains, top.v:957), 0x08-0x0B the sampler's two channels (sid_gains2, top.v:1385). Nothing decodes a byte from 0x0C up.
 [[block]]
 name = "audio_mixer"
 module = "ultimate_sys"
@@ -1459,7 +1514,7 @@ size = 0xC
   dir = "w"
 
 # 0x10100540 and 0x10100544: the speaker's four gains spk_gain(0..3) (ultimate_sys.vhd:1275-1278, the same write decode; writes only), of which the
-# speaker plays the highest (mix_spk :1559-1562, top.v:1661). Two blocks: +0x02 and +0x03 between them decode nothing.
+# speaker plays the highest (mix_spk :1559-1562, top.v:1663). Two blocks: +0x02 and +0x03 between them decode nothing.
 [[block]]
 name = "speaker_mixer"
 module = "ultimate_sys"

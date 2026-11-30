@@ -46,7 +46,7 @@ module tb_uci_top (
     wire  [7:0] ev_data, uci_dout;
     wire        ev, ev_we, ev_io, uci_oe, uci_irq;
 
-    c64_core c64 (
+    c64_core c64 ( .pad_cfg(28'd0),
         .dbg_req(1'b1),            // T29: the outside port is wanted in every clock here
         .vmode(2'd0),                   // T40: PAL
         .clk(clk), .gclk(gclk), .gate_ce(gate_ce), .rst(rst), .halt_req(halt_req), .halted(halted),

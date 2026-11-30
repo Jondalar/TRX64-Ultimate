@@ -1,7 +1,8 @@
 # U26 — The USB pad as a Protopad (optional, beside the 1351 mouse)
 
-**Status:** BUILDING 2026-11-30 (Alex: go). Spec 2026-11-29; Q1 answered from Steel Ranger 2's code, Q2-Q5 decided (D1-D4); no question open (§6). Ready to build. There is no Protopad (Alex
-2026-11-29: only the design); games support it (Steel Ranger 2, §2.1), so the guide and their code are the reference.
+**Status:** BUILT 2026-11-30 (P1-P3, P5); P4 board test open (Alex). Spec 2026-11-29; Q1 answered from Steel Ranger 2's code, Q2-Q5
+decided (D1-D4); no question open (§6). There is no Protopad (Alex 2026-11-29: only the design); games support it (Steel Ranger 2,
+§2.1), so the guide and their code are the reference.
 **Repo:** TRX64-Ultimate (RTL: `designs/c64_basic`, `cores/icepi`; trx64u: `base/menu.toml`, the TOML A, our library). MultiCore: no change
 (the base's `[pad]` output "registers" exists; D2).
 **Source:** Protovision, *Protopad Developer Guide* 2.2 (2023-06-18), handed over by Alex. **Number:** U26 (`TODO.md`).
@@ -62,7 +63,7 @@ Read with C64RE (scratch project `sr2`, finding "Steel Ranger 2 EF file 0 reads 
 - **POT lines:** no access to POTX/POTY ($D419/$D41A) appears in the cartridge's bytes. They were scanned packed, so this is a hint,
   not proof. The game does not use the compatibility mode's extra buttons.
 
-## 3. Where we are (code)
+## 3. Where we were (code before U26, u24-c64re 8438e6f)
 
 - **USB pad → C64, today:**
   - The base's pad service (`pad.h`) feeds `[pad] output = "joystick"`, `per_pad = true`, five buttons (`base/menu.toml:1030-1034`).
@@ -89,71 +90,81 @@ Read with C64RE (scratch project `sr2`, finding "Steel Ranger 2 EF file 0 reads 
 
 ### 4.1 The word (menu, TOML A)
 
-- `[pad]` becomes `output = "registers"`, `per_pad = true`, 12 buttons:
-  - names: `A, B, X, Y, L, R, Select, Start, Up, Down, Left, Right`
+- `[pad]` (`base/menu.toml`) is `output = "registers"`, `per_pad = true`, 12 buttons:
+  - names: `A, B, X, Y, L, R, Select, Start, Up, Down, Left, Right` (bit n = button n)
   - default: `face_right, face_bottom, face_top, face_left, l, r, select, start, up, down, left, right` (the SNES positions the Protopad copies)
-  - `regs = ["trx_pad.port1", "trx_pad.port2"]`
-- New TOML A block `trx_pad` (trx_sys.v page 0, a free 16-byte range found at build time):
-  - `port1`, `port2`: 16 bits each, the word.
-  - `mode`: b0 = port 1 is a Protopad, b1 = port 2 (0 = Joystick); b2 = port 1's POT pulls off, b3 = port 2's (D3: a mouse holds them).
-- The base writes the word as it writes any register pad; rtl_check covers the block.
+  - `regs = ["trx_pad.port1", "trx_pad.port2"]`, resolved by descrec.py through `toml_a = "../gateware/c64_basic.toml"` at the file's top.
+- TOML A block `trx_pad`, 0x101A0050, size 5, owner core: trx_io.v page 0 (byte registers on the app clock). trx_sys.v was not taken: its
+  32-bit registers commit only on byte 3, and the base writes the word as two bytes.
+  - `port1` (0x050-0x051), `port2` (0x052-0x053): the word, 1 = pressed.
+  - `mode` (0x054): b0 port 1 is a Protopad, b1 port 2 (0 = joystick); b2 port 1's POT pulls off, b3 port 2's (D3).
+  - `ident.caps3` b2 = 1: the bitstream has trx_pad. Our library writes nothing without it.
+- `trx_io.v` hands `pad_cfg[27:0] = {mode, port2, port1}` to `top.v` → `c64_core.v` (`pad_cfg`) → `c64_top.v` (`ext_pad_cfg`).
+  rtl_check covers the block.
 
-### 4.2 The responder (`designs/c64_basic/protopad.v`, C64 clock)
+### 4.2 The responder (`cores/icepi/c64_protopad.v`, C64 clock)
 
-One instance per port. Inputs:
-- the word (from the app's clock, two flip-flops as in `app_input.v`)
-- the port's mode bit
-- the CIA's drive of the port's bits 0-4 (§3, brought out of `c64_keyboard.v` / `c64_top.v`)
+One instance per port in `c64_top.v` (`c64_protopad_1`: word [11:0], `drive` = CIA port B; `c64_protopad_2`: word [23:12], port A).
+- The word, mode and POT-off bit cross from the app clock with two flip-flops.
+- `drive` is the CIA's own drive of bits 0-4 (`~DDR | PORT`), taken in `c64_top.v` from the CIA's outputs.
+- Outputs: five line pulls (ORed into `joy_a` / `joy_b` beside the physical port and `ext_joy`) and two POT pulls.
 
-Output: seven active-high "pulls" in the `joy_a`/`joy_b` format (bits 0-4 the lines, 5/6 POTX/POTY).
-
-| State | Lines 0-4 | POT 5/6 | Leaves when |
+| State | Lines 0-4 | POTX / POTY | Leaves when |
 |---|---|---|---|
 | JOY (mode 0) | Up, Down, Left, Right, B | none | mode 1 |
-| COMPAT | Up, Down, Left, Right, B (primary, D1) | A on POTX, Y on POTY (D1); none while the port's POT-off bit is set (D3) | the CIA drives bits 0-4 all low → NATIVE, word latched |
-| NATIVE | bits 0-2: handshake 0 (pulled), then the table of §2 by the number of Clock toggles; 3-4 not pulled | none | Keep (bit 4) reads 1 → COMPAT |
+| COMPAT | Up, Down, Left, Right, B (primary, D1) | A, Y (D1); none while the port's POT-off bit is set (D3) | `drive` bits 0-4 all 0 → NATIVE, word latched |
+| NATIVE | bits 0-2: handshake 0 (pulled), then the table of §2 by the number of Clock changes; 3-4 not pulled | none | Keep (bit 4) driven 1 → COMPAT |
 
-- The init is detected on the CIA's own drive, not on the merged line, so the pad's own pulls in COMPAT never start NATIVE.
+- The start is seen on the CIA's own drive, not on the merged line, so the pad's own pulls in COMPAT never start NATIVE.
 - Data polarity in NATIVE: 0 = pressed (Q1, Steel Ranger 2 §2.1).
-- After toggle 4, further toggles keep the last group: the guide does not define them, and no pad exists to look.
-- **Keyboard scans:** KERNAL's scan writes $DC00 = $00 (all columns low), which looks like an init. The real pad sees the same and reacts
-  the same way.
-  - It pulls only bits 0-2, which the CIA already drives low.
-  - The next column ($FE ...) raises Keep and ends the transaction.
-- **Merge:** the pulls are ORed into `ext_joy1/2`, which become 7 bits wide (`c64_top.v:923-924`: `{3'b0, ext_joy}`). Wired-AND with the
-  physical port as today.
-- **Joystick mode** is today's behaviour: Fire = B, which is today's default map (`face_bottom`).
+- After the fourth group, further clocks keep it: the guide does not define a fifth, and no pad exists to look.
+- **Keyboard scans:** KERNAL's scan writes $DC00 = $00 (all columns low), which looks like a start. The real pad sees the same and
+  reacts the same way: it pulls only bits 0-2, which the CIA already drives low, and the next column ($FE ...) raises Keep and ends it.
+- **POT:** the POT pulls go into `c64_keyboard.v` on their own inputs (`pot_a`, `pot_b`), ORed with joystick bits 5/6 under the same
+  PA6/PA7 select. They do not go through `joy` bit 5, which also presses SPACE (C64_FLAGS bit 8, joy_button_space).
+  - The code selects `joy_a` (port 1) with PA6 and `joy_b` (port 2) with PA7. The guide's table says the opposite. The test PRG shows
+    both selects (§5 P4) and the board answers which one is right.
+- **Joystick mode** is the behaviour before U26: Fire = B, the default map (`face_bottom`).
 
-### 4.3 The menu
+### 4.3 The menu and our library
 
-- Input tab, beside "USB Controller Port": core setting **USB controller mode** (`Joystick`, `Protopad`), kept in the core's .cfg.
-- Our library's operation `pad.mode` (trx64u) writes `trx_pad.mode` for the port in force; it is written again when "USB Controller Port"
-  changes.
-- D3: while a USB mouse is registered (the base's state `usb.mouse`), our library sets the POT-off bit of the mouse's port (port 1, the
-  driver's port-1 output, `mouse_board.cc`). The Protopad there keeps its digital lines and native mode; only A and Y on POT go. It clears
-  the bit when the mouse leaves.
+- Input tab (F5), two core settings, kept in the core's .cfg:
+  - **USB controller mode** (`Joystick`, `Protopad`, default Joystick): `apply = "c64.pad_mode"`.
+  - **USB controller port** (`Port 1`, `Port 2`, default Port 2): `apply = "c64.pad_port"`, which runs the base's `pad.port` (the
+    register the pad writes), then our mode write. So the Protopad bit follows the port.
+- `[poll] op = "c64.pad_pace"`: the base's `pad.poll` every 16 ms, and every 16th time (about 250 ms) the base's state `usb.mouse`.
+  D3: while it is not "none", `mode` b2 (port 1's POT off) is set; it clears when the mouse leaves.
+- `trx_pad.mode` is written only when the read value differs. A fresh bitstream (all 0) is set again within one mouse look.
+- The operations are in `base/u64cfg.cc` (`op_pad_mode`, `op_pad_port`, `op_pad_pace`), registered in `base/lib_trx64u.cc`, and listed
+  in `base/ops_trx64u.txt`.
 - The mapping wizard ("Map buttons, port 2") asks for the 12 buttons in both modes (D2). In Joystick mode only the D-pad and B count.
-- A custom map stored under SDK ≤ 0.6.2 has 5 entries. It does not fit 12, so the base does not take it (`pad_map_from_text`) and the
-  default applies once.
-- `base/ops_trx64u.txt` gains the operation and state.
+- A custom map stored before U26 has 5 entries. It does not fit 12, so the base does not take it (`pad_map_from_text`) and the default
+  applies once.
 
 ## 5. Plan
 
-1. **P1 RTL:**
-   - `protopad.v`
-   - the CIA drive brought out of `c64_keyboard.v` / `c64_top.v`
-   - `ext_joy` 7 bits wide
-   - `trx_pad` in trx_sys.v
-   - iverilog bench: the guide's naive and fast routines replayed as CIA writes and reads (all 12 buttons, each alone and all together),
-     the init on a keyboard-scan sequence, COMPAT POT through PA6/PA7, JOY mode unchanged. A negative control must fail.
-2. **P2 TOML A:** block `trx_pad`, rtl_check green.
-3. **P3 menu:** `[pad]` registers / 12 buttons, the row, `pad.mode`, the golden op list; lint `core:trx64u`, emulator test.
-   ue2emu has no Protopad, so the emulator test only checks the menu side.
-4. **P4 board (Alex):**
-   - A test PRG of ours (the guide's naive and fast routines, the 12 bits on screen, compat POT values).
+1. **P1 RTL — done:**
+   - `cores/icepi/c64_protopad.v`.
+   - `c64_top.v`: the CIA drives, the two instances, `ext_pad_cfg`.
+   - `c64_keyboard.v`: `pot_a` / `pot_b`.
+   - `trx_io.v`: the three registers, `pad_cfg`; `ident.caps3` b2 in `top.v`. The nine benches that instance `c64_core` tie `pad_cfg`
+     to 0.
+   - Bench `designs/c64_basic/sim/protopad` (`run.sh`, CI tier 1). It runs the guide's naive and fast routines as CIA writes and reads:
+     every button alone, none, all and a mixed set; latching; the KERNAL scan; COMPAT POT and pot_off; JOY mode; the return to Protopad.
+     Three mutants must fail (swap, keep, latch): good PASS, mutants FAIL 7 / 91 / 4.
+2. **P2 TOML A — done:** block `trx_pad`, caps3 field `protopad`; rtl_check: 41 blocks, 190 properties agree.
+3. **P3 menu — done:** `[pad]` registers and 12 buttons, the two rows, `[poll]`, the three operations, the golden list. Lint `core:trx64u`
+   green; local pack checked. The emulator test runs in CI. ue2emu has no Protopad, so it only checks the menu side.
+4. **P4 board (Alex) — open:**
+   - `tests/protopad/protopad.prg` (source `protopad.asm`, `64tass -a`): per port the guide's fast routine, NATIVE YES/NO and the 12
+     buttons (reversed = pressed); both joystick lines; POTX/POTY with PA6 and with PA7. Checked in the C64RE emulator: no pad there,
+     so NATIVE NO, lines $1F, POT $FF.
+   - Mode Protopad, port 2: NATIVE YES on port 2, every button lights its own label; port 1 NATIVE NO. The same with port 1.
+   - Mode Protopad: A and Y move POTX / POTY below $FF under PA6 or PA7 (this answers §4.2's select). With a USB mouse plugged and the
+     pad on port 1: no A/Y on POT.
+   - Mode Joystick: NATIVE NO on both ports; the D-pad and B on the JOY line.
    - Steel Ranger 2 (EasyFlash): START on the USB pad in Protopad mode works as fire, and the game still plays in Joystick mode.
-   - Joystick mode unchanged with a joystick game.
-5. **P5 docs:** manual (Input tab), this spec, TODO.
+5. **P5 docs — done:** manual (`docs/manual/04-settings.md`, USB controller), this spec, TODO.
 
 ## 6. Open questions
 
@@ -186,3 +197,7 @@ Output: seven active-high "pulls" in the `joy_a`/`joy_b` format (bits 0-4 the li
   - D2 (Q3, Alex): the wizard asks for 12 buttons in both modes; no MultiCore change. A per-mode count (`pad.target`) can come later.
   - D3 (Q4, Alex): the mouse wins the POT lines of its port; the Protopad keeps its digital lines and native mode there.
   - D4 (Q5, Alex): a real Protopad on the C64U's physical port is out (§7).
+- **2026-11-30:** built (P1-P3, P5); P4 is Alex's board test.
+  - The registers are in trx_io.v page 0 (0x050-0x054), not in trx_sys.v as §4.1 first said: the base writes the word as bytes.
+  - POT has its own inputs in `c64_keyboard.v`, because joystick bit 5 also presses SPACE.
+  - The code selects port 1's POT with PA6, the guide's table says PA7; the test PRG shows both.

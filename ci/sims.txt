@@ -14,6 +14,8 @@
 1|ring_f4|300|sh designs/c64_basic/sim/ring/run_f4.sh
 1|ring_trace|300|sh designs/c64_basic/sim/ring/run_trace.sh
 1|keyboard|600|ci/sim_iv.sh tb_keyboard.v
+# U26: c64_protopad.v against the Protopad guide's two routines, the scan, compatibility and joystick mode; three mutants must fail
+1|protopad|300|sh designs/c64_basic/sim/protopad/run.sh
 1|rvmul|900|sh designs/c64_basic/sim/rvmul/run.sh
 2|app_i2c|600|ci/sim_iv.sh tb_app_i2c.v
 1|bling|600|ci/sim_iv.sh tb_bling.v

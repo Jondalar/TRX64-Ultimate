@@ -200,6 +200,9 @@ module c64_top #(
   input  wire  [4:0] ext_joy1,          // up, down, left, right, fire
   input  wire  [4:0] ext_joy2,
   input  wire        ext_restore,
+  // U26: the USB pad as a Protopad or a joystick (c64_protopad.v; trx_io page 0 0x050-0x054, the app's clock):
+  // {POT off port 2, port 1, Protopad port 2, port 1, buttons port 2 [23:12], port 1 [11:0]}
+  input  wire [27:0] ext_pad_cfg,
 
   // SID audio for an external HDMI encoder (tmds_clk domain): sample enable
   // in, the two sample words out
@@ -896,6 +899,34 @@ wire [7:0] hid_key_3;
 wire [7:0] hid_key_4;
 wire [7:0] hid_key_5;
 
+// U26: port 1 sees the CIA's port B, port 2 its port A (c64_keyboard.v pa_in / pb_in), each as the CIA drives it (~DDR | PORT)
+wire [7:0] cia1_pa_drive = ~cia1_ddra | cia1_pa_out;
+wire [7:0] cia1_pb_drive = ~cia1_ddrb | cia1_pb_out;
+wire [4:0] pad1_lines, pad2_lines;
+wire [1:0] pad1_pots, pad2_pots;
+
+c64_protopad c64_protopad_1 (
+  .clk     (clk),
+  .rst     (rst || vic_reset_req),
+  .word    (ext_pad_cfg[11:0]),
+  .proto   (ext_pad_cfg[24]),
+  .pot_off (ext_pad_cfg[26]),
+  .drive   (cia1_pb_drive[4:0]),
+  .lines   (pad1_lines),
+  .pots    (pad1_pots)
+);
+
+c64_protopad c64_protopad_2 (
+  .clk     (clk),
+  .rst     (rst || vic_reset_req),
+  .word    (ext_pad_cfg[23:12]),
+  .proto   (ext_pad_cfg[25]),
+  .pot_off (ext_pad_cfg[27]),
+  .drive   (cia1_pa_drive[4:0]),
+  .lines   (pad2_lines),
+  .pots    (pad2_pots)
+);
+
 c64_keyboard #(
   .CLK_FREQUENCY(SYS_CLK_FREQUENCY)
 ) c64_keyboard_0 (
@@ -920,8 +951,10 @@ c64_keyboard #(
   .joy_emulation        (flags[10:9]),
   .joy_invert           (flags[7]),
   .joy_button_space     (flags[8]),
-  .joy_a                (joy_a | {5'b0, ext_joy1}),
-  .joy_b                (joy_b | {5'b0, ext_joy2}),
+  .joy_a                (joy_a | {5'b0, ext_joy1 | pad1_lines}),
+  .joy_b                (joy_b | {5'b0, ext_joy2 | pad2_lines}),
+  .pot_a                (pad1_pots),
+  .pot_b                (pad2_pots),
   .hid_key_report       (hid_key_report),
   .hid_key_modifiers    (hid_key_modifiers),
   .hid_key_0            (hid_key_0),

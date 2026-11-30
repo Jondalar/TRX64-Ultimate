@@ -98,7 +98,7 @@ module tb_drive_top #(
     wire [3:0]  dp_be;
     wire [127:0] dp_rdata;
 
-    c64_core #(.TURBO_HOLD(TURBO_HOLD)) c64 (
+    c64_core #(.TURBO_HOLD(TURBO_HOLD)) c64 ( .pad_cfg(28'd0),
         .turbo_en(turbo_en), .turbo_prefer(turbo_prefer), .turbo_upd_tgl(turbo_upd_tgl),
         .turbo_stat(turbo_stat), .turbo_ran_clr(1'b0),
         .dbg_req(1'b1),            // T29: the outside port is wanted in every clock here
