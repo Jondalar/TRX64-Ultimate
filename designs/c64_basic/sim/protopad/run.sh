@@ -1,6 +1,6 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-3.0-or-later
-# U26: tb_protopad.v on cores/icepi/c64_protopad.v, then three mutants of the module that must fail (negative controls):
+# U26: tb_protopad.v on cores/icepi/c64_protopad.v, then three mutants of the module the bench must catch (negative controls):
 #   swap   group 1 gives A where B belongs
 #   keep   Keep high does not end native mode
 #   latch  native mode puts the live buttons on the lines instead of the latched ones
@@ -27,8 +27,10 @@ bad=0
 for m in swap keep latch; do
   if cmp -s "$src" "$out/mut_$m.v"; then echo "mutant $m: the edit did not apply"; bad=1; continue; fi
   r=$(run "$out/mut_$m.v" "mut_$m")
-  echo "mutant $m: $r"
-  case "$r" in FAIL*) ;; *) bad=1 ;; esac
+  case "$r" in
+  FAIL*) echo "mutant $m: caught (${r#FAIL } checks)" ;;   # ci/sims.sh reads any FAIL in the output as a failed bench
+  *) echo "mutant $m: not caught ($r)"; bad=1 ;;
+  esac
 done
-[ $bad = 0 ] || { echo "FAIL: a negative control did not fail"; exit 1; }
+[ $bad = 0 ] || { echo "FAIL: a negative control was not caught"; exit 1; }
 echo PASS
