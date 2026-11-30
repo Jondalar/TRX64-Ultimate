@@ -23,7 +23,7 @@
 // pixel of every frame against the average of the buffer's source pixels at floor(j W / clocks) on lines
 // m = floor(k H / L) and m + 1 (L = H / 2 lines centred on line 157, 2 clocks a pixel up to 1440 centred on clock 1168;
 // a key pixel of the pair leaves the other, two keys: off), its global alpha, nothing outside the layer; a line shown
-// fully or not at all, and none missing outside the hog.
+// fully or not at all, none missing outside the hog, and every frame with its L layer lines, all shown unless the hog ran.
 `timescale 1ps/1ps
 module tb;
     reg cpu_clk = 0, ui_clk = 0, pix_clk = 0, vclk = 0;
@@ -249,6 +249,8 @@ module tb;
     integer    tx_w = 960, tx_h = 540, tx_ga = 255, tx_id = 0, tv_i;
     integer    hh [0:4], tt [0:4];
     integer    tv_frames = 0, tv_lines = 0, tv_late = 0, tv_err = 0, tv_shown = 0;
+    integer    tv_fl = 0, tv_fs = 0, tv_fchk = 0, tv_fbad = 0;   // a frame's layer lines (shown or late), shown; frames checked, wrong
+    reg        tv_fh = 1'b0;                                      // the hog ran during the frame
     integer    t_match = 0, t_miss = 0, t_bad = 0, tx_j, tx_k, tx_lv, tx_t0, tx_hs, tx_xs, tx_m, tx_m2, tx_i;
     reg [15:0] tx_e, tx_a, tx_b;
     reg        tx_ka, tx_kb;
@@ -258,6 +260,16 @@ module tb;
         for (tv_i = 4; tv_i > 0; tv_i = tv_i - 1) begin hh[tv_i] = hh[tv_i - 1]; tt[tv_i] = tt[tv_i - 1]; end
         hh[0] = tv_hc; tt[0] = tv_tl;
         if (tv_tl == 9'd0 && tl_prev != 9'd0) begin
+            // the frame that ends (not the first, begun before the bench watched): its L layer lines, all shown without the hog
+            if (tv_frames > 0 && tx_en) begin
+                tv_fchk = tv_fchk + 1;
+                if (tv_fl != tx_lv || (!tv_fh && tv_fs != tx_lv)) begin
+                    tv_fbad = tv_fbad + 1;
+                    $display("FAIL A/V frame %0d: %0d layer lines, %0d shown, want %0d%0s", tv_frames, tv_fl, tv_fs, tx_lv,
+                             tv_fh ? " (hog)" : "");
+                end
+            end
+            tv_fl = 0; tv_fs = 0; tv_fh = hog;
             tv_frames = tv_frames + 1;
             tx_en = nx_en; tx_w = nx_w; tx_h = nx_h; tx_ga = nx_ga; tx_id = nx_id; tx_ken = nx_ken;
             tx_lv = (tx_h / 2 > 288) ? 288 : (tx_h / 2 == 0 ? 1 : tx_h / 2);
@@ -266,7 +278,7 @@ module tb;
             tx_xs = 1168 - tx_hs / 2;
         end
         tl_prev = tv_tl;
-        if (hog) tx_hog_cur = 1;
+        if (hog) begin tx_hog_cur = 1; tv_fh = 1'b1; end
         if (tx_en && hh[4] >= tx_xs && hh[4] < tx_xs + tx_hs && tt[4] >= tx_t0 && tt[4] < tx_t0 + tx_lv) begin
             tx_j = hh[4] - tx_xs; tx_k = tt[4] - tx_t0;
             tx_i = tx_j * tx_w / tx_hs; tx_m = tx_k * tx_h / tx_lv; tx_m2 = (tx_m + 1 < tx_h) ? tx_m + 1 : tx_m;
@@ -309,6 +321,8 @@ module tb;
                 end
             end
             if (t_match) tv_lines = tv_lines + 1;
+            if (t_match || t_miss) tv_fl = tv_fl + 1;
+            if (t_match) tv_fs = tv_fs + 1;
             t_match = 0; t_miss = 0; t_bad = 0;
             tx_hog_prev = tx_hog_cur; tx_hog_cur = hog;
         end
@@ -462,7 +476,7 @@ module tb;
         $display("A/V port: %0d frames of its raster, %0d lines shown, %0d late under the hog, %0d line errors",
                  tv_frames, tv_lines, tv_late, tv_err);
         check(tv_err == 0, "A/V port: every pixel, no line missing");
-        check(tv_lines > 1500, "A/V port: the layer's lines shown");
+        check(tv_fbad == 0 && tv_fchk >= 5, "A/V port: every frame's L = H / 2 layer lines, all shown outside the hog");
         $display("frames %0d, late lines %0d, %0d line errors", frame, pass_lines, errors);
         if (errors) $display("FAILED"); else $display("PASS");
         $finish;

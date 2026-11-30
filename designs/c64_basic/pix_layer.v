@@ -88,8 +88,9 @@
 // (W = 960: 1.5), centred on clock 1168 / 1200; clock j shows source pixel floor(j W / clocks) (nearest). So 720 x 576
 // gives 288 lines of 1440 clocks, 640 x 480 240 lines of 1280, 960 x 540 270 lines of 1440. A flip takes effect at this
 // raster's own frame start (tv_tl back to 0). Its own line buffer (two pairs of lines, 512 x 128 bit) is filled by the same
-// DDR2 client: one job at a time (HDMI's line, or the A/V port's pair), HDMI's first when both wait; a new request of an
-// output stops that output's job in progress (late), never the other's. A line not in when it starts is not shown at
+// DDR2 client: one job at a time (HDMI's line, or one line of the A/V port's pair: the pair is two jobs, so HDMI waits for
+// one line at most), HDMI's first when both wait; a new request of an output stops that output's job in progress (late),
+// never the other's. A line not in when it starts is not shown at
 // all. Out, four vclk after tv_hc: tv_fg (RGB565, the pair's average; a key pixel of the pair leaves the other) and tv_on
 // (inside the layer, the line in, not both the key); the frame's global alpha tv_ga (0..256).
 module pix_layer #(
@@ -443,9 +444,10 @@ input  wire         tv_fo,          //   the field shows the odd layer lines
     (* ram_style = "block" *) reg [127:0] tlb [0:511];
 
     // ======================= DDR2 side (ui_clk) ================================
-    // One job at a time for two outputs: HDMI's line (rq_*) and the A/V port's pair of lines (tq_*). A request waits until
-    // the job in progress has all its words in; HDMI's goes first. A new request of an output stops that output's own job
-    // in progress (it is late anyway), never the other's.
+    // One job at a time for two outputs: HDMI's line (rq_*) and the A/V port's pair of lines (tq_*), the pair as two jobs
+    // of one line each (its second waits in t2_pend), so HDMI waits for one line at most. A request waits until the job in
+    // progress has all its words in; HDMI's goes first. A new request of an output stops that output's own job in progress
+    // (it is late anyway) and drops the pair's second line, never the other output's.
     (* ASYNC_REG = "TRUE" *) reg [2:0] u_rq = 3'd0, u_tq = 3'd0;
     (* ASYNC_REG = "TRUE" *) reg [1:0] u_st = 2'd0;
     reg        h_pend = 1'b0, t_pend = 1'b0;   // a job waiting: HDMI's, the A/V port's (taken on its toggle)
@@ -455,9 +457,11 @@ input  wire         tv_fo,          //   the field shows the odd layer lines
     reg [11:0] h_tag;
     reg [9:0]  t_tag;
     reg        run = 1'b0, cur_tv = 1'b0;      // a job in progress; it is the A/V port's
-    reg        t_b = 1'b0, t_half = 1'b0;      // the A/V job: its second line asked for; its words landing in the second half
-    reg [26:0] t_b_addr;
+    reg        t2_pend = 1'b0, t_half = 1'b0;  // the A/V pair's second line waiting; the A/V job is the pair's second line
+    reg [26:0] t_b_addr;                       // the pair's second line: its address, reads, slot, tag
     reg [6:0]  t_ncur;
+    reg        t2_slot;
+    reg [9:0]  t2_tag;
     reg [26:0] rd_a;                    // MIG address of the next read
     reg [6:0]  n_left;                  // reads still to issue (of the line being asked for)
     reg [7:0]  rcv_left;                // words still to land for this job
@@ -503,37 +507,29 @@ input  wire         tv_fo,          //   the field shows the odd layer lines
         out <= out + rd_go - v_rd_data_valid;
         if (v_rdy && st_pend) st_ack <= ~st_ack;
         if (rd_go) begin
-            if (cur_tv && !t_b && n_left == 7'd1) begin     // the A/V job's first line asked for: its second next
-                rd_a   <= t_b_addr;
-                n_left <= t_ncur;
-                t_b    <= 1'b1;
-            end else begin
-                rd_a   <= rd_a + 27'd8;
-                n_left <= n_left - 7'd1;
-            end
+            rd_a   <= rd_a + 27'd8;
+            n_left <= n_left - 7'd1;
         end
         if (v_rd_data_valid) begin
             if (!cur_tv) lb[wa] <= v_rd_data;
             else         tlb[{wa[7], t_half, wa[6:0]}] <= v_rd_data;
-            if (cur_tv && !t_half && wa[6:0] == t_ncur - 7'd1) begin
-                wa <= {cur_slot, 7'd0}; t_half <= 1'b1;
-            end else
-                wa <= wa + 8'd1;
+            wa <= wa + 8'd1;
             if (run) begin
                 rcv_left <= rcv_left - 8'd1;
                 if (rcv_left == 8'd1) begin
                     run <= 1'b0;
-                    if (cur_tv) begin tdone_tag <= cur_tag[9:0]; tdone_slot <= cur_slot; tdone_tgl <= ~tdone_tgl; end
+                    if (cur_tv && !t_half) t2_pend <= 1'b1;     // the pair's first line in: its second is the next A/V job
+                    else if (cur_tv) begin tdone_tag <= cur_tag[9:0]; tdone_slot <= cur_slot; tdone_tgl <= ~tdone_tgl; end
                     else        begin done_tag  <= cur_tag;      done_slot  <= cur_slot; done_tgl  <= ~done_tgl;  end
                 end
             end
         end
         // the output of the line in progress asks for its next one: this one is late
         if ((h_new && !cur_tv) || (t_new && cur_tv)) run <= 1'b0;
+        if (t_new) t2_pend <= 1'b0;     // a new pair asked for: the old pair's second line is late
         // the next line once the last one's reads have landed
-        if (!run && out == 5'd0 && !v_rd_data_valid && !h_new && !t_new && (h_pend || t_pend)) begin
+        if (!run && out == 5'd0 && !v_rd_data_valid && !h_new && !t_new && (h_pend || t_pend || t2_pend)) begin
             cur_tv <= !h_pend;
-            t_half <= 1'b0;
             if (h_pend) begin
                 h_pend   <= 1'b0;
                 run      <= h_n != 7'd0;
@@ -543,19 +539,30 @@ input  wire         tv_fo,          //   the field shows the odd layer lines
                 wa       <= {h_slot, 7'd0};
                 cur_slot <= h_slot;
                 cur_tag  <= h_tag;
-                t_b      <= 1'b1;
+            end else if (t2_pend) begin
+                t2_pend  <= 1'b0;
+                t_half   <= 1'b1;
+                run      <= t_ncur != 7'd0;
+                rd_a     <= t_b_addr;
+                n_left   <= t_ncur;
+                rcv_left <= {1'b0, t_ncur};
+                wa       <= {t2_slot, 7'd0};
+                cur_slot <= t2_slot;
+                cur_tag  <= {2'b00, t2_tag};
             end else begin
                 t_pend   <= 1'b0;
+                t_half   <= 1'b0;
                 run      <= t_n != 7'd0;
                 rd_a     <= {1'b0, t_addr[26:4], 3'b000};
                 t_b_addr <= {1'b0, t_addr2[26:4], 3'b000};
                 n_left   <= t_n;
                 t_ncur   <= t_n;
-                rcv_left <= {t_n, 1'b0};
+                rcv_left <= {1'b0, t_n};
                 wa       <= {t_slot, 7'd0};
                 cur_slot <= t_slot;
                 cur_tag  <= {2'b00, t_tag};
-                t_b      <= 1'b0;
+                t2_slot  <= t_slot;
+                t2_tag   <= t_tag;
             end
         end
         // a line not in after 400 clocks (5.3 us of the 17.7 us an output
@@ -564,7 +571,7 @@ input  wire         tv_fo,          //   the field shows the odd layer lines
         else if (age != 10'h3FF) age <= age + 10'd1;
         v_urgent <= run && age >= 10'd400;
         if (ui_rst) begin
-            h_pend <= 1'b0; t_pend <= 1'b0; run <= 1'b0; out <= 5'd0;
+            h_pend <= 1'b0; t_pend <= 1'b0; t2_pend <= 1'b0; run <= 1'b0; out <= 5'd0;
         end
     end
 

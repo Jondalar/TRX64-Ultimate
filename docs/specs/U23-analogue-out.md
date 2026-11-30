@@ -36,7 +36,7 @@ the video standards, not measured and iterated (Alex: "Einfach mal machen. Und d
   or the end of the halt, makes it progressive again (the TV locks anew when the menu opens and closes).
 - **Menu (Alex 2026-11-26: everything the monitor shows, on the TV too, with the analogue settings; no still):** the app's menu is the
   pixel layer (`pix_layer.v`, RGB565 in DDR2, the base's LVGL canvas 960 x 540). `pix_layer` reads its lines a second time for the TV
-  (own buffers for a pair of lines, the same DDR2 client, HDMI's line first when both wait) on av_out's raster, halved (Alex 2026-11-26:
+  (own buffers for a pair of lines, the same DDR2 client, the pair as two jobs of one line each, HDMI's line first when both wait) on av_out's raster, halved (Alex 2026-11-26:
   the 576p / 480p canvas at half; T265 D10 "A": two lines averaged): H / 2 lines (at most 288 / 240), each the average of two source
   lines, centred on line 157 (6569 raster) / 132 (6567R8) after the vertical sync; in an interlaced field (halted) layer line k is
   source line m + 1 alone in field X, m in field Y (m = floor(k H / L); 576 lines: 2k + 1 / 2k), no average; 2 clocks a source pixel (at most 1440; 960 wide: 1.5),
@@ -63,6 +63,12 @@ the video standards, not measured and iterated (Alex: "Einfach mal machen. Und d
   `cor_pack.py check`.
 - Board 2026-11-26: SCART RGB on Alex's Sony: C64 picture and colours good; the menu missing (HDMI only then): added since.
 - Benches `avout` and `pixlayer` extended for the layer (TV pixels against the buffer, the halt), not run before the build (Alex).
+- Bench `pixlayer`, first run of the halved layer 2026-11-30 (in U26's GitHub run 46473489942, then locally): red since `e1976fc`.
+  - HDMI lost 3 lines in frame C (scale 1, no hog): the A/V pair was one job of 2 x 120 reads, and HDMI's line waited for all of it.
+    Now the pair is two jobs of one line; HDMI goes between them. Frame C clean; the hog frame E: 468 HDMI lines late (was 556).
+  - The A/V check `> 1500 lines` was the unhalved count. Now per frame: L = H / 2 layer lines, all shown unless the hog ran
+    (5 x 270 + 90 for D's 180 lines; 1310 shown, 130 late under the hog). PASS; `still60` PASS.
+  - Negative controls: `pix_layer.v` before the fix fails (frame C); the A/V side without its last line fails (269 of 270).
 - Board 2026-11-26, first menu build (`7d896cc9`: 960 x 540 to 270 lines, every second line, from line 15): the menu on the Sony,
   about 10 lines too high (top row cut, black below), text not readable. Changed to the halving above.
 - Board 2026-11-27, halving (`fb7e6eae`, HDMI 576p): the menu on the Sony, top row cut, black band below (288 lines are more than
