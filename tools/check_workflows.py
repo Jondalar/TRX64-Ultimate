@@ -4,7 +4,8 @@
 # Changed here: rule 2 names our refs (main, v* tags); rule 6 accepts only GitHub-hosted images and the listed exceptions (U20 F: job `work` of
 # ephemeral-b.yml; U27: job hz_vivado of matrix.yml; each runs-on is a random label of the run: MultiCore's word test for `self-hosted` did not see
 # it, U20 §6 F open point 4), and an exception in a workflow that a pull request can reach must keep pull requests out in its `if:`; rule 7 names our
-# private repository and, through tools/check_public_tree.py's text rules (U20 A8), every internal host, address and path; rule 8 is new (the references to needs and steps outputs; actionlint is not in our images).
+# private repository and, through tools/check_public_tree.py's text rules (U20 A8), every internal host, address and path; rule 8 is new (the references to needs and steps outputs; actionlint is not in our images);
+# rule 9 is new with U27 (a called workflow sees only the secrets its caller passes: the first Hetzner run's hz_start had an empty EPH_APP_KEY).
 """U20 B (MultiCore T239.1 D1, S9): the rules a workflow of .github/ must keep, read from the parsed YAML (and, for the names, the raw text).
 
   1. no pull_request_target, workflow_run or issue_comment trigger in a workflow that names a secret (secrets.X, secrets: inherit) or an environment
@@ -19,6 +20,8 @@
      addresses, home and NAS paths, logins, personal mail addresses, claude.ai links) anywhere under .github/
   8. every needs.<job>.outputs.<name> names a job of the job's needs that declares that output (a called workflow's outputs are not checked), every
      steps.<id> names a step of the same job
+  9. a called workflow (workflow_call) declares under on.workflow_call.secrets every secrets.<name> it uses (GITHUB_TOKEN aside), and every job
+     that calls a workflow of this directory passes each secret it declares (or `secrets: inherit`)
 
   tools/check_workflows.py [DIR]      (default: .github of the checkout)
   tools/check_workflows.py --selftest"""
@@ -49,6 +52,8 @@ EVENT_GUARD = "(github.event_name == 'push' || github.event_name == 'workflow_di
 SAFE_TRIGGERS = {"push", "workflow_dispatch"}
 NEEDS_OUT = re.compile(r"needs\.([A-Za-z0-9_-]+)\.outputs\.([A-Za-z0-9_-]+)")
 STEPS_REF = re.compile(r"steps\.([A-Za-z0-9_-]+)\.")
+SECRET_REF = re.compile(r"\bsecrets\.([A-Za-z_][A-Za-z0-9_]*)")
+LOCAL_CALL = re.compile(r"^\./\.github/workflows/([^/@]+\.ya?ml)$")
 
 
 def triggers(doc):
@@ -86,6 +91,37 @@ def names_secret_or_env(doc, text):
         if k == "environment" or (k == "secrets" and v):
             return True
     return False
+
+
+def declared_secrets(doc):
+    on = doc.get("on", doc.get(True))
+    wc = on.get("workflow_call") if isinstance(on, dict) else None
+    return set(((wc or {}).get("secrets") or {}).keys()) if isinstance(wc, dict) else set()
+
+
+def called_secrets_bad(name, doc):
+    """Rule 9, the called side: every secret the workflow uses is declared (no `on:` in the scan: it holds the declarations)."""
+    if "workflow_call" not in triggers(doc):
+        return []
+    used = {m for v in strings({k: v for k, v in doc.items() if k not in ("on", True)}) for m in SECRET_REF.findall(v)} - {"GITHUB_TOKEN"}
+    return ["%s: secrets.%s is not declared under on.workflow_call.secrets (a called workflow sees only the secrets its caller passes)" % (name, x)
+            for x in sorted(used - declared_secrets(doc))]
+
+
+def caller_secrets_bad(d, docs):
+    """Rule 9, the calling side: docs maps a workflow file's name to its parsed YAML (one directory)."""
+    bad = []
+    for name, doc in sorted(docs.items()):
+        for jid, job in (doc.get("jobs") or {}).items():
+            m = LOCAL_CALL.match(str(job.get("uses", ""))) if isinstance(job, dict) else None
+            if not m or m.group(1) not in docs:
+                continue
+            passed = job.get("secrets")
+            if passed == "inherit":
+                continue
+            miss = declared_secrets(docs[m.group(1)]) - set((passed or {}).keys() if isinstance(passed, dict) else ())
+            bad += ["%s: job %s calls %s without its secret %s" % (name, jid, m.group(1), x) for x in sorted(miss)]
+    return bad
 
 
 def images_of(job):
@@ -201,21 +237,27 @@ def check_file(path):
             elif not SHA40.match(u.partition("@")[2]):
                 bad.append("%s: job %s: %s is not pinned by a full commit SHA" % (name, jid, u))
     bad += refs_bad(name, jobs)
+    bad += called_secrets_bad(name, doc)
     return bad
 
 
 def check_dir(d):
     bad = []
     for base, _, files in os.walk(d):
+        docs = {}
         for f in sorted(files):
             p = os.path.join(base, f)
             if f.endswith((".yml", ".yaml")) and os.path.basename(base) == "workflows":
                 bad += check_file(p)
+                doc = yaml.safe_load(open(p)) or {}
+                if isinstance(doc, dict):
+                    docs[f] = doc
             data = open(p, "rb").read()
             m = PRIVATE_NAMES.search(data.decode(errors="replace"))
             if m:
                 bad.append("%s: names a private repository (%s)" % (os.path.relpath(p, d), m.group(0)))
             bad += ["%s: %s (tools/check_public_tree.py)" % (os.path.relpath(p, d), h) for h in check_public_tree.text_hits(data)]
+        bad += caller_secrets_bad(base, docs)
     return bad
 
 
@@ -320,6 +362,22 @@ def selftest():
             if bool(check_dir(td)) == ok:
                 errs.append("%s: %s" % (label, "refused: %s" % check_dir(td) if ok else "passed"))
         os.unlink(m)
+        # rule 9: a called workflow's secret, declared there and passed by the caller
+        cw = os.path.join(wd, "called.yml")
+        callee = GOOD.replace("on:\n  push:\n    branches: [main]", "on:\n  workflow_call:\n    secrets:\n      S:\n        required: false").replace(
+            "echo o=1", "echo ${{ secrets.S }} o=1")
+        caller = GOOD + "  call:\n    uses: ./.github/workflows/called.yml\n    secrets:\n      S: ${{ secrets.S }}\n"
+        for label, ce, cr, ok in (("a declared and passed secret", callee, caller, True),
+                                  ("a passed secret by inherit", callee, caller.replace("    secrets:\n      S: ${{ secrets.S }}\n", "    secrets: inherit\n"), True),
+                                  ("a called workflow's secret not declared", callee.replace("\n    secrets:\n      S:\n        required: false", ""), caller, False),
+                                  ("a declared secret the caller does not pass", callee, caller.replace("    secrets:\n      S: ${{ secrets.S }}\n", ""), False)):
+            if not ok and (ce, cr) == (callee, caller):
+                errs.append("%s: the plant changed nothing" % label)
+            open(cw, "w").write(ce)
+            open(w, "w").write(cr)
+            if bool(check_dir(td)) == ok:
+                errs.append("%s: %s" % (label, "refused: %s" % check_dir(td) if ok else "passed"))
+        os.unlink(cw)
         open(w, "w").write(GOOD)
         open(os.path.join(td, "notes.md"), "w").write("see trx64mc-builder\n")
         if not check_dir(td):
@@ -327,7 +385,7 @@ def selftest():
     for e in errs:
         print("selftest FAIL:", e)
     if not errs:
-        print("selftest ok (%d faults planted, one rule each; the clean file and the listed exceptions pass)" % (len(faults) + 5))
+        print("selftest ok (%d faults planted, one rule each; the clean file and the listed exceptions pass)" % (len(faults) + 7))
     return 1 if errs else 0
 
 

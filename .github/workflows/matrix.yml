@@ -16,6 +16,12 @@ permissions:
 
 on:
   workflow_call:
+    # U27: only the Hetzner jobs read these (hz_start: both, hz_publish: the App's key); a fork's pull request gets them empty
+    secrets:
+      HCLOUD_TOKEN:
+        required: false
+      EPH_APP_KEY:
+        required: false
 
 jobs:
   # Every push: the plan, the lanes and steps of this push (ci/dispatch.py, the matrix in the summary), the work order of the builder (ci/order.py)

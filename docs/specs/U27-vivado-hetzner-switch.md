@@ -110,6 +110,8 @@ runner registrations named `gh-vr-*` whose server is gone. Last: the server's po
 **Workflow rules.** `tools/check_workflows.py` rule 6 lists `matrix.yml` `hz_vivado` with its exact label expression; an exception in a
 workflow a pull request can reach (a called one: its caller's triggers) must carry `(github.event_name == 'push' || github.event_name ==
 'workflow_dispatch')` in its `if:` and no other mention of `pull_request` there (selftest: three faults). `ephemeral-a.yml`'s exception went.
+New rule 9: a called workflow declares every secret it uses under `on.workflow_call.secrets`, and its caller passes each one (or `secrets:
+inherit`); `pipeline.yml` passes `HCLOUD_TOKEN` and `EPH_APP_KEY` to `matrix.yml` by name (selftest: two faults, two passing forms).
 No new action: the installation tokens come from `ci/ephemeral/apptoken.sh` (D7).
 
 ## 4. Checks
@@ -155,3 +157,6 @@ limit of the project is 8: two CCX23 (TRX64-Ultimate and Kawari) fit; F-b's serv
 
 - 2026-12-01: built (D1-D6), tests and lint green on the Mac; c5c8021 pushed with `VIVADO_HOST=hetzner`. Run 46672752505: startup failure,
   `actions/create-github-app-token` is not on the repository's action allowlist → D7 (`apptoken.sh`).
+- 2026-12-01: db7b4fe (D7). Run 46673922522: `hz_start` failed at its first step, `EPH_APP_KEY` empty: a called workflow sees only the
+  secrets its caller passes, and `pipeline.yml` passed none → `matrix.yml` declares `HCLOUD_TOKEN` and `EPH_APP_KEY`, `pipeline.yml` passes
+  them; `tools/check_workflows.py` rule 9 checks both sides. No server was made.
