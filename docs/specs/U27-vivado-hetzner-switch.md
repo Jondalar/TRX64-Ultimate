@@ -116,7 +116,7 @@ No new action: the installation tokens come from `ci/ephemeral/apptoken.sh` (D7)
 
 ## 4. Checks
 
-- `ci/ephemeral/test_dryrun.sh`: 106 checks, no network. The U27 part runs `vivado_server.py` against `--fake` worlds (a simulated Hetzner
+- `ci/ephemeral/test_dryrun.sh`: 108 checks, no network. The U27 part runs `vivado_server.py` against `--fake` worlds (a simulated Hetzner
   project, GitHub repository and clock): minute 55/115/175/235; reuse; no take 2 min before a mark (the guard is 3), none at minute 56, again at 58; no closing
   server, no offline runner; idle → deleted at 55 with its registration and "none left" in the summary; busy at 55 → deleted at 115; a server a
   newer run leased is left to it; hand-over only once Result is done; adoption; a take during a close wins; the sweep; attach refuses a runner
@@ -124,11 +124,11 @@ No new action: the installation tokens come from `ci/ephemeral/apptoken.sh` (D7)
   job-started hook (push, dispatch, tag pass; pull_request, pull_request_target, another workflow, another repository fail); the
   registration token only in its 600 file and its mask line; the App token (D7: the JWT's RS256 signature verified with the public half of a
   key made by the test, token and JWT only masked, the key nowhere; `vivado_server.py` mints once, keeps it, mints again after 45 min); no
-  token in any log. 26 negative controls: each check run on a copy with
+  token in any log. 27 negative controls: each check run on a copy with
   one planted fault (minute 60, no guards, a closing server taken, no decision window, a busy runner idle, a live run's server adopted, no
   or early hand-over, no adoption, no recheck wait, a held server swept, any labels attached, self-hosted on hz_vivado, default labels, the
   label refusal off, the hook open, the registration token or an API token printed, the JWT unmasked or signed with SHA-1, the App's key
-  in the log, any token form taken, the minted token kept forever or printed) must fail, and does.
+  in the log, any App or registration token form taken, the minted token kept forever or printed) must fail, and does.
 - `ci/test_builds.py` (in `ci/lint.sh tree`): `order.py` with `ORDER_HOST=hetzner` (empty builder order, `entries`), an unknown host refused;
   `publish_bits.py` against the fake GitHub API: the release in the builder's form (tag, name, body, pre-release, branch, assets,
   `reports.tar.gz` members, `SHA256SUMS`), `fetch_bits.py` takes it; a foreign entry, a `from` of another commit, a missing bitstream,
@@ -163,3 +163,6 @@ limit of the project is 8: two CCX23 (TRX64-Ultimate and Kawari) fit; F-b's serv
 - 2026-12-01: 4210b8f. Run 46674588049: `hz_start` got the installation token (HTTP 201) but `apptoken.sh` refused its form (it wanted
   `[A-Za-z0-9_]{20,}`; GitHub does not fix the form). Now: any printable ASCII without quote, backslash or blank, the length in the log;
   test with a longer dotted form and three refused ones. No server was made.
+- 2026-12-01: 93cdfaa. Run 46675186370: the App token passed (390 characters, Administration: write), no server to take, the snapshot
+  460825305 found; then `ghrunner.sh` refused the registration token's form (it wanted letters and digits, 20 to 100). Now: 20 to 4096
+  printable ASCII characters without apostrophe, quote, backslash or blank (the user data quotes it in apostrophes). No server was made.

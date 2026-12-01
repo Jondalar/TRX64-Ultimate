@@ -46,7 +46,12 @@ repo_ok() { [[ "$1" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || die "--repo wants
 label_ok() { [[ "$1" =~ ^[A-Za-z0-9._-]{1,100}$ ]] || die "runner label or name '$1': letters, digits, . _ - only"; }
 jit_ok() { [[ "$1" =~ ^[A-Za-z0-9+/=]+$ ]] || die "the JIT config is not base64"; }
 int_arg() { [[ "$2" =~ ^[0-9]+$ ]] || die "$1 needs a whole number, not '$2'"; }
-reg_ok() { [[ "$1" =~ ^[A-Za-z0-9]{20,100}$ ]] || die "the registration token is not one (letters and digits)"; }
+# GitHub does not fix the registration token's form (run 46675186370: no longer letters and digits alone); the user data holds it in single
+# quotes, so: 20 to 4096 characters of printable ASCII without a quote, an apostrophe, a backslash or a blank
+reg_ok() {
+  [ "${#1}" -ge 20 ] && [ "${#1}" -le 4096 ] || die "the registration token has ${#1} characters (20 to 4096)"
+  case "$1" in *[!!-~]* | *'"'* | *\\* | *"'"*) die "the registration token (${#1} characters) holds a character the user data cannot quote" ;; esac
+}
 # the label rule: a runner of ours carries only its own random label, never one a job can name without knowing it
 own_label() {
   label_ok "$1"

@@ -355,6 +355,16 @@ t_tokform() {
   [ "$ok" = 1 ] && EPH_FAKE_APP_TOKEN='ghs_Ab0.cD-1eF_2.gH-3iJ_4.kL-5mN_6.oP-7qR_8.sT-9uV' EPH_APP_ID=6009071 EPH_APP_KEY="$(cat "$U/app.pem")" \
     "$1/apptoken.sh" --dry-run --repo Example/repo --print > /dev/null 2>&1
 }
+# the registration token's form: a longer one with dots and dashes goes into the user data; an apostrophe, a quote, a backslash or a blank is refused
+t_regform() {
+  local t ok=0 i=0
+  for t in 'AB0.cD-1eF_2.gH-3iJ_4.kL-5mN_6.oP-7qR_8.sT-9uV' "AB0cD1eF2gH3iJ4'kL5mN6oP7" 'AB0cD1eF2gH3iJ4"kL5mN6oP7' 'AB0cD1eF2gH3iJ4\kL5mN6oP7' 'AB0cD1eF2 gH3iJ4kL5mN6oP7'; do
+    i=$((i + 1)); printf '%s' "$t" > "$U/rf$i"
+    if "$1/ghrunner.sh" runner-data --reg-file "$U/rf$i" --repo Example/repo --name gh-vr-1-1 --label viv-0123456789abcdef01234567 \
+      --cap-minutes 360 --out "$U/rfud$i" > "$U/rf$i.log" 2>&1 && grep -F -q "REG='$t'" "$U/rfud$i" && bash -n "$U/rfud$i"; then ok=$((ok + 1)); fi
+  done
+  [ "$ok" = 1 ] && [ -s "$U/rfud1" ]
+}
 # vivado_server.py mints through apptoken.sh when EPH_APP_KEY is set, keeps the token, mints again when it is TOKEN_AGE_S old; the token only masked
 t_mint() {
   local o=$U/mint.log
@@ -387,6 +397,7 @@ U27_CHECKS=(
   "App token: a JWT signed RS256 by the App's key (verified), the token in the outputs and masked, the key nowhere|t_apptoken"
   "App token in vivado_server.py: minted once, kept, minted again after 45 min, only masked|t_mint"
   "App token: a longer form with dots and dashes passes; a quote, a backslash or a blank is refused|t_tokform"
+  "registration token: a longer form goes into the user data; an apostrophe, a quote, a backslash or a blank is refused|t_regform"
 )
 for c in "${U27_CHECKS[@]}"; do check "${c%%|*}" "${c##*|}" "$E" "$WFD"; done
 check "U27 logs and summaries: no token" t_u27_tokens
@@ -435,6 +446,8 @@ mutant "the JWT signed with SHA-1" apptoken.sh 'openssl dgst -sha256 -sign' 'ope
 mutant "the App's key in the log" apptoken.sh '  rm -f "$EPH_TMP/app.pem"' '  cat "$EPH_TMP/app.pem" >&2; rm -f "$EPH_TMP/app.pem"' t_apptoken
 # shellcheck disable=SC2016
 mutant "any token form taken" apptoken.sh '  case "$tok" in *[!!-~]*' '  case "$tok" in NONE' t_tokform
+# shellcheck disable=SC2016
+mutant "any registration token form taken" ghrunner.sh '  case "$1" in *[!!-~]*' '  case "$1" in NONE' t_regform
 mutant "the token kept forever" vivado_server.py "TOKEN_AGE_S = 45 * 60" "TOKEN_AGE_S = 10 ** 9" t_mint
 mutant "the minted token printed" vivado_server.py '            tok = rest[0].strip()' '            tok = rest[0].strip()
             print(tok)' t_mint
