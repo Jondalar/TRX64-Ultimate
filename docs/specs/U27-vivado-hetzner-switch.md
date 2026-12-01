@@ -2,8 +2,8 @@
 
 **Status:** 🔨 built 2026-12-01 on branch `u27-hetzner` (from `u24-c64re` f286b9e, the A/V fix); workflows, scripts, tests and these
 docs. Run for real (§7): server made, taken again twice, held past a busy minute 55, deleted at the next with its runner registration;
-parity with the builder proven (e50aee6: the builder's WNS, utilization and bitstream). Not shown live: `hz_publish` and `bits` with a
-Hetzner release (f286b9e's c64_basic fails in `place_design`, the design's: D9; the release path is tested in `ci/test_builds.py`). Not on
+parity with the builder proven (e50aee6: the builder's WNS, utilization and bitstream); run 46702376841 green end to end: built on
+Hetzner, published as `fw-bit-c64u-3db636b51bf15e4f` in the builder's form, fetched by `bits`, the server deleted at its minute 55. Not on
 `main` yet: until the merge the switch is the repository variable `VIVADO_HOST`, set by hand (D1), and the hourly sweep does not run
 (GitHub runs a schedule only from the default branch).
 **Repo:** TRX64-Ultimate (`.github/workflows`, `ci/`, `ci/ephemeral/`, `tools/check_workflows.py`); the Hetzner project `gh-trx64-ephemeral`
@@ -226,3 +226,11 @@ limit of the project is 8: two CCX23 (TRX64-Ultimate and Kawari) fit; F-b's serv
   stopped; the runner was online again a minute later). Not measured yet what stopped it (no shell on the server). Now: the user data
   switches off apt's daily timers and unattended-upgrades and sets needrestart to list only; `hz_vivado` prints the server's state first
   (uptime, apt timers, the runner service's start time and restarts, apt's history), so the next run shows what ran.
+- 2026-12-01: 95302ae. Run 46702376841, **green end to end**. The keeper adopted 178535744 (its holder's run was over), `hz_start` took it
+  (made with the old user data). Its state step showed the cause of the cut: `apt-daily-upgrade.timer` last ran 17:17:05 (catching up after
+  the boot), `/usr/bin/unattended-upgrade` ran until after 17:22, the runner service was started again at 17:21:20: unattended-upgrades and
+  needrestart stopped the runner mid-build. The new user data keeps both off on every new server. The build (17:24-18:04, 40 min; c64_basic
+  Vivado 27:26, one place/route pass): c64_basic WNS +0.050 ns, 28,605 LUTs, 31,356 FFs, 64 BRAM, 34 DSP; ddr2_test 2.995 ns; hdmi_test
+  none. `hz_publish` made `fw-bit-c64u-3db636b51bf15e4f` (pre-release, body and assets in the builder's form), `bits` fetched it, Result
+  green. The keeper deleted the server at 18:06:16, 55 min after its creation: 1 started hour, EUR 0.1378; no runner left. Hetzner on
+  2026-12-01 in all: two servers, three started hours, EUR 0.4134 net.
