@@ -1,6 +1,6 @@
 # U27 — the bitstream's Vivado switchable between our builder and a rented Hetzner server
 
-**Status:** 🔨 built 2026-12-01 on branch `u27-hetzner` (from `u24-c64re` f286b9e, the A/V fix); workflows, scripts, tests and these
+**Status:** 🔨 built 2026-12-01 on branch `u27-hetzner` (made from `u24-c64re` f286b9e, rebased onto `integration` after PR #12); workflows, scripts, tests and these
 docs. Run for real (§7): server made, taken again twice, held past a busy minute 55, deleted at the next with its runner registration;
 parity with the builder proven (e50aee6: the builder's WNS, utilization and bitstream); run 46702376841 green end to end: built on
 Hetzner, published as `fw-bit-c64u-3db636b51bf15e4f` in the builder's form, fetched by `bits`, the server deleted at its minute 55. Not on
