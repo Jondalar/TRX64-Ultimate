@@ -72,7 +72,7 @@ for the Hetzner jobs. With `builder` everything is as before.
 - `hz_vivado` (on the server's runner, `runs-on: [<its random label>]`, 90 min; no secret): `ci/ephemeral/vivado_build.sh` runs what the
   builder runs, `ci/bitstream.sh c64u` (every `designs/*/build.tcl`, XC7A50T) in `vivado-env:2024.1` (the snapshot's image, its ID checked),
   with the options of `ci/vivado.env`, the server's Vivado cache as `TRX_CACHE`, all cores; the cache entry `c64u-<key>` goes to the artifact
-  `hetzner-bits`.
+  `hetzner-bits`; a failed build's Vivado log and reports to `hetzner-vivado-failed`.
 - `hz_publish` (GitHub-hosted, 20 min): an App token (`apptoken.sh`: trx64mc-builds, Contents: write); `ci/publish_bits.py` checks the entry (a name of this
   tree's `ci/keys.sh` and of the work order, `key`, `from` = this commit, one bitstream per design, timing met, plain files) and publishes it in
   the builder's form: tag and name `fw-bit-c64u-<key>`, a pre-release on the default branch, the body "Cache entry `c64u-<key>`, built from
@@ -173,4 +173,6 @@ limit of the project is 8: two CCX23 (TRX64-Ultimate and Kawari) fit; F-b's serv
   to commit all instances'", post-placement WNS -0.358 ns; BUFG insertion on `c64/sb_capture` skipped for a placement conflict). The
   environment is the builder's (F-b: the same placement on this CPU with 3 and 8 threads; the same image, options and scripts), so the
   failure is the design's: the builder's last c64_basic (run 46559760817, 7ae6396) met timing by +0.005 ns, f286b9e changes
-  `designs/c64_basic/av_out.v`. `hz_publish` and `bits` skipped; the keeper holds the server to 16:05:32 UTC.
+  `designs/c64_basic/av_out.v`. `hz_publish` and `bits` skipped; the keeper holds the server to 16:05:32 UTC. A failed build kept only
+  `ci/bitstream.sh`'s last lines (no shell on the server, the next checkout cleans): `hz_vivado` now uploads `designs/*/build/vivado.log`
+  and `*.rpt` of a failed build as the artifact `hetzner-vivado-failed` (7 days). 65362f0 (docs only) started no run (`paths-ignore`).

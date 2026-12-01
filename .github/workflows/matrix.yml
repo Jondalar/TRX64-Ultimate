@@ -287,6 +287,18 @@ jobs:
           path: ${{ runner.temp }}/hetzner-bits
           retention-days: 3
           if-no-files-found: error
+      # a failed build leaves its Vivado log and reports only in the checkout, which the next job on this server cleans; there is no shell on the
+      # server (run 46675690374: place_design failed and only ci/bitstream.sh's last 40 lines were kept)
+      - name: Vivado's log and reports of a failed build
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02   # v4.6.2
+        with:
+          name: hetzner-vivado-failed
+          path: |
+            designs/*/build/vivado.log
+            designs/*/build/*.rpt
+          retention-days: 7
+          if-no-files-found: ignore
 
   # U27: the release <prefix>bit-<entry> in the builds repository, in the builder's form (ci/publish_bits.py checks the entry first: this tree's
   # key, this commit, every design's bitstream, timing met). GitHub-hosted, with the App's installation token for the builds repository only.
