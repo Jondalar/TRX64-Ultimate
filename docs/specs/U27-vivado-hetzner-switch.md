@@ -1,9 +1,11 @@
 # U27 — the bitstream's Vivado switchable between our builder and a rented Hetzner server
 
-**Status:** 🔨 built 2026-12-01 on branch `u27-hetzner` (from `u24-c64re` f286b9e, which carries the A/V fix whose bitstream the first
-Hetzner run builds); workflows, scripts, tests and these docs; the first real run is in §7 "History". Not on `main` yet: until the merge the
-switch is the repository variable `VIVADO_HOST`, set by hand (D1), and the hourly sweep does not run (GitHub runs a schedule only from the
-default branch).
+**Status:** 🔨 built 2026-12-01 on branch `u27-hetzner` (from `u24-c64re` f286b9e, the A/V fix); workflows, scripts, tests and these
+docs. Run for real (§7): server made, taken again twice, held past a busy minute 55, deleted at the next with its runner registration;
+parity with the builder proven (e50aee6: the builder's WNS, utilization and bitstream). Not shown live: `hz_publish` and `bits` with a
+Hetzner release (f286b9e's c64_basic fails in `place_design`, the design's: D9; the release path is tested in `ci/test_builds.py`). Not on
+`main` yet: until the merge the switch is the repository variable `VIVADO_HOST`, set by hand (D1), and the hourly sweep does not run
+(GitHub runs a schedule only from the default branch).
 **Repo:** TRX64-Ultimate (`.github/workflows`, `ci/`, `ci/ephemeral/`, `tools/check_workflows.py`); the Hetzner project `gh-trx64-ephemeral`
 (shared with TRX64-Ultimate-Kawari, D3); the GitHub App `trx64-hetzner-vivado` (installed on TRX64-Ultimate, TRX64-Ultimate-Kawari,
 trx64mc-builds).
@@ -157,9 +159,11 @@ No new action: the installation tokens come from `ci/ephemeral/apptoken.sh` (D7)
 
 ## 5. Cost
 
-Hetzner (net, the API's prices in nbg1 on 2025-11-25, U20 §6 "F-b"): CCX23 EUR 0.1378 and CCX33 EUR 0.2219 per started hour. One window
-(55 min) holds about three builds (F-b: CCX23 12:34 warm, 18:52 cold for all three designs, plus 75 s boot when the server is new). A push
-that needs Vivado: EUR 0.14 when it opens a window, nothing more while the window lasts; a build that crosses minute 60 adds one hour.
+Hetzner (net, the API's prices in nbg1 on 2025-11-25, U20 §6 "F-b"): CCX23 EUR 0.1378 and CCX33 EUR 0.2219 per started hour. The build
+has grown since F-b (11-25: all three designs 12:34 on a CCX23): e50aee6's c64_basic needs two place/route passes, Vivado's time 56:23 on
+the CCX23 against 37:16 on the builder (ddr2_test 1:19, hdmi_test 0:59); the job about 60 min. So a build on a new server crosses its
+minute 55 and the server is billed two hours (EUR 0.28); a second build in that window adds nothing. The first real day: one server, two
+started hours, EUR 0.2756 (§7). A CCX33 was 1.3 times faster in F-b, at 1.6 times the price (not measured with today's design).
 The snapshot: EUR 0.14 a month (9.88 GB). The keeper and the other GitHub-hosted jobs cost nothing (public repository). The dedicated vCPU
 limit of the project is 8: two CCX23 (TRX64-Ultimate and Kawari) fit; F-b's servers count too.
 
@@ -202,5 +206,17 @@ limit of the project is 8: two CCX23 (TRX64-Ultimate and Kawari) fit; F-b's serv
   `hetzner-vivado-failed` now holds the whole log. Its threads: 4 here, and the builder's releases' logs say "maximum of 8 CPUs"
   (35b133af40eab0e3, and 0dce5fff4ef99009 of F-b, whose table said 3: corrected in U20). So the server now runs the builder's 8 threads.
 - 2026-12-01: D8 (the live log) and D9 (parity): `ci/ephemeral/parity.txt` names e50aee6 and `c64u-35b133af40eab0e3`, the builder's
-  release of run 46559760817 (c64_basic WNS +0.005 ns, 28,504 LUTs). The next run builds it on the server, then the A/V fix, both with 8
-  threads.
+  release of run 46559760817 (c64_basic WNS +0.005 ns, 28,504 LUTs). 29a5fab, run 46684299220: the keeper adopted the server (its holder's
+  run was over), `hz_start` took it again at 15:54; 8 threads on its 4 cores. The parity build (15:54-16:54, the live log in the step):
+
+  | design | WNS Hetzner | WNS builder | LUT / FF / BRAM / DSP (both) | configuration data after the sync word |
+  |---|---|---|---|---|
+  | c64_basic | 0.005 | 0.005 | 28504 / 31396 / 64 / 34 | 8 bytes differ: USR_ACCESS timestamp (offsets 76-79) and its CRC |
+  | ddr2_test | 2.995 | 2.995 | 2808 / 2974 / 0 / 6 | equal |
+  | hdmi_test | none | none | 768 / 594 / 0 / 0 | equal |
+
+  **Parity: yes** (D9): the server's Vivado places and routes the builder's way, both passes of c64_basic included. f286b9e's c64_basic
+  then failed in `place_design` as before (16:54-17:04, the third time, 8 threads now): the failure is the design's (the TRX64U-FW session
+  takes it; no RTL changed here). At 16:05:32 the server was busy (kept), at 17:05:49 idle: deleted, runner registration 25 removed,
+  "2 started hours at EUR 0.1378 = EUR 0.2756 net"; the repository lists no runner. `parity.txt` removed after the run (the tool stays:
+  without the file nothing happens); `hz_vivado` gets 150 min (a parity build and this design's own build took 70).

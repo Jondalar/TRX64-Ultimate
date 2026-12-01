@@ -273,7 +273,7 @@ jobs:
     needs: [dispatch, hz_start]
     if: ${{ !cancelled() && needs.hz_start.result == 'success' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') }}
     runs-on: ['${{ needs.hz_start.outputs.label }}']
-    timeout-minutes: 90
+    timeout-minutes: 150     # c64_basic of today needs two place/route passes: 56 min on a CCX23; a parity build doubles the job
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683   # v4.2.2
         with:
