@@ -151,6 +151,14 @@ key and copy rules are proven by `ci/test_benches.py`.
   commit) cancelled before it started, it would have failed the same way.
 - The nightly proof of every bench in its copy (run 46745262862, dispatched on the branch) was cancelled by Alex after 4 minutes; the copies
   it logged: reu and steal 189 files / 2.6 MiB, statebus 193 / 2.7 MiB, uci_core 317 / 3.9 MiB, each in 0 s.
+- **Run 46748764664** (dispatch `extra=sims`, 8374f61): last green run none, M 0 of 47, proven 0, to run 0; the sims job green, artifact
+  `sims-passed` uploaded; the emulator step green with the 14-character branch part; the run green.
+- **Run 46748786162** (the same commit, dispatched after it): "Last green run used: run 46748764664 (8374f616348c)", M 0 of 47, proven 0,
+  to run 0 ("no bench to run: … is empty"), `sims-passed: 0 benches proven for 8374f616348c`; the run green. The lookup of the last green
+  run and the reading of its artifact work across runs; the path is proven.
+- Not proven by a real run yet: a bench in M run in its copy and then carried as proven, and the new deps lines of statebus, ultsys and
+  ring_core on the sim image (the branch's M is empty, the nightly is off). The first run whose M holds them proves them; a bench that
+  reads an undeclared file fails in its copy and names it.
 
 ## 6. History
 
