@@ -38,7 +38,7 @@
 # the synthesizer bytes and the scale register; the TMDS bit repeater; the freeze text's geometry per row and scale
 1|scaler|2400|JOBS=3 sh designs/c64_basic/sim/scaler/run.sh
 # U23: av_out, the analogue picture on the A/V port, in each System Mode: sync widths and period, RGB and Y/C levels, burst, composite, halt
-1|avout|600|sh designs/c64_basic/sim/avout/run.sh
+1|avout|1200|sh designs/c64_basic/sim/avout/run.sh
 1|hdmi_timing|900|ci/sim_iv.sh tb_hdmi_timing.v
 1|mode_req|1800|ci/sim_iv.sh tb_mode_req.v && ci/sim_iv.sh tb_mode_req.v -DPHASE_I2C && ci/sim_iv.sh tb_mode_req.v -DPHASE_SCALE
 1|tmds_rep|300|ci/sim_iv.sh tb_tmds_rep.v

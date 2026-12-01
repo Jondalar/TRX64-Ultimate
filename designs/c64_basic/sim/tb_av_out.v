@@ -5,6 +5,10 @@
 // (chroma swing about +-37, PAL, or +-36, NTSC, around 128) and none on white, red's chroma swing, composite = luma + chroma - 128,
 // and the sync running on through the halt. The pixel layer (as pix_layer.v gives it, four clocks after hc): white over dots 440-460
 // of every line, shown white in RGB and Y/C, and during the halt on the black picture (the VIC's white area black).
+// The vertical sync (MultiCore T259 D27, their #204): 12 equalising pulses and 6 broad ones at 50 Hz, 12 broad ones at 60 Hz (six
+// lines: a 1702 rolls with three), the first broad pulse on line 304 / 17 as before, the hsync on every other line; at 60 Hz lines
+// 20-26 dark (the sync block to line 25 and the line after), the picture from line 27. Interlace: a halt of four fields, each
+// 312.5 / 262.5 lines from the start of its broad pulses to the next field's, with all its pulses.
 `timescale 1ns / 1ps
 module tb_av_out;
     reg clk = 1'b0;
@@ -25,7 +29,7 @@ module tb_av_out;
                 .r_o(r), .g_o(g), .b_o(b), .syn_n(syn_n), .fb(fb));
     always @(posedge clk) lay_d <= {lay_d[2:0], hc >= 12'd1760 && hc < 12'd1840};
 
-    integer W, L, HSW, EQW, SEW, fails = 0;
+    integer W, L, HSW, EQW, SEW, V60, FLD, fails = 0;
     integer dcnt = 0;
     // the VIC: a dot every 4 clocks; white from x 120 to 300, red from 300 to 420, black elsewhere, on lines 60 to 250
     always @(posedge clk) if (!halt) begin
@@ -34,11 +38,15 @@ module tb_av_out;
             if (px == W - 1) begin px <= 10'd0; py <= (py == L - 1) ? 9'd0 : py + 9'd1; end
             else px <= px + 10'd1;
         end
-        pix <= (py >= 60 && py < 250) ? ((px >= 120 && px < 300) ? 4'd1 : (px >= 300 && px < 420) ? 4'd2 : 4'd0) : 4'd0;
+        pix <= (py >= 60 && py < 250) ? ((px >= 120 && px < 300) ? 4'd1 : (px >= 300 && px < 420) ? 4'd2 : 4'd0) :
+               (py < 40 && px >= 120 && px < 300) ? 4'd1 : 4'd0;   // a white band on lines 0-39: the dark lines after the sync
     end
 
     // sync run lengths and the line period
     integer lo = 0, last_fall = 0, t = 0, n_hs = 0, n_eq = 0, n_se = 0, n_bad = 0, n_per = 0, bad_per = 0, falls = 0;
+    integer se_line = -1, n_blk = 0, last_kind = 0;      // the line of the frame's first broad pulse; broad blocks begun
+    integer blk_t [0:7];                                 // the clock each broad block began (its first pulse's fall)
+    integer eq_at [0:7], se_at [0:7];                    // the equalising and broad pulses counted before it
     reg syn_d = 1'b1;
     always @(posedge clk) begin
         t <= t + 1;
@@ -51,10 +59,17 @@ module tb_av_out;
             last_fall <= t;
         end
         if (!syn_d && syn_n) begin
-            if (lo == HSW) n_hs <= n_hs + 1;
-            else if (lo == EQW || lo == EQW + 4) n_eq <= n_eq + 1;   // 6567R8's second pulse is 21 dots
-            else if (lo == SEW) n_se <= n_se + 1;
-            else n_bad <= n_bad + 1;
+            if (lo == HSW) begin n_hs <= n_hs + 1; last_kind <= 0; end
+            else if (lo == EQW || lo == EQW + 4) begin n_eq <= n_eq + 1; last_kind <= 1; end   // 6567R8's second pulse is 21 dots
+            else if (lo == SEW) begin
+                n_se <= n_se + 1; last_kind <= 2;
+                if (se_line < 0) se_line <= py;
+                if (last_kind != 2) begin
+                    if (n_blk < 8) begin blk_t[n_blk] <= t - lo; eq_at[n_blk] <= n_eq; se_at[n_blk] <= n_se; end
+                    n_blk <= n_blk + 1;
+                end
+            end
+            else begin n_bad <= n_bad + 1; last_kind <= 3; end
             lo <= 0;
         end
     end
@@ -63,17 +78,19 @@ module tb_av_out;
     integer cmin, cmax, rmin, rmax, bmin, bmax;
     reg [7:0] y_w, y_b, y_s, rgb_w, rgb_k, c_w, lay_v, h_lay, h_pic;
     reg       comp_ok;
+    reg [9:0] dark;                     // lines 20-29 at dot 200 (the white band): blank there
     task frame(input integer rgb);
         begin
             fmt = rgb ? 8'h04 : 8'h00;
             wait (py == 0 && px == 0); @(posedge clk);
-            n_hs = 0; n_eq = 0; n_se = 0; n_bad = 0; bad_per = 0;
+            n_hs = 0; n_eq = 0; n_se = 0; n_bad = 0; bad_per = 0; se_line = -1;
             cmin = 255; cmax = 0; rmin = 255; rmax = 0; bmin = 255; bmax = 0; comp_ok = 1;
             while (!(py == L - 1 && px == W - 1)) begin
                 @(posedge clk);
                 if (py == 150 && px == 200) begin y_w = g; rgb_w = r; c_w = b; end
                 if (py == 150 && px == 100) begin y_b = g; rgb_k = r; end
                 if (py == 150 && px == 20) y_s = g;
+                if (px == 200 && py >= 20 && py < 30) dark[py - 20] = rgb ? (r == 0) : (g == ((vm == 1 || vm == 3) ? 88 : 75));
                 if (py == 150 && px == 450) lay_v = rgb ? r : g;
                 if (py == 150 && px >= 330 && px < 410) begin if (b < rmin) rmin = b; if (b > rmax) rmax = b; end
                 if (py == 150 && px >= 56 && px < 68) begin if (b < bmin) bmin = b; if (b > bmax) bmax = b; end
@@ -84,6 +101,7 @@ module tb_av_out;
 
     initial begin
         if (!$value$plusargs("vm=%d", vm)) vm = 0;
+        V60 = vm == 1 || vm == 2;
         W   = (vm == 1 || vm == 2) ? 520 : 504;
         L   = (vm == 1 || vm == 2) ? 263 : 312;
         HSW = ((vm == 1 || vm == 2) ? 39 : 38) * 4;
@@ -96,7 +114,12 @@ module tb_av_out;
                  vm, rgb_w, rgb_k, fb, n_hs, n_eq, n_se, n_bad, bad_per);
         if (rgb_w != 175 || rgb_k != 0 || fb !== 1'b1) begin $display("FAIL vm %0d RGB levels", vm); fails = fails + 1; end
         if (lay_v != 175) begin $display("FAIL vm %0d RGB layer %0d", vm, lay_v); fails = fails + 1; end
-        if (n_eq != 12 || n_se != 6 || n_bad != 0 || bad_per != 0 || n_hs < L - 10) begin $display("FAIL vm %0d sync", vm); fails = fails + 1; end
+        $display("vm %0d first broad pulse on line %0d; lines 20-29 dark %b (bit n: line 20 + n)", vm, se_line, dark);
+        if (n_eq != 12 || n_se != (V60 ? 12 : 6) || n_bad != 0 || bad_per != 0 || n_hs != L - (V60 ? 12 : 9)) begin
+            $display("FAIL vm %0d sync", vm); fails = fails + 1;
+        end
+        if (se_line != (V60 ? 17 : 304)) begin $display("FAIL vm %0d sync start line", vm); fails = fails + 1; end
+        if (dark != (V60 ? 10'b0001111111 : 10'b0000000000)) begin $display("FAIL vm %0d dark lines", vm); fails = fails + 1; end
         // Y/C
         frame(0);
         $display("vm %0d Y/C: luma white %0d blank %0d sync %0d; chroma white %0d, red %0d..%0d, burst %0d..%0d; composite %0s; fb %0d",
@@ -119,6 +142,21 @@ module tb_av_out;
         $display("vm %0d halt: %0d hsync edges in three lines; luma layer %0d, picture %0d", vm, falls, h_lay, h_pic);
         if (falls < 3 || falls > 4) begin $display("FAIL vm %0d halt", vm); fails = fails + 1; end
         if (h_lay != 250 || h_pic != ((vm == 1 || vm == 3) ? 88 : 75)) begin $display("FAIL vm %0d halt picture", vm); fails = fails + 1; end
+        // interlace: a halt of more than five frames; from the second frame start the raster reached on its own, fields X and Y
+        // alternate. The last four broad blocks: each field (2L - 1) / 2 lines long, and its pulses all there.
+        wait (py == 100 && px == 10);
+        n_blk = 0; halt = 1;
+        FLD = (V60 ? 2 * L - 1 : 2 * L + 1) * W * 2;     // clocks of a field: 262.5 / 312.5 lines
+        repeat (11 * L * W * 2) @(posedge clk);
+        halt = 0;
+        $display("vm %0d interlace: %0d broad blocks; the last fields %0d, %0d, %0d clocks (want %0d); in them equalising %0d, broad %0d; other %0d",
+                 vm, n_blk, blk_t[n_blk - 3] - blk_t[n_blk - 4], blk_t[n_blk - 2] - blk_t[n_blk - 3], blk_t[n_blk - 1] - blk_t[n_blk - 2],
+                 FLD, eq_at[n_blk - 1] - eq_at[n_blk - 4], se_at[n_blk - 1] - se_at[n_blk - 4], n_bad);
+        if (n_blk < 5 || n_blk > 8 || blk_t[n_blk - 3] - blk_t[n_blk - 4] != FLD ||
+            blk_t[n_blk - 2] - blk_t[n_blk - 3] != FLD || blk_t[n_blk - 1] - blk_t[n_blk - 2] != FLD || n_bad != 0 ||
+            eq_at[n_blk - 1] - eq_at[n_blk - 4] != 36 || se_at[n_blk - 1] - se_at[n_blk - 4] != (V60 ? 36 : 18)) begin
+            $display("FAIL vm %0d interlace", vm); fails = fails + 1;
+        end
         if (fails == 0) $display("PASS av_out vm %0d", vm); else $display("FAIL av_out vm %0d", vm);
         $finish;
     end

@@ -23,15 +23,17 @@ the video standards, not measured and iterated (Alex: "Einfach mal machen. Und d
     NCO at 4.43361875 MHz (PAL encoding) or 3.579545 MHz (NTSC encoding) for each System Mode's clock; PAL's V switch per line; burst
     0.3 V p-p at 135/225 degrees (PAL) or 180 degrees (NTSC), 10 / 9 cycles from dot hsync end + 4, not on the vertical sync lines.
 - **Sync:** vicii-kawari's composite sync on the VIC raster (`comp_sync.v`, `equalization.v`, `serration.v`): hsync dots 10-48 (6569) /
-  10-49 (6567R8); nine vertical lines from the line after the last visible one: three of equalising pulses, three of broad pulses,
-  three of equalising pulses. All four System Modes: PAL and NTSC-50 on the 6569 raster (63 x 312), NTSC and PAL-60 on the 6567R8 raster
+  10-49 (6567R8); from the line after the last visible one three lines of equalising pulses, three of broad pulses, three of
+  equalising pulses (6569: lines 301-309). On the 6567R8 raster six lines of broad pulses (MultiCore T259 D27, their #204: a Commodore
+  1702 rolls the 60 Hz picture with three, Rick's board 2026-12-01): lines 14-25, the broad pulses from line 17 as before, the picture
+  from line 27 (lines 24-26, top border, dark). All four System Modes: PAL and NTSC-50 on the 6569 raster (63 x 312), NTSC and PAL-60 on the 6567R8 raster
   (65 x 263); the colour encoding follows the System Mode (NTSC, NTSC-50: NTSC).
 - **Halt:** the raster runs on by itself while the VIC stands (machine halted, the freeze menu, a DMA cycle), so the TV keeps its sync;
   the VIC's picture is black while the machine is halted, as on HDMI.
 - **Interlace while halted (Alex 2026-11-27, T259 D11 option b: all 576 / 480 menu lines):** from the first frame start the raster
   reaches on its own while the machine is halted, frames alternate between field X (sync block as above; the 6569 frame has the blank
   line 300 twice, 313 lines) and field Y (sync block half a line later, from the middle of line 301, 312 lines; on the 6567R8 half a
-  line earlier, from the middle of line 13, and line 23 skipped, 262 lines; X 263). Every field is 312.5 / 262.5 lines from vertical
+  line earlier, from the middle of line 13, and line 26 skipped, 262 lines; X 263). Every field is 312.5 / 262.5 lines from vertical
   sync to vertical sync; Y's lines lie half a field line above X's. The PAL V switch keeps alternating. The first VIC dot that moves,
   or the end of the halt, makes it progressive again (the TV locks anew when the menu opens and closes).
 - **Menu (Alex 2026-11-26: everything the monitor shows, on the TV too, with the analogue settings; no still):** the app's menu is the
@@ -63,6 +65,11 @@ the video standards, not measured and iterated (Alex: "Einfach mal machen. Und d
   `cor_pack.py check`.
 - Board 2026-11-26: SCART RGB on Alex's Sony: C64 picture and colours good; the menu missing (HDMI only then): added since.
 - Benches `avout` and `pixlayer` extended for the layer (TV pixels against the buffer, the halt), not run before the build (Alex).
+- Bench `avout` 2026-12-01 (six broad lines at 60 Hz): every System Mode: 12 equalising pulses, 6 broad (50 Hz) / 12 (60 Hz), the
+  hsync on every other line (303 / 251), the first broad pulse on line 304 / 17, at 60 Hz lines 20-26 dark and line 27 picture;
+  interlace over a halt of five frames: every field 312.5 / 262.5 lines from broad block to broad block, 12 equalising and 6 / 12 broad
+  pulses each. PASS. `av_out.v` before it fails (60 Hz: 6 broad, lines 24-26 picture); field Y skipping line 23 inside the longer
+  block fails (32 equalising pulses in three fields, want 36).
 - Bench `pixlayer`, first run of the halved layer 2026-11-30 (in U26's GitHub run 46473489942, then locally): red since `e1976fc`.
   - HDMI lost 3 lines in frame C (scale 1, no hog): the A/V pair was one job of 2 x 120 reads, and HDMI's line waited for all of it.
     Now the pair is two jobs of one line; HDMI goes between them. Frame C clean; the hog frame E: 468 HDMI lines late (was 556).

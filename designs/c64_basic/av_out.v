@@ -11,14 +11,16 @@
 // The raster is the VIC's: the pixel stream (pix, px = raster_x, py = raster_line, one dot per 4 clocks). The sync is the one
 // vicii-kawari's comp_sync.v gives its luma (Randy Rossi, GPL-3.0: cores/icepi/vicii-kawari/hdl/comp_sync.v, equalization.v,
 // serration.v): hsync dots 10 to 48 (6569) / 49 (6567R8), and from the line after the last visible one three lines of equalising
-// pulses, three of broad (serration) pulses, three of equalising pulses. While the machine is halted (or the VIC's clock stands for
+// pulses, three of broad (serration) pulses, three of equalising pulses; on the 6567R8 raster (NTSC, PAL-60) six lines of broad pulses,
+// so lines 14-25 and the picture from line 27 (MultiCore T259 D27, their #204: a Commodore 1702 rolls the 60 Hz picture with three; the
+// broad pulses start on the same line as before). While the machine is halted (or the VIC's clock stands for
 // a DMA cycle) the raster runs on by itself from where the VIC stood, so the TV keeps its sync; the VIC's picture is black while
 // halted, as on HDMI.
 //
 // Interlace while halted (U23, T259 D11: the menu's 576 / 480 lines in two fields): from the first frame start the raster
 // reaches on its own while the machine is halted, frames alternate between field X (the sync block as above; on the 6569
 // raster the frame has one more line, the blank line 300 twice) and field Y (the sync block half a line away: from the middle
-// of line 301 on the 6569 raster, from the middle of line 13 on the 6567R8, which then skips line 23). Every field is 312.5 /
+// of line 301 on the 6569 raster, from the middle of line 13 on the 6567R8, which then skips line 26). Every field is 312.5 /
 // 262.5 lines from vertical sync to vertical sync, and Y's lines lie half a field line above X's: Y shows the layer's even
 // lines, X its odd ones (il_o, fo_o: the frame's, for pix_layer, which takes them at line tl 0). The first VIC dot that moves, or
 // the end of the halt, ends it at once (progressive again; the TV locks anew). The PAL V switch keeps alternating over the
@@ -32,7 +34,7 @@
 // same 0.7 V scale as RGB: luma sync tip 0, blank 75 (0.3 V), black 75 (PAL) / 88 (NTSC, 7.5 IRE setup), white 250 (1.0 V). Chroma
 // = U sin + V cos of the colour subcarrier, an NCO in sys_clk (4.43361875 MHz PAL, 3.579545 MHz NTSC encoding, for each System Mode's
 // clock), V's sign alternating per line for PAL; burst 0.3 V p-p at 135 / 225 degrees (PAL) or 180 degrees (NTSC), from dot
-// hsync_end + 4, 18 dots (PAL, 10 cycles) or 20 dots (NTSC, 9 cycles), not on the nine vertical sync lines. Chroma is centred on 128.
+// hsync_end + 4, 18 dots (PAL, 10 cycles) or 20 dots (NTSC, 9 cycles), not on the vertical sync lines. Chroma is centred on 128.
 module av_out (
     input  wire        clk,             // sys_clk (dot4x)
     input  wire [3:0]  pix,             // the VIC's colour index
@@ -74,9 +76,11 @@ module av_out (
     wire [8:0] L    = v60 ? 9'd263  : 9'd312;
     wire [9:0] HSE  = v60 ? 10'd49  : 10'd48;              // hsync end (start 10)
     wire [9:0] HVE  = v60 ? 10'd510 : 10'd494;             // visible end (start 90)
-    wire [8:0] VVE  = v60 ? 9'd13   : 9'd300;              // last visible line, then the blank lines up to VVS
-    wire [8:0] VVS  = v60 ? 9'd23   : 9'd310;
-    wire [8:0] VBS  = v60 ? 9'd14   : 9'd301;              // first of the nine vertical sync lines
+    wire [8:0] VVE  = v60 ? 9'd13   : 9'd300;              // last visible line, then the blank lines up to VAE
+    wire [8:0] VVS  = v60 ? 9'd23   : 9'd310;              // the line before tl 0 (the layer's raster)
+    wire [8:0] VAE  = v60 ? 9'd26   : 9'd310;              // the last blank line before the picture
+    wire [8:0] VBS  = v60 ? 9'd14   : 9'd301;              // first of the vertical sync lines (12 / 9)
+    wire [9:0] VB   = v60 ? 10'd24  : 10'd18;              // the sync block in half lines: equalising 6, broad VB - 12, equalising 6
     wire [9:0] EQ0  = v60 ? 10'd270 : 10'd262;             // second equalising pulse, broad pulse starts
     wire [9:0] EQ1  = v60 ? 10'd291 : 10'd282;
     wire [9:0] SE0  = v60 ? 10'd234 : 10'd227;
@@ -90,7 +94,7 @@ module av_out (
     reg  [1:0] dc = 2'd0;
     reg        il = 1'b0, fy = 1'b0, rep = 1'b0, pflip = 1'b0;
     wire       rep_now  = il && !fy && !v60 && ay == VVE && !rep;     // field X, 6569 raster: line 300 once more
-    wire       skip_now = il && fy && v60 && ay == VVS - 9'd1;         // field Y, 6567R8 raster: past line 23
+    wire       skip_now = il && fy && v60 && ay == VAE - 9'd1;         // field Y, 6567R8 raster: past line 26
     always @(posedge clk) begin
         px_d <= px;
         if (px != px_d) begin
@@ -123,14 +127,14 @@ module av_out (
     assign v60_o = v60;
 
     // ---- stage 1: sync, picture, burst flags; the colour index. The sync block by half lines (h: the line's second half,
-    //      from the second pulse on): kk counts half lines from line VBS - 1; the block is the 18 half lines from kk = 2
-    //      (field Y: 3 on the 6569 raster, 1 on the 6567R8), equalising, broad, equalising, six each
+    //      from the second pulse on): kk counts half lines from line VBS - 1; the block is the VB half lines from kk = 2
+    //      (field Y: 3 on the 6569 raster, 1 on the 6567R8): equalising 6, broad 6 (6569) or 12 (6567R8), equalising 6
     wire       h     = ax >= EQ0;
     wire [9:0] kk    = {ay - VBS + 9'd1, h};
     wire [9:0] kb    = (il && fy) ? (v60 ? 10'd1 : 10'd3) : 10'd2;
     wire [9:0] kq    = kk - kb;
-    wire       in_vs = kq < 10'd18;
-    wire       eqh   = kq < 10'd6 || kq >= 10'd12;
+    wire       in_vs = kq < VB;
+    wire       eqh   = kq < 10'd6 || kq >= VB - 10'd6;
     wire       eq    = h ? ax < EQ1 : (ax >= 10'd10 && ax < 10'd30);
     wire       se    = h ? ax < SE1 : (ax >= 10'd10 && ax < SE0);
     wire       hs    = !h && ax >= 10'd10 && ax < HSE;
@@ -140,7 +144,7 @@ module av_out (
     reg  [3:0] col1 = 4'd0;
     always @(posedge clk) begin
         cs1  <= in_vs ? (eqh ? eq : se) : hs;
-        act1 <= ax >= 10'd90 && ax < HVE && !(ay >= VVE && ay <= VVS);
+        act1 <= ax >= 10'd90 && ax < HVE && !(ay >= VVE && ay <= VAE);
         bst1 <= !in_vs && ax >= BS && ax < BE;
         par1 <= ay[0] ^ pflip;
         blk1 <= blank_s[1];
