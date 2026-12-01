@@ -166,3 +166,11 @@ limit of the project is 8: two CCX23 (TRX64-Ultimate and Kawari) fit; F-b's serv
 - 2026-12-01: 93cdfaa. Run 46675186370: the App token passed (390 characters, Administration: write), no server to take, the snapshot
   460825305 found; then `ghrunner.sh` refused the registration token's form (it wanted letters and digits, 20 to 100). Now: 20 to 4096
   printable ASCII characters without apostrophe, quote, backslash or blank (the user data quotes it in apostrophes). No server was made.
+- 2026-12-01: bf5e619. Run 46675690374: the Hetzner path ran. `hz_start` made server 178521092 (CCX23, nbg1) at 15:10:32 UTC: running
+  after 32 s, runner online 85 s after the create request, exactly its one label. `hz_vivado` on it: the job-started hook admitted the push,
+  the image ID matched, `ci/bitstream.sh c64u` for key `c64u-bc3a6b7d57b886f0` (the A/V fix f286b9e) with the snapshot's cache (105 entries,
+  c64_core and gt_hdmi out of context from it), 4 threads: c64_basic failed in `place_design` after 6 min ("Placer failed with error: 'failed
+  to commit all instances'", post-placement WNS -0.358 ns; BUFG insertion on `c64/sb_capture` skipped for a placement conflict). The
+  environment is the builder's (F-b: the same placement on this CPU with 3 and 8 threads; the same image, options and scripts), so the
+  failure is the design's: the builder's last c64_basic (run 46559760817, 7ae6396) met timing by +0.005 ns, f286b9e changes
+  `designs/c64_basic/av_out.v`. `hz_publish` and `bits` skipped; the keeper holds the server to 16:05:32 UTC.
