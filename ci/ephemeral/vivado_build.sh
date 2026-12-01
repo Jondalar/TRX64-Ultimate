@@ -17,8 +17,8 @@
 # The image is the one /etc/gh-ephemeral-image names (the snapshot's record, its ID checked); TRX_CACHE is the server's Vivado cache
 # (EPH_VIVADO_CACHE, default /var/lib/gh-vivado/cache: the snapshot's IP and out-of-context entries and every one a build here added);
 # TRX_VIVADO_THREADS the builder's 8 (EPH_VIVADO_THREADS sets another; its releases' logs: "Multithreading enabled for place_design using a
-# maximum of 8 CPUs"), also on a CCX23's 4 cores: U20 F-b placed and routed one design the same way with 3 and 8 threads, and with the
-# builder's count a Hetzner build has no setting the builder's lacks.
+# maximum of 8 CPUs"); on a CCX23 Vivado still uses at most its 4 cores (the log: "maximum of 4 CPUs", fw-bit-c64u-3db636b51bf15e4f).
+# The result does not depend on it: e50aee6 built here as on the builder (U27 D9, run 46684299220); the setting is the builder's.
 # ci/bitstream.sh fails on negative WNS, as on the builder.
 #
 # Live log (Alex, 2026-12-01): the container runs in the background, ci/ephemeral/vivado_follow.py beside it reads every

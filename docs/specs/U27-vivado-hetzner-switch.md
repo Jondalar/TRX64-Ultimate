@@ -76,8 +76,8 @@ for the Hetzner jobs. With `builder` everything is as before.
   registration is removed and the job fails) and records its id. A failed job deletes a server it made.
 - `hz_vivado` (on the server's runner, `runs-on: [<its random label>]`, 90 min; no secret): `ci/ephemeral/vivado_build.sh` runs what the
   builder runs, `ci/bitstream.sh c64u` (every `designs/*/build.tcl`, XC7A50T) in `vivado-env:2024.1` (the snapshot's image, its ID checked),
-  with the options of `ci/vivado.env`, the server's Vivado cache as `TRX_CACHE`, the builder's 8 threads (`general.maxThreads`, on the
-  CCX23's 4 cores; `EPH_VIVADO_THREADS` sets another); the cache entry `c64u-<key>` goes to the artifact `hetzner-bits`; a failed build's
+  with the options of `ci/vivado.env`, the server's Vivado cache as `TRX_CACHE`, the builder's 8 threads (`general.maxThreads`;
+  Vivado uses at most the CCX23's 4 cores whatever it says, "maximum of 4 CPUs" in the log; `EPH_VIVADO_THREADS` sets another); the cache entry `c64u-<key>` goes to the artifact `hetzner-bits`; a failed build's
   Vivado log and reports to `hetzner-vivado-failed`.
   - **Live log (D8).** The container runs in the background; `ci/ephemeral/vivado_follow.py` reads every `designs/<design>/build/vivado.log`
     as Vivado writes it and prints, flushed per line and behind the design's name, the progress lines: each step's command, end and time
@@ -159,7 +159,7 @@ No new action: the installation tokens come from `ci/ephemeral/apptoken.sh` (D7)
 
 ## 5. Cost
 
-Hetzner (net, the API's prices in nbg1 on 2025-11-25, U20 §6 "F-b"): CCX23 EUR 0.1378 and CCX33 EUR 0.2219 per started hour. The build
+Hetzner (net, the API's prices in nbg1 on 2026-11-25, U20 §6 "F-b"): CCX23 EUR 0.1378 and CCX33 EUR 0.2219 per started hour. The build
 has grown since F-b (11-25: all three designs 12:34 on a CCX23): e50aee6's c64_basic needs two place/route passes, Vivado's time 56:23 on
 the CCX23 against 37:16 on the builder (ddr2_test 1:19, hdmi_test 0:59); the job about 60 min. So a build on a new server crosses its
 minute 55 and the server is billed two hours (EUR 0.28); a second build in that window adds nothing. The first real day: one server, two
