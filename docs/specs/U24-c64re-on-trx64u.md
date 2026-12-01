@@ -1,8 +1,8 @@
 # U24 — C64RE drives trx64u as it drives trx64g: the Ultimate's REST shape in the base, the keys, the uploads, the token
 
 **Status:** BUILDING 2026-11-29. §6 answered (D4, D5). Built: B1-B9 (MultiCore T268, merged as their #181) with the `/v1/info` fix
-(their #184, SDK 0.6.2), T1-T4 (here), C1-C3 (C64RE branch). Next: the green pipeline on 0.6.2, the merges into integration and main
-(Alex), whose pre-release `fw-main-<sha8>` MultiCore pins; the board test.
+(their #184, SDK 0.6.2), T1-T4 (here), C1-C3 (C64RE branch). Pipeline green on 0.6.2 (run 46559760817, 2026-12-01). Next: the merges
+into integration and main (Alex, PR #12), whose pre-release `fw-main-<sha8>` MultiCore pins; the board test.
 **Repo:** TRX64U-MultiCore (the base: REST routes, the body path, the token check for libraries; one `fw/` branch that MultiCore reviews
 and pushes, Alex merges); TRX64-Ultimate (the trx64u library: the monitor socket, two operations, the SDK pin, the board test);
 C64ReverseEngineeringMCP (the token; its own spec, §4 "C64RE").
@@ -287,3 +287,7 @@ needs a new spec (next free number 922 on 2026-11-28, `specs/README.md:8-9`).
   The next pipeline (cda910a) passed the ping and stopped at the list of operations: the base of 0.6.1/0.6.2 (MultiCore's T259 P5 /
   T235 D4) has `picture.apply` 0-10 (was 0-9) and the new `analog.apply` 0-3. `base/ops_trx64u.txt` takes both (418 lines, the same set
   as the running app's list).
+- **2026-12-01: green with sims.** Run 46302101566 (8438e6f) was green without the benches. Two fixes came from U26's runs on top:
+  U23's `pixlayer` (red since `e1976fc`: the A/V pair as two fetch jobs, e50aee6) and the sims timeouts on GitHub's runner
+  (`CI_SIMS_TMO_PCT` 150, text_geom alone; fef6947, 7ae6396). Run 46559760817 green with sims tier 2: c64_basic WNS +0.005 ns,
+  28,504 LUT (87.4 %).
