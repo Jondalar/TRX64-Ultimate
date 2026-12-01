@@ -21,7 +21,9 @@
 #  - ci/sims.txt: every bench's script exists
 # core:trx64u:
 #  - software/trx64u (U18): the pinned SDK's reverse lint (rtl_check.py lint-src) on our libraries' sources and uci/; the SDK from SDK_FETCH
-#    (fetch_sdk.sh: --download, the default, our Gitea registry; --release, the builds repository, GitHub's runners)
+#    (fetch_sdk.sh: --release, the default, MultiCore's release in the builds repository; --download, our Gitea registry, for a pin with sdk_package)
+#  - c64_basic's TOML A against designs/c64_basic (the same SDK's rtl_check.py check)
+#  - the monitor socket's gate (U24 T2): software/trx64u/tests/monsrv/run.sh, a host test against the same SDK's headers
 set -uo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 cd "$ROOT"
@@ -126,17 +128,29 @@ fi
 
 # U18 (MultiCore T239.3 P1-3, D30 condition 1): no literal I/O address in the sources of our three libraries and of our UCI library (uci/, linked into
 # the app); every address comes from c64_basic's TOML A through the driver table. The pinned SDK's rtl_check.py, from SDK_FETCH (above). The one --allow
-# is SHA-256's K[47], which lies in the I/O space by chance. rtl_check.py check (the TOML A against the RTL) is not here
-# yet: the tool of SDK 0.4.6 holds every block of it but one property, cmd_if's command_start, whose decoded read drives the constant 0 and which it
-# takes for no read: MultiCore's tool fault, fixed in a later SDK (U18 §5).
+# is SHA-256's K[47], which lies in the I/O space by chance.
+# Then c64_basic's TOML A against its RTL: rtl_check.py check, every block and property (the command MultiCore gave, T239.3 round 4 of the tool, in
+# SDK 0.6.0), on the SDK the first check unpacked (build.sh --check: the pinned one). A property whose read the RTL answers with a decoded constant 0
+# counts as no read; cmd_if's command_start was such a one and left the TOML A (U18 §5).
 if group_has core:trx64u; then
 check "reverse lint (software/trx64u)" bash -c '
   T="$PWD/software/trx64u"
   [ -f "$T/sdk.pin" ] || exit 0
-  GITEA_URL="${GITEA_URL:-${GITHUB_SERVER_URL:-}}" sh "$T/fetch_sdk.sh" "${SDK_FETCH:---download}" >/tmp/lint-sdk.log 2>&1 || { cat /tmp/lint-sdk.log; exit 1; }
+  GITEA_URL="${GITEA_URL:-${GITHUB_SERVER_URL:-}}" sh "$T/fetch_sdk.sh" "${SDK_FETCH:---release}" >/tmp/lint-sdk.log 2>&1 || { cat /tmp/lint-sdk.log; exit 1; }
   S="$T/.sdk/trx64-sdk-$(sed -n "s/^sdk_version=//p" "$T/sdk.pin")"
   cd "$T" && python3 -I "$S/tools/rtl_check.py" lint-src base ring monitor uci --toml-a gateware/c64_basic.toml --maps "$S/maps" \
       --allow trx_sha256.c:0x106aa070u'
+check "rtl_check (c64_basic's TOML A against the RTL)" bash -c '
+  T="$PWD/software/trx64u"
+  [ -f "$T/sdk.pin" ] || exit 0
+  sh "$T/build.sh" --check || exit 1
+  S="$T/.sdk/trx64-sdk-$(sed -n "s/^sdk_version=//p" "$T/sdk.pin")"
+  python3 -I "$S/tools/rtl_check.py" check --design designs/c64_basic --toml-a software/trx64u/gateware/c64_basic.toml --maps "$S/maps"'
+check "the monitor socket's gate (host test, U24 T2)" bash -c '
+  T="$PWD/software/trx64u"
+  [ -f "$T/sdk.pin" ] || exit 0
+  sh "$T/build.sh" --check || exit 1
+  sh "$T/tests/monsrv/run.sh"'
 fi
 
 if [ ${#fails[@]} -gt 0 ]; then echo "FAILED: ${fails[*]}"; exit 1; fi

@@ -25,7 +25,7 @@
  *
  * In trx64u this is a copy (the firmware builds against the fork's own): trxmon,
  * the monitor library's monitor.cc and the ring library's ring_api.cc read it
- * (../monitor/Makefile, ../ring/Makefile).
+ * (by relative path: they are linked into trx64u's app, ../app/toml_b.toml).
  */
 
 #ifndef APP_LOADER_APP_API_H_

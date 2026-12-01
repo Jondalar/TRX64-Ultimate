@@ -646,7 +646,7 @@ static bool is_dir(const char *path)
 {
     uint64_t size;
     bool dir = false;
-    return g_api->fs && g_api->fs->stat(path, &size, &dir) && dir;
+    return g_ring_api->fs && g_ring_api->fs->stat(path, &size, &dir) && dir;
 }
 
 // Where a state file belongs, and what to call it: beside the image that is
@@ -695,8 +695,8 @@ static bool place_body(char *dir, int dirlen, char *base, int baselen)
             continue;
         }
         r_snprintf(dir, dirlen, "%s/timewarp", volumes[i]);
-        if (!is_dir(dir) && g_api->fs) {
-            g_api->fs->mkdir(dir);
+        if (!is_dir(dir) && g_ring_api->fs) {
+            g_ring_api->fs->mkdir(dir);
         }
         if (is_dir(dir)) {
             return true;
@@ -1170,13 +1170,13 @@ static bool drive_powered(void)
 
 bool trx_drive_present(void)
 {
-    return (trx_io_caps() & DRV_ident_caps_debug_MASK) && drive_powered();
+    return (ring_io_caps() & DRV_ident_caps_debug_MASK) && drive_powered();
 }
 
 const char *trx_drive_read(TrxDriveState *st, bool with_regs)
 {
     memset(st, 0, sizeof(*st));
-    if (!(trx_io_caps() & DRV_ident_caps_debug_MASK)) {
+    if (!(ring_io_caps() & DRV_ident_caps_debug_MASK)) {
         return "This bitstream has no debug page, so drive A cannot be read";
     }
     if (!drive_powered()) {
@@ -1268,7 +1268,7 @@ const char *trx_drive_read(TrxDriveState *st, bool with_regs)
 
 const char *trx_drive_write(const TrxDriveState *st)
 {
-    if (!(trx_io_caps() & DRV_ident_caps_debug_MASK)) {
+    if (!(ring_io_caps() & DRV_ident_caps_debug_MASK)) {
         return "This bitstream has no debug page, so drive A cannot be written";
     }
     if (!drive_powered()) {
@@ -1491,14 +1491,14 @@ static int json_str(char *dst, int cap, const char *src)
 // The bitstream's capability bits (board.fpga_caps), 0 without the board group.
 static uint32_t fpga_caps(void)
 {
-    const SvcBoard *b = g_api->board;
+    const SvcBoard *b = g_ring_api->board;
     return b ? b->fpga_caps() : 0;
 }
 
 static int header_json(char *dst, int cap, const TrxFrame &f, uint32_t rom_len)
 {
     const bool cart = (f.w[W_GLUE] & GLUE_CART) && g_src_on && g_src.cart_src && g_src.cart_src[0];
-    const SvcSys *sys = g_api->sys;
+    const SvcSys *sys = g_ring_api->sys;
     int n = r_snprintf(dst, cap,
                      "{\"kind\":\"c64re\",\"version\":%d,\"writer\":\"trx64u\",\"appVersion\":\"%s\""
                      ",\"machine\":\"%s\",\"bitstreamId\":%u,\"caps\":%u,\"caps2\":%u,\"blockWords\":%d",
@@ -1613,7 +1613,7 @@ static uint32_t file_bytes(const char *path)
 {
     uint64_t size = 0;
     bool dir = false;
-    return (path && path[0] && g_api->fs && g_api->fs->stat(path, &size, &dir) && !dir) ? uint32_t(size) : 0;
+    return (path && path[0] && g_ring_api->fs && g_ring_api->fs->stat(path, &size, &dir) && !dir) ? uint32_t(size) : 0;
 }
 
 static int slices(uint32_t len, uint32_t per)
@@ -1792,13 +1792,13 @@ static const char *machine_read(TrxDump *d)
     if (!d->ram || !d->col || !d->chunk) {
         return "Out of memory";
     }
-    if (!g_api->c64) {
+    if (!g_ring_api->io) {
         return "This core has no C64 memory window";
     }
     uint8_t *const ram = d->ram, *const col = d->col;
     bool old = HW_RD(c64_dma_mode_memonly) != 0;
     io_memonly(true);
-    g_api->c64->dma_read(0, ram, 65536);
+    c64_ram_read(0, ram, 65536);
     uint32_t st = HW_RD(trx_debug_status);                    // the debugger's status: the gate shut and a stop in force make the window's D page a bus cycle
     if ((st & DRV_trx_debug_status_shut_MASK) && (st & (DRV_trx_debug_status_stop_MASK | DRV_trx_debug_status_fw_stop_MASK))) {
         io_memonly(false);

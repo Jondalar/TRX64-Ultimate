@@ -1,7 +1,8 @@
 // trx64u's UCI library (uci/, U18; MultiCore T239.3 D48/D49): the command interface server (the slot's handshake, its IRQ and the C64 reset).
 // PROVENANCE: TRX64 SDK 0.4.6 handover/uci/command_intf.cc (TRX64U-MultiCore t239.3 6e280710), which is 1541ultimate (Gideon Zweijtzer)
 // software/io/command_interface/command_intf.cc at commit 32e5fd5f, GPL-3.0, as the core app compiled it until SDK 0.4.5 (MultiCore's changes: uci_reset_hook,
-// and start() is called by the interface's owner, uci_start in trxuci.cc). Changes here: this header only.
+// and start() is called by the interface's owner, uci_start in trxuci.cc). Changes here: this header, and the command buffer is taken at the RAM base
+// instead of reading the register command_start (MultiCore T239.3 P1-7: the TOML A has no such property).
 #include "integer.h"
 extern "C" {
 	#include "dump_hex.h"
@@ -67,7 +68,8 @@ void CommandInterface :: start(void)
         response_offset = (8*CMD_IF_RESPONSE_START);
         response_buffer = (uint8_t *)(CMD_IF_RAM_BASE + response_offset);
         status_buffer   = (uint8_t *)(CMD_IF_RAM_BASE + (8*CMD_IF_STATUS_START));
-        command_buffer  = (uint8_t *)(CMD_IF_RAM_BASE + (8*CMD_IF_COMMAND_START));
+        command_buffer  = (uint8_t *)(CMD_IF_RAM_BASE + 0);   // the register command_start answers this constant 0 (command_if_pkg.vhd:33),
+                                                              // which no check can tell from an undecoded byte: the TOML A leaves it out
     
         incoming_command.message = command_buffer;
         incoming_command.length = 0;
@@ -240,7 +242,6 @@ void CommandInterface :: dump_registers(void)
     printf("CMD_IF_SLOT_ENABLE     %b\n", CMD_IF_SLOT_ENABLE   );
     printf("CMD_IF_HANDSHAKE_OUT   %b\n", CMD_IF_HANDSHAKE_OUT );
     printf("CMD_IF_STATUSBYTE      %b\n", CMD_IF_STATUSBYTE    );
-    printf("CMD_IF_COMMAND_START   %b\n", CMD_IF_COMMAND_START );
     printf("CMD_IF_COMMAND_END     %b\n", CMD_IF_COMMAND_END   );
     printf("CMD_IF_RESPONSE_START  %b\n", CMD_IF_RESPONSE_START);
     printf("CMD_IF_RESPONSE_END    %b\n", CMD_IF_RESPONSE_END  );

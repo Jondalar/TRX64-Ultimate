@@ -1,6 +1,6 @@
-/* Moved from TREX/1541ultimate 0103c585, apps/trxmon/src/rpc.c (TRX64-Ultimate U20 A2). */
+/* Moved from TREX/1541ultimate 0103c585, apps/trxmon/src/rpc.c (TRX64-Ultimate U20 A2); named trxmon_rpc.c since trx64u links it into the app (base 4.0, MultiCore T239.3 D58: an object is named after its source's stem, and ring, rpc and ui are taken). */
 /*
- * rpc.c — JSON-RPC dispatch (see rpc.h).
+ * trxmon_rpc.c — JSON-RPC dispatch (see rpc.h).
  *
  * Every method that runs the machine answers as TRX64 does; the stop that
  * ends a free run comes later as notifications (debug/breakpoint_hit,
@@ -390,7 +390,7 @@ static void notify_stop(void)
     note_send();
 }
 
-/* The person at the machine (ui.c, T21 §8): a run-to verb typed at the screen waits here like a
+/* The person at the machine (trxmon_ui.c, T21 §8): a run-to verb typed at the screen waits here like a
  * client's, and a stop that nobody waited for is kept for the screen. */
 static char s_local_text[2048];
 static int s_local_len, s_local_done;

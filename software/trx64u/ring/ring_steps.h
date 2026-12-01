@@ -1,7 +1,6 @@
 // The dumps in steps (trx_c64re.h trx_dump_*) as the ring library exports them (U18): the export "ringsteps", major 1 (ring_api.cc, lib_ring.cc), a
-// table of its own beside the export "ring", which is the firmware's u2p_ring_api_t (app_api.h) and nothing else. A reader takes it with
-// api->lib->find(RING_STEPS_EXPORT, U2A3_VERSION(RING_STEPS_MAJOR, 0), &size) and uses a member only when both that size and the table's own `size`
-// cover it. `size` first, members only appended within the major. Read by the monitor library (monitor.cc), whose poll holds the core lock one step at a
+// table of its own beside the export "ring", which is the firmware's u2p_ring_api_t (app_api.h) and nothing else. A reader takes it at its slot of the
+// app's link, lib_slot(LIBSLOT_ringsteps, &size) (libslot.h), and uses a member only when that size covers it. `size` first, members only appended within the major. Read by the monitor library (monitor.cc), whose poll holds the core lock one step at a
 // time; C and C++.
 #ifndef RING_STEPS_H
 #define RING_STEPS_H

@@ -149,7 +149,7 @@ struct Ent {
     uint64_t size;                         // FS_SIZE_UNKNOWN (fsif.h, base 3.6): Beyond64 names no size, the file list shows "-"
 };
 
-const LibApi *g_api;
+const LibApi *g_online_api;
 SvcMutex *g_mx;                            // guards the hand-over of a finished job's result (collect)
 Form g_f;
 Presets g_pre[2];
@@ -232,31 +232,31 @@ Pending g_s;
 // ---- helpers -------------------------------------------------------------------------------------------------------------------------------------------------
 uint32_t now_ms(void)
 {
-    return g_api && g_api->sys && g_api->sys->ms ? g_api->sys->ms() : 0;
+    return g_online_api && g_online_api->sys && g_online_api->sys->ms ? g_online_api->sys->ms() : 0;
 }
 
 void log_line(const char *s)
 {
-    if (g_api && g_api->log) {
-        g_api->log(s);
+    if (g_online_api && g_online_api->log) {
+        g_online_api->log(s);
     }
 }
 
 // The job is asked to end: the person cancelled the request, or the base asks the job (api->job->cancelled: the sub-app is being unloaded)
 bool work_cancelled(void *)
 {
-    return g_w.abandon || (g_api && g_api->job && g_api->job->cancelled && g_w.jh && g_api->job->cancelled(g_w.jh));
+    return g_w.abandon || (g_online_api && g_online_api->job && g_online_api->job->cancelled && g_w.jh && g_online_api->job->cancelled(g_w.jh));
 }
 
 HttpEnv env(void)
 {
-    HttpEnv e = { g_api ? g_api->net : 0, g_api ? g_api->mem : 0, g_api ? g_api->sys : 0, work_cancelled, 0 };
+    HttpEnv e = { g_online_api ? g_online_api->net : 0, g_online_api ? g_online_api->mem : 0, g_online_api ? g_online_api->sys : 0, work_cancelled, 0 };
     return e;
 }
 
 void *tree_alloc(uint32_t n, void *)
 {
-    return g_api && g_api->mem ? g_api->mem->malloc(n) : 0;
+    return g_online_api && g_online_api->mem ? g_online_api->mem->malloc(n) : 0;
 }
 
 // The request to the server of a source.
@@ -370,7 +370,7 @@ bool json_get(int src, const char *path, const char *addr, JReply *r, char *why,
         ot_copy(why, whyn, "The answer of ");
         ot_cat(why, whyn, k_src[src]);
         ot_cat(why, whyn, " is not readable");
-        g_api->mem->free(r->text);
+        g_online_api->mem->free(r->text);
         r->text = 0;
         return false;
     }
@@ -380,10 +380,10 @@ bool json_get(int src, const char *path, const char *addr, JReply *r, char *why,
 void json_free(JReply *r)
 {
     if (r->t.pool) {
-        g_api->mem->free(r->t.pool);
+        g_online_api->mem->free(r->t.pool);
     }
     if (r->text) {
-        g_api->mem->free(r->text);
+        g_online_api->mem->free(r->text);
     }
     r->t.pool = 0;
     r->text = 0;
@@ -638,7 +638,7 @@ void b64_page(Work &w)
 {
     char addr[20];
     addr[0] = 0;
-    if (SVC_HAS(g_api->net, resolve) && g_api->net->resolve(B64_HOST, addr, sizeof(addr)) < 0) {
+    if (SVC_HAS(g_online_api->net, resolve) && g_online_api->net->resolve(B64_HOST, addr, sizeof(addr)) < 0) {
         addr[0] = 0;                                         // connect resolves the name itself and says it when it fails
         log_line("online: Beyond64: the name did not resolve, each request resolves it");
     }
@@ -768,8 +768,8 @@ void drop_entries(void)
 
 void drop_download(void)
 {
-    if (dl_b && g_api) {
-        g_api->mem->free(dl_b);
+    if (dl_b && g_online_api) {
+        g_online_api->mem->free(dl_b);
     }
     dl_b = 0;
     dl_len = 0;
@@ -868,7 +868,7 @@ void collect(void)
     if (g_w.state != 2) {
         return;
     }
-    const SvcSync *sy = g_api ? g_api->sync : 0;
+    const SvcSync *sy = g_online_api ? g_online_api->sync : 0;
     bool locked = g_mx && sy && sy->mutex_lock && sy->mutex_lock(g_mx, SYNC_FOREVER);
     if (g_w.state == 2) {
         __atomic_thread_fence(__ATOMIC_SEQ_CST);
@@ -938,8 +938,8 @@ void collect(void)
             dl_gen = g_w.gen;
             g_w.body = 0;
         }
-        if (g_w.body && g_api && g_api->mem) {              // a download nobody wants
-            g_api->mem->free(g_w.body);
+        if (g_w.body && g_online_api && g_online_api->mem) {              // a download nobody wants
+            g_online_api->mem->free(g_w.body);
             g_w.body = 0;
         }
         if (!g_w.ok && !g_w.abandon && (k == W_ENTRIES || k == W_DOWNLOAD)) {
@@ -959,11 +959,11 @@ void collect(void)
 // Starts the job for a request. False, with the reason in `why`: another request is in flight (or its result is not taken: call collect first), or the base gave no task.
 bool work_begin(int kind, int src, const char *path, uint32_t max, int ri, int ei, int page, char *why, int whyn)
 {
-    if (!g_api || !g_api->job || !g_api->job->start) {
+    if (!g_online_api || !g_online_api->job || !g_online_api->job->start) {
         ot_copy(why, whyn, "No task for the request");
         return false;
     }
-    const SvcSync *sy = g_api->sync;
+    const SvcSync *sy = g_online_api->sync;
     bool locked = g_mx && sy && sy->mutex_lock && sy->mutex_lock(g_mx, SYNC_FOREVER);   // the menu task (lists, prefetch) and an op run by REST or a key row both start requests
     if (g_w.state != 0) {
         if (locked) {
@@ -984,7 +984,7 @@ bool work_begin(int kind, int src, const char *path, uint32_t max, int ri, int e
     g_w.jh = 0;
     g_w.state = 1;
     __atomic_thread_fence(__ATOMIC_SEQ_CST);
-    bool started = g_api->job->start(work_job, 0, WORK_STACK);   // an ended job that nobody joined gives its slot to this one (api.md 4.6.6); the menu task never joins (4.6.11.3)
+    bool started = g_online_api->job->start(work_job, 0, WORK_STACK);   // an ended job that nobody joined gives its slot to this one (api.md 4.6.6); the menu task never joins (4.6.11.3)
     if (!started) {
         g_w.state = 0;
     }
@@ -1001,12 +1001,12 @@ bool work_begin(int kind, int src, const char *path, uint32_t max, int ri, int e
 // Does the menu step this operation (api.md 4.14.9)? A caller that does not (REST, a key row) is not made to wait: the request goes out and the answer lands in the states.
 bool stepping(void)
 {
-    return g_api && g_api->ctx && g_api->ctx->job_step && g_api->ctx->job_step();
+    return g_online_api && g_online_api->ctx && g_online_api->ctx->job_step && g_online_api->ctx->job_step();
 }
 
 bool menu_open(void)
 {
-    return g_api && LIB_API_COVERS(g_api, ctx) && SVC_HAS(g_api->ctx, state) && (g_api->ctx->state() & CTX_MENU_OPEN);
+    return g_online_api && LIB_API_COVERS(g_online_api, ctx) && SVC_HAS(g_online_api->ctx, state) && (g_online_api->ctx->state() & CTX_MENU_OPEN);
 }
 
 // Is there a network to ask? The base's states of the wired and the wireless interface: an address that is not 0.0.0.0.
@@ -1014,7 +1014,7 @@ bool net_up(void)
 {
     static const char *const st[] = { "net.eth_ip", "wifi.ip" };
     for (int i = 0; i < 2; i++) {
-        const char *v = g_api && g_api->ops && g_api->ops->state ? g_api->ops->state(st[i], 0) : 0;
+        const char *v = g_online_api && g_online_api->ops && g_online_api->ops->state ? g_online_api->ops->state(st[i], 0) : 0;
         if (v && v[0] >= '0' && v[0] <= '9' && strcmp(v, "0.0.0.0")) {
             return true;
         }
@@ -1622,8 +1622,8 @@ int op_clear(CoreCtx *, const OpArgs &, OpOut &o)
 
 void goto_place(const char *where)
 {
-    if (g_api && LIB_API_COVERS(g_api, overlay) && SVC_HAS(g_api->overlay, goto_screen)) {
-        g_api->overlay->goto_screen(where);
+    if (g_online_api && LIB_API_COVERS(g_online_api, overlay) && SVC_HAS(g_online_api->overlay, goto_screen)) {
+        g_online_api->overlay->goto_screen(where);
     }
 }
 
@@ -1634,7 +1634,7 @@ int op_search(CoreCtx *, const OpArgs &, OpOut &o)
     o.more = false;
     bool step = stepping();
     if (g_w.form == W_SEARCH && step) {
-        if (g_api->ctx->job_cancelled && g_api->ctx->job_cancelled()) {
+        if (g_online_api->ctx->job_cancelled && g_online_api->ctx->job_cancelled()) {
             if (!g_s.waiting && g_w.state != 0 && g_w.kind == W_SEARCH) {
                 g_w.abandon = true;                         // before collect: a result that came in the same tick is dropped
             }
@@ -1744,7 +1744,7 @@ char g_pick_err[96];                       // why they did not come: the list sa
 // (have_entries), else Browse finds the folder still loading and the cursor stays at the top.
 bool open_file(int i, const char *name, OpOut &o)
 {
-    if (!g_api || !SVC_HAS(g_api->ctx, browse_sheet)) {
+    if (!g_online_api || !SVC_HAS(g_online_api->ctx, browse_sheet)) {
         return false;
     }
     char path[FS_PATH_MAX];
@@ -1752,7 +1752,7 @@ bool open_file(int i, const char *name, OpOut &o)
     ot_cat(path, sizeof(path), g_res.r[i].folder);
     ot_cat(path, sizeof(path), "/");
     ot_cat(path, sizeof(path), name);
-    if (!g_api->ctx->browse_sheet(path)) {
+    if (!g_online_api->ctx->browse_sheet(path)) {
         return false;
     }
     ot_copy(o.msg, o.msglen, name);
@@ -1781,14 +1781,14 @@ int op_open(CoreCtx *, const OpArgs &a, OpOut &o)
     if (kept && nent == 1 && open_file(i, ent[0].name, o)) {
         return OPE_OK;
     }
-    if (g_api && SVC_HAS(g_api->ctx, ask_list) && SVC_HAS(g_api->ctx, browse_sheet)) {
+    if (g_online_api && SVC_HAS(g_online_api->ctx, ask_list) && SVC_HAS(g_online_api->ctx, browse_sheet)) {
         g_pick = i;
         g_pick_gen = g_res.gen;
         g_pick_err[0] = 0;
         if (!kept) {
             have_entries(i);                                     // the request starts now; the list shows "Loading" until it has come
         }
-        g_api->ctx->ask_list("online.file", i, x.title, "online.files");
+        g_online_api->ctx->ask_list("online.file", i, x.title, "online.files");
         ot_copy(o.msg, o.msglen, x.title);
         ot_cat(o.msg, o.msglen, ": its files");
         return OPE_OK;
@@ -1796,10 +1796,10 @@ int op_open(CoreCtx *, const OpArgs &a, OpOut &o)
     ot_copy(g_at, sizeof(g_at), "/Online/");
     ot_cat(g_at, sizeof(g_at), x.folder);
     ot_cat(g_at, sizeof(g_at), "/");
-    if (g_api && g_api->ops && g_api->ops->call) {
+    if (g_online_api && g_online_api->ops && g_online_api->ops->call) {
         OpIn in = in_str("state", "online.at");
         OpResult rr;
-        g_api->ops->call("lib.show", &in, 1, &rr);
+        g_online_api->ops->call("lib.show", &in, 1, &rr);
     }
     goto_place("F3");
     ot_copy(o.msg, o.msglen, x.title);
@@ -2513,7 +2513,7 @@ const OnlineApi online_table = { sizeof(OnlineApi), tab_has_results, tab_list, t
 
 void online_attach(const LibApi *api)
 {
-    g_api = api;
+    g_online_api = api;
     if (!g_mx && api->sync && api->sync->mutex_new) {
         g_mx = api->sync->mutex_new();
     }

@@ -1390,3 +1390,76 @@ Nothing decided yet.
     the base's too (`itu`, `c64cart`).
   - Our code needs no change. The ring keeps its three `c64cart.cmd` writes out: c64cart still drops the cached lines after `ram_write` and
     `image_write`. The UCI server's ITU writes are allowed. With the 0.4.7 pin, `sdk.pin`'s note on the read-only macros goes.
+- **2026-11-26: P2-5 / P2-6, base 4.0: one joint cut with MultiCore (T239.3 D57, D58), branch `u18-base4` (from `u21-online`).**
+  Alex: *"A aber ohne fallback. mC muss frei sein und der alte Mist weg ... Ihr solltet das zusammen machen, nicht aufhalten"* (no
+  parallel old API), and on MultiCore's item 1 *"A: Nein, wie D31"* (D58: base 4.0 loads no library file; our libraries are linked through
+  our TOML B in the same cut, P3-3 joins it). Built against MultiCore's draft headers (`t239.3-p26`, read only with their consent):
+  - The C64's memory: `io->ram_read`, `ram_write` (base/trx64u_lib.h, ring/ringsys.h, ring.cc, ringfile.cc); `api->c64` is gone.
+  - The cartridge mode: `cart_regs.mode` through `io->cart_wr` (ring); the port's pins: the TOML A's new block `u64_sys` with the property
+    `cart_detect` (0x10100403, ultimate_sys.vhd:1348; the name and span of MultiCore's host.toml), read by trx64u_ops.cc and TREX CRT.
+  - The monitor: `net->announce` for the RPC port (monsrv.cc); the debug block's hold is the monitor library's own (lib_monitor.cc:
+    acquire and release after MultiCore's appsvc.cc, from Gideon's app_api_net.cc, GPL-3.0), through the TOML A's `trx_dbg_run.owner`,
+    `cmp_en`, `trx_debug.cmd`, `drv_cmp` and the new properties `trx_debug.dbg_ctrl` (trx_dbg.v:339) and `watch_ctrl` (count 2, stride 0x20,
+    trx_dbg.v:200-202); the video timing from `c64_video_format`; the ring's tables at their slots.
+  - TREX CRT: `api->root`'s io group and the driver table (its Makefile makes `drvtab.h`, `needs base>=4.0`); its bus setup is a copy of
+    MultiCore's `c64_cart_setup_bus` without the write of cart page byte 0x0D, which c64_basic does not decode (ultimate_sys.vhd:1089-1121).
+  - The exports: `lib_slot(LIBSLOT_<name>)` (base/lib_trx64u.cc x_table, ring/ringsys.cc r_export, monitor); our UCI library's export is
+    `exports = [{ table = "uci_table" }]` instead of `add_export`.
+  - The link: `app/toml_b.toml` names trx64u, ring, monitor and online with `register` (`<name>_register`), `exports`, `needs`
+    (trx64u: c64cart, cbm1541, uci, tempdisk, cbmprg, ring; ring: c64cart, cbm1541, uci; monitor: ring), `heap_keep`/`heap_peak` (the
+    budgets of their Makefiles) and online's `menu`; the shared libraries in their 4.0 form (MultiCore's shared.toml); `portdiag.cc` out (T260).
+    `pack_cor.sh` hands app_build.py the source folders and makes `setlists.h` and `twfont.h`; `build.sh` builds only TREX CRT; the four
+    library Makefiles are gone. Each library's `g_api` has its own name (`g_ring_api`, `g_mon_api`, `g_online_api`), `base/libc_extra.c` is gone
+    (it would replace the base's printf family), trxmon's `ring.c`, `rpc.c`, `ui.c` are `trxmon_*.c` (objects are named by stem), and a
+    source of another folder is included by a relative path. MultiCore confirmed that base 4.0 deletes its monitor, monsrv, u64cfg, ring
+    and trxmon objects, so our names stay, and that `needs` orders the registration (ring, trx64u, monitor, online).
+  - No `online.u2a` any more: ci/lane.sh deliver, ci/prerelease.sh, tools/release_trx64u.sh and emu_ops.py ship and check `trx64u.cor` and
+    `trex_crt.u2a` only (ci/test_builds.py: all passed).
+  - Checked: every source of the four libraries, `uci/trxuci_exports.cc` and TREX CRT compiles against the p26 headers (`-fsyntax-only`
+    in u64-build-env, with the generated `drvtab.h`, `libslots.h`, `setlists.h`, `twfont.h`); the TOML B passes p26's `libtab.py`. Not yet:
+    the link, the pack, `--emu`, the golden, the pipeline: they wait for MultiCore's scratch SDK of P2-6.
+- **2026-11-26: `cmd_if.command_start` leaves the TOML A (MultiCore T239.3 P1-7, their call).** rtl_check no longer counts a read arm that
+  answers the constant 0: such a register cannot be told from an undecoded byte. command_start (+4 read, command_protocol.vhd:263-264) answers
+  `c_cmd_if_command_buffer_addr` = 0 (command_if_pkg.vhd:33); declaring it "w" is refused by descrec (+4's write is irq_mask_set). So the
+  property is gone and `uci/command_intf.cc` takes the command buffer at the RAM base. command_end, response_* and status_* stay "r" (nonzero
+  constants prove the decode). descrec drivers, the uci sources against the p26 headers and `rtl_check lint-src` (the lint's allow) pass.
+- **2026-11-26: SDK 0.6.0 (base 4.0) pinned; `rtl_check check` in the lint.** MultiCore published P2-6 as the pre-release
+  `sdk-0.6.0-b3f13bfc` (t239.3 `b3f13bfc`, base API 4.0, ABI major 4; tarball sha256 checked against the release's SHA256SUMS). `sdk.pin`
+  names it; the shared libraries of `app/toml_b.toml` equal the package's `libs/shared.toml`, and our four register functions already have C
+  linkage (what 0.6.0's generated table declares).
+  - The link failed once: `ring/ringsys.cc` defined `trx_io_caps()` and `trx_io_slim()`, and so does the base archive (`trx_io.o`), linked into
+    the same app since base 4.0 (as a library file the ring had its own). The ring's are `ring_io_caps` and `ring_io_slim` now, unchanged.
+  - Then: the app links (text 1,505,060, data 334,964, bss 3,248,308 bytes), the symbol check passes, `trex_crt.u2a` (`needs base>=4.0`, image
+    80,132 bytes) builds, `trx64u.cor` packs (3,877,827 bytes) with cor_pack.py's `--ops` check and the heap check: heap 0x965BA0 = 9,853,856
+    bytes, the libraries keep 1,486,893 (ring), 8,366,963 left. The online search declares heap_peak 16 MiB (its old Makefile's budget), more
+    than that heap; cor_pack.py does not refuse it. `--emu` (ue2emu 0.7.4): BASIC READY 3.6 s after the start, the app registers the 414 lines
+    of `base/ops_trx64u.txt`, none missing either way. Bitstream: `fw-bit-c64u-0dce5fff4ef99009` (built from 81cbb483).
+  - `ci/lint.sh core:trx64u` runs `rtl_check.py check --design designs/c64_basic --toml-a software/trx64u/gateware/c64_basic.toml --maps <SDK>/maps`
+    (MultiCore's command, round 4 of the tool: rule C, "a decoded constant-0 arm counts as a read", is gone) on the pinned SDK: 40 blocks,
+    187 properties agree. The same tool on the TOML A of `integration` (still with `command_start`) gives the one finding MultiCore reported.
+    The check takes about 2.5 minutes; the lint leg about 2 min 40 s locally.
+  - Not yet: the pipeline run of this branch, the board test (S2).
+- **2026-11-26: Gitea's CI fetches the SDK from MultiCore's release.** MultiCore's package refuses our pinned `trx64u.cor` (`u18-82fe1b90`,
+  SDK 0.4.6: `cor_pack: libs: version 1 holds library files (.u2a); base 4.0 loads no library file`); the local build of `u18-base4` passes
+  their `tools/cor_pack.py check`. Their pin wants a build of our Gitea registry, so the Gitea pipeline runs on `u18-base4` (by hand, Alex).
+  `ci/cor.sh` took the SDK with `fetch_sdk.sh --download`, which refuses a pin without `sdk_package`, and the 0.6.0 pin has none (no
+  registry copy). Alex: take it from MultiCore's release. `ci/cor.sh` now runs `--release`, and `ci/lint.sh`'s default is `--release`
+  (GitHub's matrix already set it); `--download` stays for a pin that names a package. Measured first: `tools/builds.sh fetch` of
+  `sdk-0.6.0-b3f13bfc` in `u64-build-env:ci` on the runner's host gives the pinned sha256. The later 0.6.0 releases (`02e28716`,
+  `75a5e93e`) differ in the tarball's library bytes but not in `base/` (git diff `b3f13bfc..02e28716`: CI and release scripts only); the pin
+  stays.
+  - Run 486 failed in stage package: "stage bit-c64u left nothing". The Gitea workflows of this tree mount the cache as
+    `/srv/trx64-build/cache` (the public tree's name, U20 A8), and the builder's runner allowed only the other name of the same directory in
+    its `valid_volumes`, so it dropped the mount and each stage kept its hand-over in its own workspace. The runner allows both names now
+    (Alex, 2026-11-26; its config on the builder, not in this tree). Run 487: every stage green; `trx64u_17da41f3.cor` of version
+    `u18-base4-17da41f3` (3,877,830 bytes, sha256 `ee8e381250f245cd2ebb00535982c0f0ff75ae667f3e51135a19db0f849b5cb1`) passes MultiCore's `cor_pack.py check`; handed to
+    MultiCore for `release/imports/trx64u.pin`.
+  - Open (MultiCore's base): F7 does not offer TREX CRT on trx64u. Base 4.0 offers a `cart_port` app only when the bundle's record 6 has the
+    TOML A block `c64cart` (`run.cc:784`, `descrec_block(*bundle.desc, "c64cart")`); trx64u's TOML A is linked into the app (D31), its
+    record 6 is menu and desc, and descrec refuses TOML A mixed into it. The same test sets the c64cart library's port (`c64cart_exports.cc`
+    `g_port`): on trx64u `ram_size` is 0, `ram_read` gives zeros, `ram_write`, `eeprom_get` and `eeprom_put` do nothing, so Timewarp keeps no
+    cartridge RAM and no GMod2 EEPROM; `cart_run` is not gated. In 0.5.2 both asked `appsvc_c64()`. On the board (2026-11-26, Alex): the
+    `.u2a` is installed under `cores/trx64u/apps/`, F7 does not list it.
+- **2026-11-28: a gap of the move, now U24.** C64RE's `c64u` backend (REST in the Ultimate's shape, `machine:input`, uploads, the
+  monitor socket) worked with trx64g and was never carried over to trx64u's base; the move did not list it. U24
+  ([U24-c64re-on-trx64u.md](U24-c64re-on-trx64u.md)) builds it.

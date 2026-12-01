@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # PROVENANCE: the form of TRX64U-MultiCore tools/release_mc.sh (t239.3 d9ddadeb1; Alex Damhuis' code in both repositories), U20 B. Replaces the Gitea
 # release of this repository (ci/release.sh and .gitea/workflows/release.yml, gone with U20 A5).
-# One release of trx64u.cor and the two sub-apps it carries (trex_crt.u2a, online.u2a; U20 D22), taken over from a finished pre-release of the builds
+# One release of trx64u.cor and the sub-app it carries (trex_crt.u2a; U20 D22), taken over from a finished pre-release of the builds
 # repository into a GitHub release of this repository.
 #
 #   tools/release_trx64u.sh <pre-release tag> [--publish --notes FILE] [--out DIR]
@@ -18,9 +18,9 @@
 #   1. downloads every asset (tools/builds.sh: each file against the SHA-256 GitHub lists and the release's SHA256SUMS), then all of them against
 #      SHA256SUMS; every asset must be listed there;
 #   2. manifest.json: its commit starts with the tag's <sha8>, its source repository is this one, its `files` name every other asset but SHA256SUMS
-#      (trx64u.cor, trex_crt.u2a and online.u2a at least) with the downloaded file's SHA-256 and size, and nothing else;
+#      (trx64u.cor and trex_crt.u2a at least) with the downloaded file's SHA-256 and size, and nothing else;
 #   3. the .cor (software/trx64u/tools/emu_ops.py's reader): its own manifest (record 1) says id trx64u and the version manifest.json names, and it
-#      carries trex_crt.u2a (record 8, apps/trex_crt.u2a) and online.u2a (a library of record 7) byte for byte;
+#      carries trex_crt.u2a (record 8, apps/trex_crt.u2a) byte for byte;
 #   4. with --publish: the version is a plain x.y.z (a release is made from the pre-release of its tag build), the public-tree check passes on every file
 #      (tools/check_public_tree.py --files, U20 A8: no ROM of ci/private.txt whole or in part, no text rule hit), and the tag v<x.y.z> exists in this
 #      repository and names the commit
@@ -70,7 +70,7 @@ for f in $files; do
     if [ "$f" != SHA256SUMS ] && ! awk -v f="$f" '$2 == f { found = 1 } END { exit !found }' "$PKG/SHA256SUMS"; then die "$f is not listed in SHA256SUMS: release stopped"; fi
     assets+=("$PKG/$f")
 done
-for f in trx64u.cor trex_crt.u2a online.u2a manifest.json; do [ -s "$PKG/$f" ] || die "pre-release $VER has no $f"; done
+for f in trx64u.cor trex_crt.u2a manifest.json; do [ -s "$PKG/$f" ] || die "pre-release $VER has no $f"; done
 echo "    $(echo "$files" | wc -w | tr -d ' ') files downloaded, SHA256SUMS ok"
 
 # the commit and the version go to a file: macOS's bash 3.2 expands the braces of a here-document inside <(...)
@@ -108,7 +108,7 @@ PY
 read -r COMMIT REL < "$RES"
 rm -f "$RES"
 echo "    commit $COMMIT, version $REL (manifest.json and the .cor's record 1 agree; every asset is the file manifest.json names;"
-echo "    trex_crt.u2a and online.u2a are the files the .cor carries)"
+echo "    trex_crt.u2a is the file the .cor carries)"
 
 echo ">>> would publish v$REL in $MC_SRC_REPO from $PKG:"
 printf '    %s\n' $files

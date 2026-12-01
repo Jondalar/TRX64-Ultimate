@@ -8,7 +8,9 @@
 #include "trx64u_ops.h"
 #include "u64cfg.h"
 #include "c64core.h"
-#include "ring_still.h"
+#include "../ring/ring_still.h"
+#include "libslot.h"
+#include "libslots.h"
 #include <string.h>
 
 const LibApi *g_api;
@@ -66,32 +68,21 @@ int op_call(const char *name, const OpIn *in, int nin, char *msg, int msglen)
 }
 
 // ---- the exports of the shared libraries and of the ring library -----------------------------------------------------------------------------------
-// A table is kept once found: the loaded libraries stay. `size` is the smaller of what find reports and the table's own first word. Two tasks may look
-// at the same time; either order of the two stores leaves an entry that answers null or the table, never a wrong size.
-static struct {
-    const char *name;
-    const void *t;
-    uint32_t size;
-} g_x[X_N] = { { "c64cart", 0, 0 }, { "cbm1541", 0, 0 }, { "uci", 0, 0 }, { "tempdisk", 0, 0 }, { CBMPRG_API_NAME, 0, 0 },
-               { RING_STILL_EXPORT, 0, 0 } };
-static_assert(RING_STILL_MAJOR == 1, "x_table finds every export at major 1");
+// The slots of the app's link (libslot.h, libslots.h; base 4.0, MultiCore T239.3 D31, D58): the TOML B's [[library]] trx64u needs the libraries that
+// export them, so each slot is there when this file compiles, and its table function answers null on a core without the table. Every export at major 1.
+static const unsigned g_x[X_N] = { LIBSLOT_c64cart, LIBSLOT_cbm1541, LIBSLOT_uci, LIBSLOT_tempdisk, LIBSLOT_cbmprg, LIBSLOT_ringstill };
+static_assert(LIBSLOT_c64cart_MAJOR == 1 && LIBSLOT_cbm1541_MAJOR == 1 && LIBSLOT_uci_MAJOR == 1 && LIBSLOT_tempdisk_MAJOR == 1 &&
+                  LIBSLOT_cbmprg_MAJOR == 1 && LIBSLOT_ringstill_MAJOR == RING_STILL_MAJOR && RING_STILL_MAJOR == 1,
+              "x_table reads every export at major 1");
 
 const void *x_table(int which, uint32_t off)
 {
     if (which < 0 || which >= X_N) {
         return 0;
     }
-    if (!g_x[which].t && g_api->lib) {
-        uint32_t n = 0;
-        const void *t = g_api->lib->find(g_x[which].name, U2A3_VERSION(1, 0), &n);
-        if (t && n >= sizeof(uint32_t)) {
-            uint32_t own = *(const uint32_t *)t;
-            g_x[which].size = own < n ? own : n;
-            g_x[which].t = t;
-        }
-    }
-    const char *t = (const char *)g_x[which].t;
-    if (!t || g_x[which].size < off + sizeof(void *)) {
+    uint32_t size = 0;
+    const char *t = (const char *)lib_slot(g_x[which], &size);
+    if (!t || size < off + sizeof(void *)) {
         return 0;
     }
     return *(void *const *)(t + off) ? t : 0;
@@ -155,8 +146,8 @@ static void hook_menu_video(int behind)
 static const CoreHooks core_hooks = { sizeof(CoreHooks), c64_hook_init, c64_hook_release, 0, 0, c64_hook_media_flush, c64_hook_media_pending, hook_start,
                                       hook_menu_closed, 0, c64_hook_slot_spec, c64_hook_slot_mount, c64_hook_slot_eject, hook_menu_video };
 
-// The library's named exports (LibRecord::export_list); the Makefile's LIB_EXPORTS lists the same names and majors, and the loader refuses the
-// library when lib_register does not return each of them.
+// The library's named exports (LibRecord::export_list); the TOML B's `exports` of [[library]] trx64u lists the same names and majors, and the base
+// refuses the start when trx64u_register does not return each of them.
 static const LibExportDecl exports[] = {
     { "corehooks", 1, &core_hooks, sizeof(core_hooks) },
 };
@@ -229,6 +220,7 @@ static const LibOpDecl ops[] = {
     { "u64.set_palette", file_name_arg, 1, op_palette_default },
     { "u64.power_off", 0, 0, op_power_off },
     { "u64.power_cycle", 0, 0, op_power_cycle },
+    { "machine.power_off", 0, 0, op_power_off },                // U24 T3: the base's machine:poweroff names it
     // c64core.cc: what desc.toml names (put_op, service_op, type_op, run_op), the program and cartridge runs of the menu, the base's "Run with App" (MultiCore
     // PRG_APP_OP), the Library's T64 list (menuvlist.cc), the DMA service (dmasvc.cc) and the machine's memory (MultiCore memops.h)
     { "machine.read_mem", mem_read_args, 2, c64_mem_read },
@@ -241,6 +233,8 @@ static const LibOpDecl ops[] = {
     { "files.run_with_app", path_arg, 1, c64_run_with_app },
     { "prg.load", load_args, 2, c64_load },
     { "c64.run_crt", path_arg, 1, c64_run_crt },
+    { "crt.run", path_arg, 1, c64_run_crt },                    // U24 T3: the base's runners:run_crt names the generic name
+    { "prg.load_reset", path_arg, 1, c64_load_reset },          // U24 T3: the base's runners:load_prg
     { "c64.dma_prg", path_arg, 1, c64_dma },
     { "dma.write", dma_write_args, 2, c64_dma_write },
     { "dma.kernal", rom_arg, 1, c64_put_kernal },
@@ -312,15 +306,10 @@ static const LibStateDecl states[] = {
     { "c64.program_path", c64_prg_path },
 };
 
-// lib.ld puts this section first, so the entry is at offset 0 of the image
-#ifdef __riscv
-#define LIB_ENTRY_ATTR __attribute__((visibility("default"), section(".text.lib_register")))
-#else
-#define LIB_ENTRY_ATTR
-#endif
-// The groups every handler uses (sys, mem, ops, fs) have to be there; api->c64, the 3.3 groups and the exports are read at each use. The core
-// hooks are the export "corehooks", major 1.
-extern "C" LIB_ENTRY_ATTR int lib_register(const LibApi *api, LibRecord *out)
+// The library's entry: the TOML B's [[library]] trx64u names it (`register`), and the base calls it at the start, after the libraries it needs (base 4.0,
+// MultiCore T239.3 D58: the library is linked into the app). The groups every handler uses (sys, mem, ops, fs) have to be there; the other groups and the
+// exports are read at each use. The core hooks are the export "corehooks", major 1.
+extern "C" int trx64u_register(const LibApi *api, LibRecord *out)
 {
     if (api->abi_major != U2A_ABI_MAJOR || !api->sys || !api->mem || !api->ops || !api->fs) {
         return 1;

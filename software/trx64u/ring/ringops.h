@@ -1,4 +1,4 @@
-// Timewarp as operations and state values (ringops.cc): the tables lib_register hands out; the picture under the Timewarp page (twstill.cc).
+// Timewarp as operations and state values (ringops.cc): the tables ring_register hands out; the picture under the Timewarp page (twstill.cc).
 #ifndef RING_RINGOPS_H
 #define RING_RINGOPS_H
 
@@ -15,7 +15,7 @@ void ringops_bar(TwBar *b, char *pos, int poslen, char *info, int infolen);
 // with the bar's new state, and the base draws it again (twstill.cc). Nothing while the page is not up.
 void tw_still_scrubbed(void);
 
-// The export "ringstill" (ring_still.h) and its size, for lib_register (lib_ring.cc).
+// The export "ringstill" (ring_still.h) and its size, for ring_register (lib_ring.cc).
 const void *ring_still_table(uint32_t *size);
 
 #endif

@@ -20,10 +20,11 @@ op	media.flush_for_core
 op	media.persist_apply	value:int:0:1:0:
 op	config.save	name:string:0:0:32:
 op	config.load	name:string:0:0:32:
-op	picture.apply	value:int:0:9:0:
+op	picture.apply	value:int:0:10:0:
 op	scale.apply	value:int:0:2:0:
 op	smooth.apply	value:int:0:1:0:
 op	follow.apply	value:int:0:1:0:
+op	analog.apply	value:int:0:3:0:
 op	volume.apply	value:int:0:40:0:
 op	volume.change	value:int:-2:2:0:
 op	tone.apply	value:int:0:2:0:
@@ -92,6 +93,8 @@ op	prg.run	path:path:0:0:519:
 op	files.run_with_app	path:path:0:0:519:
 op	prg.load	path:path:0:0:519:	start:int:0:65535:0:
 op	c64.run_crt	path:path:0:0:519:
+op	crt.run	path:path:0:0:519:
+op	prg.load_reset	path:path:0:0:519:
 op	c64.dma_prg	path:path:0:0:519:
 op	dma.write	address:int:0:65535:0:	data:blob:0:0:0:
 op	dma.kernal	data:blob:0:0:0:
@@ -133,6 +136,7 @@ op	u64.apply_palette	name:path:0:0:519:
 op	u64.set_palette	name:path:0:0:519:
 op	u64.power_off
 op	u64.power_cycle
+op	machine.power_off
 op	tw.step	value:int:-100000:100000:0:
 op	tw.seconds	value:int:-100000:100000:0:
 op	tw.live

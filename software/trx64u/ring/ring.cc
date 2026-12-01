@@ -3,7 +3,7 @@
 // by the core's start hook), the log's start is the setting "Timewarp Ring" (ring_autostart). The menu is declarative (menu.toml, ring.* operations in
 // ringops.cc); no screen code comes along.
 // U18 (the ring library on the SDK): the registers through the driver table of c64_basic's TOML A (ringsys.h, drvtab.h) and the C64's memory window
-// through api->c64, the cartridge port's page through the io group, the engine's lock through the sync group, the cartridge RAM through the export
+// through the io group (io->ram_read, ram_write; base 4.0), the cartridge port's page through the io group, the engine's lock through the sync group, the cartridge RAM through the export
 // "c64cart", memory on the library's own account, the poll task replaced by the library's poll (trx_ring_engine_poll).
 // U18 D6 (2026-11-22): brought to the firmware's state - the whowrote I/O address scan, the REU gate of trx_ring_reu.h, trx_ring_stream2_pos(),
 // C64_STOP let go before a restore's RAM load. Kept from MultiCore's copy: a .c64re load (trx_ring_load_state) refuses while the REU is on; the
@@ -141,13 +141,13 @@ static bool lock(void)
     if (!present) {
         return false;
     }
-    g_api->sync->mutex_lock(mutex, SYNC_FOREVER);       // present: the sync group made the mutex
+    g_ring_api->sync->mutex_lock(mutex, SYNC_FOREVER);       // present: the sync group made the mutex
     return true;
 }
 
 static void unlock(void)
 {
-    g_api->sync->mutex_unlock(mutex);
+    g_ring_api->sync->mutex_unlock(mutex);
 }
 
 // ---- the mover -------------------------------------------------------------------
@@ -284,7 +284,7 @@ static void ep_anchor(void)
 // hw there. Called with the machine stopped, before the log is put on again with a flush.
 static void ep_push(uint64_t tc_start, uint32_t hw)
 {
-    if (!(trx_io_caps() & DRV_ident_caps_debug_MASK) || !ep_n) {
+    if (!(ring_io_caps() & DRV_ident_caps_debug_MASK) || !ep_n) {
         return;
     }
     Epoch &c = ep[ep_n - 1];
@@ -462,7 +462,7 @@ static void parse_locked(void)
 
 static void rebase_cycles(TrxFrame &e, uint32_t c24)
 {
-    if (!(trx_io_caps() & DRV_ident_caps_debug_MASK)) {
+    if (!(ring_io_caps() & DRV_ident_caps_debug_MASK)) {
         return;
     }
     e.c24 = c24 & 0xFFFFFF;
@@ -481,7 +481,7 @@ static void rebase_cycles(TrxFrame &e, uint32_t c24)
 // back.
 static bool dbg_handover(void)
 {
-    if (!(trx_io_caps() & DRV_ident_caps_debug_MASK) || !(HW_RD(trx_debug_status) & DBG_ST_OWNER)) {
+    if (!(ring_io_caps() & DRV_ident_caps_debug_MASK) || !(HW_RD(trx_debug_status) & DBG_ST_OWNER)) {
         return false;
     }
     HW_WR(trx_gate_ctrl, GATE_FRZ);
@@ -1409,7 +1409,7 @@ static void scrub_ram(void *ctx)
 // the hardware matrix (KEYB_COL / KEYB_ROW) and the CIA stays the program's.
 static void scrub_keyboard_io(void)
 {
-    if (trx_io_slim()) {
+    if (ring_io_slim()) {
         return;
     }
     io_memonly(false);
@@ -1835,7 +1835,7 @@ static int mat_begin_locked(const int *idx, int n, bool carts, TrxMat **out)
     drain();
     bool memonly = HW_RD(c64_dma_mode_memonly) != 0;
     io_memonly(true);
-    g_api->c64->dma_read(0, ram, 65536);
+    c64_ram_read(0, ram, 65536);
     io_memonly(false);
     for (int a = 0; a < 1024; a++) {
         col[a] = c64_peek(0xD800 + a) & 0x0F;
@@ -2058,7 +2058,7 @@ const char *trx_ring_reu_refusal(void)
 // in progress holds the mutex, and the next poll looks again.
 void trx_ring_reu_sync(void)
 {
-    if (!present || !g_api->sync->mutex_lock(mutex, 0)) {
+    if (!present || !g_ring_api->sync->mutex_lock(mutex, 0)) {
         return;
     }
     switch (trx_reu_gate_step(&reu_gate, reu_on(), scrubbing, log_on)) {
@@ -2081,7 +2081,7 @@ void trx_ring_reu_sync(void)
     default:
         break;
     }
-    g_api->sync->mutex_unlock(mutex);
+    g_ring_api->sync->mutex_unlock(mutex);
 }
 
 void trx_ring_stop(void)
@@ -2379,7 +2379,7 @@ static void load_bus(void *ctx)
 static void load_ram(void *ctx)
 {
     LoadCtx *c = (LoadCtx *)ctx;
-    g_api->c64->dma_write(0, c->m->ram, 65536);
+    c64_ram_write(0, c->m->ram, 65536);
 }
 
 int trx_ring_load_state(const TrxLoadMem *mem, const uint32_t *w, uint16_t x)
@@ -2989,7 +2989,7 @@ void trx_ring_engine_poll(void)
         return;
     }
     if (!engine_started) {
-        if (g_api->sys->ms() - engine_t0 < START_AFTER_MS) {
+        if (g_ring_api->sys->ms() - engine_t0 < START_AFTER_MS) {
             return;
         }
         engine_started = true;
@@ -3016,8 +3016,8 @@ const char *trx_ring_engine_init(void)
         return NULL;
     }
     tried = true;
-    const SvcSync *sync = g_api->sync;
-    if (!(trx_io_caps() & DRV_ident_caps_engine_MASK) || !g_api->c64 || !sync) {
+    const SvcSync *sync = g_ring_api->sync;
+    if (!(ring_io_caps() & DRV_ident_caps_engine_MASK) || !g_ring_api->io || !sync) {
         return NULL;
     }
     f4_after_blocks = !(HW_RD(ident_caps2) & DRV_ident_caps2_f4_after_f3_MASK);
@@ -3034,7 +3034,7 @@ const char *trx_ring_engine_init(void)
         r_log("[RING] out of memory, no frame ring\n");
         return "Out of memory: no frame ring";
     }
-    engine_t0 = g_api->sys->ms();
+    engine_t0 = g_ring_api->sys->ms();
     present = true;
     return NULL;
 }

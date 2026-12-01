@@ -19,6 +19,11 @@
 // the picture itself. A-D and F: no line may be missing (underrun), with the
 // RISC-V, REU/JTAG port, drive and cart_fill at full load. Then the still
 // slot STILL_STATUS names is compared with the VIC pattern.
+// U23, the A/V port's copy, on the synthetic VIC's raster as av_out drives it (6569, tv_hc = dot x 4 + clock): every
+// pixel of every frame against the average of the buffer's source pixels at floor(j W / clocks) on lines
+// m = floor(k H / L) and m + 1 (L = H / 2 lines centred on line 157, 2 clocks a pixel up to 1440 centred on clock 1168;
+// a key pixel of the pair leaves the other, two keys: off), its global alpha, nothing outside the layer; a line shown
+// fully or not at all, none missing outside the hog, and every frame with its L layer lines, all shown unless the hog ran.
 `timescale 1ps/1ps
 module tb;
     reg cpu_clk = 0, ui_clk = 0, pix_clk = 0, vclk = 0;
@@ -130,6 +135,10 @@ module tb;
         end
     end
     wire [3:0] pix = px[3:0] ^ py[3:0];
+    // the A/V port's raster (av_out.v): the clock of the line, the line from the end of the vertical sync (6569: line 311 = 0)
+    wire [11:0] tv_hc = {px, ph};
+    wire [8:0]  tv_tl = (py > 9'd310) ? py - 9'd311 : py + 9'd1;
+    wire [15:0] tv_fg; wire tv_on; wire [8:0] tv_ga;
 
     wire [23:0] o_rgb; wire o_de, o_hs, o_vs; wire [11:0] o_cx; wire [10:0] o_cy;
     pix_layer dut (.clk_sys(cpu_clk), .we(p6_we), .re(p6_re), .addr(s_addr[11:0]), .wdata(s_wdata),
@@ -138,6 +147,7 @@ module tb;
         .v_wdf_data(v_wdf_data), .v_wdf_mask(v_wdf_mask), .v_wdf_wren(v_wdf_wren),
         .v_rd_data(k_data), .v_rd_data_valid(v_valid), .v_urgent(v_urgent),
         .vclk(vclk), .pix(pix), .px(px), .py(py), .v60(1'b0),
+        .tv_hc(tv_hc), .tv_tl(tv_tl), .tv_v60(1'b0), .tv_il(1'b0), .tv_fo(1'b0), .tv_fg(tv_fg), .tv_on(tv_on), .tv_ga(tv_ga),
         // U16: the counters keep the 1080p50 layout of before (active 1920 x 1080 from cx 768, cy 45, one pixel per clock)
         .clk(pix_clk), .ce(1'b1), .hact(12'd1920), .vact(11'd1080), .xact0(12'd768), .yact0(11'd45),
         .rgb_in(bg(h, vv)), .de_in(h >= 768 && vv >= 45), .hs_in(1'b0), .vs_in(1'b0),
@@ -230,6 +240,91 @@ module tb;
                     if (frame_pass < 4) $display("FAIL frame %0d line %0d missing (underrun)", frame, o_cy - 45);
                 end
             end
+        end
+    end
+
+    // ---- the A/V port's copy (U23): settings as written, taken at the frame start of its raster (tv_tl back to 0); its
+    // output four vclk after tv_hc; a line late only where the hog ran in it or in the line before (its fetch) ----
+    reg        tx_en = 0, tx_ken = 0, tx_hog_cur = 0, tx_hog_prev = 0, tx_e_on;
+    integer    tx_w = 960, tx_h = 540, tx_ga = 255, tx_id = 0, tv_i;
+    integer    hh [0:4], tt [0:4];
+    integer    tv_frames = 0, tv_lines = 0, tv_late = 0, tv_err = 0, tv_shown = 0;
+    integer    tv_fl = 0, tv_fs = 0, tv_fchk = 0, tv_fbad = 0;   // a frame's layer lines (shown or late), shown; frames checked, wrong
+    reg        tv_fh = 1'b0;                                      // the hog ran during the frame
+    integer    t_match = 0, t_miss = 0, t_bad = 0, tx_j, tx_k, tx_lv, tx_t0, tx_hs, tx_xs, tx_m, tx_m2, tx_i;
+    reg [15:0] tx_e, tx_a, tx_b;
+    reg        tx_ka, tx_kb;
+    reg [8:0]  tl_prev = 9'd0;
+    initial for (tv_i = 0; tv_i < 5; tv_i = tv_i + 1) begin hh[tv_i] = 0; tt[tv_i] = 0; end
+    always @(negedge vclk) begin
+        for (tv_i = 4; tv_i > 0; tv_i = tv_i - 1) begin hh[tv_i] = hh[tv_i - 1]; tt[tv_i] = tt[tv_i - 1]; end
+        hh[0] = tv_hc; tt[0] = tv_tl;
+        if (tv_tl == 9'd0 && tl_prev != 9'd0) begin
+            // the frame that ends (not the first, begun before the bench watched): its L layer lines, all shown without the hog
+            if (tv_frames > 0 && tx_en) begin
+                tv_fchk = tv_fchk + 1;
+                if (tv_fl != tx_lv || (!tv_fh && tv_fs != tx_lv)) begin
+                    tv_fbad = tv_fbad + 1;
+                    $display("FAIL A/V frame %0d: %0d layer lines, %0d shown, want %0d%0s", tv_frames, tv_fl, tv_fs, tx_lv,
+                             tv_fh ? " (hog)" : "");
+                end
+            end
+            tv_fl = 0; tv_fs = 0; tv_fh = hog;
+            tv_frames = tv_frames + 1;
+            tx_en = nx_en; tx_w = nx_w; tx_h = nx_h; tx_ga = nx_ga; tx_id = nx_id; tx_ken = nx_ken;
+            tx_lv = (tx_h / 2 > 288) ? 288 : (tx_h / 2 == 0 ? 1 : tx_h / 2);
+            tx_t0 = 157 - tx_lv / 2;
+            tx_hs = (2 * tx_w > 1440) ? 1440 : 2 * tx_w;
+            tx_xs = 1168 - tx_hs / 2;
+        end
+        tl_prev = tv_tl;
+        if (hog) begin tx_hog_cur = 1; tv_fh = 1'b1; end
+        if (tx_en && hh[4] >= tx_xs && hh[4] < tx_xs + tx_hs && tt[4] >= tx_t0 && tt[4] < tx_t0 + tx_lv) begin
+            tx_j = hh[4] - tx_xs; tx_k = tt[4] - tx_t0;
+            tx_i = tx_j * tx_w / tx_hs; tx_m = tx_k * tx_h / tx_lv; tx_m2 = (tx_m + 1 < tx_h) ? tx_m + 1 : tx_m;
+            tx_a = fbpix(tx_id, tx_i, tx_m); tx_b = fbpix(tx_id, tx_i, tx_m2);
+            tx_ka = tx_ken && tx_a == KEY; tx_kb = tx_ken && tx_b == KEY;
+            tx_e = tx_ka ? tx_b : tx_kb ? tx_a :
+                   {5'(({1'b0, tx_a[15:11]} + {1'b0, tx_b[15:11]}) >> 1), 6'(({1'b0, tx_a[10:5]} + {1'b0, tx_b[10:5]}) >> 1),
+                    5'(({1'b0, tx_a[4:0]} + {1'b0, tx_b[4:0]}) >> 1)};
+            tx_e_on = !(tx_ka && tx_kb);
+            if (tv_on) begin
+                if (tx_e_on && tv_fg == tx_e && tv_ga == tx_ga + (tx_ga >= 128)) t_match = t_match + 1;
+                else begin
+                    t_bad = t_bad + 1;
+                    if (tv_shown < 10) begin
+                        tv_shown = tv_shown + 1;
+                        $display("FAIL A/V line %0d clock %0d: %04x alpha %0d, want %04x (%0s) alpha %0d", tx_k, tx_j, tv_fg, tv_ga,
+                                 tx_e, tx_e_on ? "on" : "key", tx_ga + (tx_ga >= 128));
+                    end
+                end
+            end else if (tx_e_on)
+                t_miss = t_miss + 1;
+        end else if (tv_on) begin
+            t_bad = t_bad + 1;
+            if (tv_shown < 10) begin
+                tv_shown = tv_shown + 1;
+                $display("FAIL A/V on outside the layer: line %0d clock %0d", tt[4], hh[4]);
+            end
+        end
+        if (hh[4] == 2015) begin
+            if (t_bad) tv_err = tv_err + 1;
+            if (t_match && t_miss) begin
+                tv_err = tv_err + 1;
+                $display("FAIL A/V line %0d shown in part: %0d shown, %0d not", tt[4] - tx_t0, t_match, t_miss);
+            end
+            if (t_miss && !t_match) begin
+                tv_late = tv_late + 1;
+                if (!tx_hog_cur && !tx_hog_prev) begin
+                    tv_err = tv_err + 1;
+                    $display("FAIL A/V line %0d missing (frame %0d of the raster)", tt[4] - tx_t0, tv_frames);
+                end
+            end
+            if (t_match) tv_lines = tv_lines + 1;
+            if (t_match || t_miss) tv_fl = tv_fl + 1;
+            if (t_match) tv_fs = tv_fs + 1;
+            t_match = 0; t_miss = 0; t_bad = 0;
+            tx_hog_prev = tx_hog_cur; tx_hog_cur = hog;
         end
     end
 
@@ -378,6 +473,10 @@ module tb;
                  l2 / 1000, l0 / 1000, l1 / 1000, lk / 1000);
         $display("still write latency max %0d ui_clk without the hog (+3 crossing), %0d under it, %0d words; 4.06 us = 304 ui_clk",
                  wl_max, wl_max_hog, n_wr_tot);
+        $display("A/V port: %0d frames of its raster, %0d lines shown, %0d late under the hog, %0d line errors",
+                 tv_frames, tv_lines, tv_late, tv_err);
+        check(tv_err == 0, "A/V port: every pixel, no line missing");
+        check(tv_fbad == 0 && tv_fchk >= 5, "A/V port: every frame's L = H / 2 layer lines, all shown outside the hog");
         $display("frames %0d, late lines %0d, %0d line errors", frame, pass_lines, errors);
         if (errors) $display("FAILED"); else $display("PASS");
         $finish;

@@ -1,23 +1,30 @@
 # The TRX64 SDK that software/trx64u builds against (U18). fetch_sdk.sh checks the tarball against this file and
 # unpacks it into software/trx64u/.sdk/ (not in git).
-# RELEASE: 0.5.2 (base 3.6), the GitHub release sdk_release of MultiCore's SDK lane in the builds repository (ci/pkg.env MC_BUILDS_REPO), published
-# from their branch t239.3, commit 05fee8c7 (T262 D4): 0.5.1 (ctx.browse_at and browse_sheet, SVCFS_SIZE_UNKNOWN / fsif.h FS_SIZE_UNKNOWN,
-# `[[key]]` rows in a library's menu record, the node keys ask_max and ask_any, a list row's tone `disabled`) and the two fixes U21 asked for:
-# browse_at/browse_sheet act from a list row's operation and from an ask_list answer (finding 15), the Library's path header is one line
-# (finding 16) (api.md 1.2, README "What is new in 0.5.2"). A library built against 0.4.x or 0.5.x loads unchanged.
-# fetch_sdk.sh --release takes the tarball there and checks it against the SHA-256 GitHub lists and the release's SHA256SUMS. There is no copy in
+# RELEASE: 0.6.2 (base 4.1), the GitHub release sdk_release of MultiCore's SDK lane in the builds repository (ci/pkg.env MC_BUILDS_REPO), published
+# from their branch integration, commit 64bc8486 (the merge of their #184: GET /v1/info keeps the closing brace of its last member, trx64; under
+# 0.6.1 its body was no JSON and the emulator test failed). Its API headers are 0.6.1's; the base (rest.cc, netsvc.cc, libtrxbase.a) changed and
+# liblvgl.a and liblwip.a are rebuilt. 0.6.1 (6802cbfd, the merge of their #181, T268: the Ultimate's REST format in the base, SvcNet::token_ok,
+# which U24 T2 needs) carried their #164-#182 since 0.6.0, among them #179 (T239.3: the cartridge port of an app of one core, so trx64u's F7 lists
+# TREX CRT again) and #177 (T266: the Home directory chosen with a folder picker), and changed the API headers to base 4.1 (ABI major 4 as before);
+# what they carry from before (U23's pin):
+# LibApi major 4 without trx, ring, c64 and lib->find; the base loads no library
+# file (a .u2a of kind lib is refused); libraries are linked through the TOML B and reach each other's exports at the slots of the link (libslot.h,
+# lib_slot), only those of the libraries they `needs`; register functions have C linkage; CoreDialogs (coredlg.h). Its rtl_check.py has
+# MultiCore's round 4 (rule C, "a decoded constant-0 arm counts as a read", is gone), which ci/lint.sh runs as `check` on c64_basic's TOML A.
+# A library or sub-app built against 0.5.x does not load on it (ABI major 4).
+# fetch_sdk.sh --release takes the tarball there (GitHub's runners and Gitea's CI alike, ci/cor.sh and ci/lint.sh) and checks it against the SHA-256
+# GitHub lists and the release's SHA256SUMS. There is no copy in
 # our Gitea registry (U20: Gitea is the archive; a registry upload is Alex's), so the pin names no sdk_package and --download refuses.
 # build.sh checks the unpacked VERSION against source_commit and the hashes below. The SDK ships no app image (since 0.4.0): the app is linked
 # here from the base archive (pack_cor.sh), and base_archive_sha256 is the hash of its lib/libtrxbase.a as VERSION names it.
-sdk_version=0.5.2
-sdk_tarball=trx64-sdk-0.5.2.tar.gz
-sdk_tarball_sha256=9b36e8d7fee872ffdcfb9901d34305257541073c179a7d18f4cfac2d81a2d847
-source_branch=t239.3
-source_commit=05fee8c7
-base_api=3.6
-abi_major=3
-api_headers_sha256=176b3dbd37e17705eae830273e0b3de8e9da92d9d1c927318751c57562790e50
-base_archive_sha256=69d8a0c64d65699abbc48f940c2d6addf568f683a1326e722ba4307b52c1a0c4
-# The online sub-app is not pinned here (U20 D22): apps/online is built by build.sh against this SDK (online_api.h; the base takes the table only
-# when it is at least its own OnlineApi's size, netfs.cc online_api). The release's .u2a files (miniz, unzip, testlib) are not taken.
-sdk_release=sdk-0.5.2-05fee8c7
+sdk_version=0.6.2
+sdk_tarball=trx64-sdk-0.6.2.tar.gz
+sdk_tarball_sha256=bb828f9c11a0c862b05dd28039957e1f784231c989a1662d407e30165b263e74
+source_branch=integration
+source_commit=64bc8486
+base_api=4.1
+abi_major=4
+api_headers_sha256=0df3b876295d94802c26924cce12c9669886ffdb9cf0eee3b780d46b6c8af26f
+base_archive_sha256=7f4b791b6e4213d808f5d930354efb7f2b61f063c609cf7f53445b17d282395d
+# The online search is no sub-app any more (base 4.0, D58): apps/online is linked into the app from app/toml_b.toml. The release's unzip.u2a is not taken.
+sdk_release=sdk-0.6.2-64bc8486

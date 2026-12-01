@@ -197,7 +197,7 @@ static const CbmPrgApi *prg_lib(char *msg, int msglen)
 // A program is started in two steps, because the menu holds the machine (C64_STOP) while an operation of it runs, and a machine that is held never reaches
 // READY. The operation validates the file, resets the machine and queues the job; the service (c64.service, polled while the machine runs) waits for READY
 // and then places the bytes and types RUN or SYS, or points the CPU. The time it waits is the time the machine has run, not the menu's.
-enum { J_NONE = 0, J_RUN = 1, J_LOAD = 2, J_TYPE = 3 };
+enum { J_NONE = 0, J_RUN = 1, J_LOAD = 2, J_TYPE = 3, J_PLACE = 4 };     // J_PLACE: placed as J_RUN places it, nothing typed (prg.load_reset, U24 T3)
 
 static struct {
     char program[56];                    // the last program started
@@ -232,7 +232,7 @@ const char *c64_prg_path(CoreCtx *)
 }
 const char *c64_prg_pending(CoreCtx *)
 {
-    return g_st.job == J_RUN ? "run" : (g_st.job == J_LOAD ? "load" : (g_st.job == J_TYPE ? "type" : 0));
+    return g_st.job == J_RUN ? "run" : (g_st.job == J_LOAD || g_st.job == J_PLACE ? "load" : (g_st.job == J_TYPE ? "type" : 0));
 }
 
 static bool is_p00(const char *path)
@@ -320,7 +320,7 @@ static int queue_prg(CoreCtx *c, int kind, const char *path, uint16_t start, cha
     if (!prg_lib(msg, msglen)) {
         return 1;
     }
-    CbmPrgMachine m = kind == J_RUN ? run_machine() : load_machine();
+    CbmPrgMachine m = kind == J_LOAD ? load_machine() : run_machine();
     uint32_t size;
     if (read_prg(path, m, &size, msg, msglen)) {
         return 1;
@@ -345,7 +345,7 @@ static int queue_prg(CoreCtx *c, int kind, const char *path, uint16_t start, cha
     g_st.p00 = p00;
     g_st.go = go;
     g_st.size = size;
-    lib_logf("[c64] %s: reset, %s queued for READY", path, kind == J_RUN ? "run" : "load and start");
+    lib_logf("[c64] %s: reset, %s queued for READY", path, kind == J_RUN ? "run" : (kind == J_PLACE ? "load" : "load and start"));
     return 0;
 }
 
@@ -371,14 +371,18 @@ static int fire(char *msg, int msglen)
     if (!x) {
         return 1;
     }
-    CbmPrgMachine m = g_st.job == J_RUN ? run_machine() : load_machine();
+    CbmPrgMachine m = g_st.job == J_LOAD ? load_machine() : run_machine();
     CbmPrgPlaced r;
     memset(&r, 0, sizeof(r));
-    if (g_st.job == J_RUN) {
+    if (g_st.job == J_RUN || g_st.job == J_PLACE) {
         if (place(x, g_st.size, m, g_st.p00, &r, msg, msglen)) {
             return 1;
         }
         poke_dma_id();
+        if (g_st.job == J_PLACE) {                              // Gideon's DMA load (RUNCODE_DMALOAD): in RAM, the pointers set, READY, nothing typed
+            lib_logf("[c64] %s: $%04X-$%04X, loaded", g_st.name, r.load, (unsigned)(r.end - 1) & 0xFFFF);
+            return 0;
+        }
         x->type_start(&m, &r);
         lib_logf("[c64] %s: $%04X-$%04X, %s", g_st.name, r.load, (unsigned)(r.end - 1) & 0xFFFF, r.basic ? "RUN" : "SYS");
         return 0;
@@ -482,6 +486,11 @@ int c64_run(CoreCtx *c, const OpArgs &a, OpOut &o)
 int c64_load(CoreCtx *c, const OpArgs &a, OpOut &o)
 {
     return queue_prg(c, J_LOAD, a.s(0), (uint16_t)a.i(1), o.msg, o.msglen) ? OPE_FAILED : OPE_OK;
+}
+// prg.load_reset (U24 T3, the base's runners:load_prg): reset, the file placed as "Run PRG" places it, READY, not started.
+int c64_load_reset(CoreCtx *c, const OpArgs &a, OpOut &o)
+{
+    return queue_prg(c, J_PLACE, a.s(0), 0, o.msg, o.msglen) ? OPE_FAILED : OPE_OK;
 }
 
 // "DMA": the file goes into RAM where its load address says; nothing is reset, nothing is started (Gideon's DMA load without the run).

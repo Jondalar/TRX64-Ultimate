@@ -563,7 +563,8 @@ size = 0xA0
     bits = 1
 
 # page 3: the debuggers of the C64 and of drive A (trx_sys.v:199 forwards page 3 to trx_dbg.v and drv_dbg.v, word = offset / 4 + 0x400). trx_dbg.v: CMD
-# :155, ARG :337, IPC_SET :301-306, the reads :390-399 (STATUS :394-395); drv_dbg.v: CMD 0x10-0x12 and 0x03 :56-62, ARG :54, its compare :55, the reads
+# :155, ARG :337, IPC_SET :301-306, DBG_CTRL :339 (b0 the exec bitmap), the watch units' CTRL :200-202 (word 0x420 + 8 * unit, b0 enable; the units'
+# other registers are trxmon's), the reads :390-399 (STATUS :394-395); drv_dbg.v: CMD 0x10-0x12 and 0x03 :56-62, ARG :54, its compare :55, the reads
 # :124-125 (drv_stat :113-115: b0 the drive halted, b1 hold, b2 step, b3 compare on, b31:16 the drive's PC; drv_cycles its cycle count)
 [[block]]
 name = "trx_debug"
@@ -699,6 +700,26 @@ size = 0xCC
     [[block.property.field]]
     name = "valid"
     shift = 24
+    bits = 1
+  [[block.property]]
+  name = "dbg_ctrl"
+  offset = 0x48
+  width = 32
+  dir = "w"
+    [[block.property.field]]
+    name = "bmp_en"
+    shift = 0
+    bits = 1
+  [[block.property]]
+  name = "watch_ctrl"
+  offset = 0x80
+  width = 32
+  dir = "w"
+  count = 2
+  stride = 0x20
+    [[block.property.field]]
+    name = "en"
+    shift = 0
     bits = 1
   [[block.property]]
   name = "drv_cmp"
@@ -1169,8 +1190,10 @@ size = 0x4000
 #  - slot_enable (+1, :203 write: b0 the slot answers while b7 is 0, b7 set writes the bus ID instead; :255 read b0).
 #  - handshake_out (+2, :209 write: b0 reset, b1 data seen, b2 abort seen, b4 data valid with b5 more, b7 back to idle; :257 read: b7 freeze,
 #    b6 trigger, b5:4 the state). handshake_in (+3, :261 read): the slot's status byte, the firmware's CMD_IF_STATUSBYTE.
-#  - command_start .. status_end (+4 .. +9, :263-273 read): the buffers' bounds over 8 (command_if_pkg.vhd:33-41). irq_mask_set (+4, :243) and
-#    irq_mask_clear (+5, :245) are the writes of +4 and +5.
+#  - command_end .. status_end (+5 .. +9, :265-273 read): the buffers' bounds over 8 (command_if_pkg.vhd:34-41). irq_mask_set (+4, :243) and
+#    irq_mask_clear (+5, :245) are the writes of +4 and +5. The read of +4, command_start (:263-264), is not here: it answers the constant 0 (the
+#    command buffer's address, command_if_pkg.vhd:33), which no check can tell from an undecoded byte (MultiCore T239.3 P1-7); uci/command_intf.cc
+#    takes the command buffer at the RAM base instead.
 #  - status_length (+A, :233 write: the status length, its pointer back to the start; :275 read: the status pointer), irq_mask (+B, :241, :285),
 #    response_len_l and _h (+C, +D, :236, :239 write: the response length, its pointer back to the start; :277, :279 read: the response pointer),
 #    command_len_l and _h (+E, +F, :281, :283 read: the length of the command).
@@ -1209,11 +1232,6 @@ size = 0x1000
   [[block.property]]
   name = "handshake_in"
   offset = 0x03
-  width = 8
-  dir = "r"
-  [[block.property]]
-  name = "command_start"
-  offset = 0x04
   width = 8
   dir = "r"
   [[block.property]]
@@ -1407,6 +1425,22 @@ size = 0x1
   offset = 0x0
   width = 8
   dir = "rw"
+
+# 0x10100403 (page 2, read: ultimate_sys.vhd:1348): CART_DETECT, the port's GAME and EXROM pins in bits 1:0 (slot_pins(1 downto 0)), both 1 = nothing
+# in the port. trx64u reads it (base/trx64u_ops.cc, the trex_crt sub-app): base 4.0 has no api->c64 cart_detect (MultiCore T239.3 P2-6). The block
+# has the name and the span of MultiCore's host.toml (u64_sys, 0x401-0x403) and only the property trx64u reads; power (0x401) and RESTORE (0x402)
+# stay the base's.
+[[block]]
+name = "u64_sys"
+module = "ultimate_sys"
+owner = "core"
+address = 0x10100401
+size = 0x3
+  [[block.property]]
+  name = "cart_detect"
+  offset = 0x2
+  width = 8
+  dir = "r"
 
 # 0x10100500: the mixer's gains (ultimate_sys.vhd:1257-1274, a write decode of its own at address bits 23:8 = 0x1005 outside the regions; writes only,
 # no read). A right and a left byte per source: 0x00-0x03 the two UltiSIDs (sid_gains to the SID mixer, top.v:1382), 0x04-0x07 the two SID sockets

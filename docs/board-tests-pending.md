@@ -191,6 +191,18 @@ die Datei an, die die folgenden brauchen**, nicht mehr T66-FILES.
 | T66-TRX64 | Eine `.c64re`, die **TRX64** geschrieben hat (aus der TRX64-Sitzung), auf den Stick und laden. Vorher muss Timewarp gelaufen sein. | Grober Ladeweg: Maschine uebernimmt CPU, CIAs, VIC-Register, Farb-RAM und RAM; Konsole sagt "coarse load (no trx64Hw node): ..." und was nicht zurueckkommt (Rasterposition, Pixel-Pipeline, SID, Laufwerk). Ohne laufenden Ring: "No frame of this machine to build on: let Timewarp run first". Fremde Maschine: "The file is for machine ..., not c64-pal". | C+A | 15 min |
 | T66-REFUSE | REU einschalten, dann Laden und Speichern versuchen (Menue und REST). Danach REU aus. | Ueberall die A08-Absage, nichts wird geschrieben, Maschine unveraendert. | C | 5 min |
 
+## 1c. U24: C64RE steuert trx64u (braucht eine trx64u-`.cor` mit U24 und SDK 0.6.1)
+
+| ID | Was | Erwartung | Wer | Zeit |
+|---|---|---|---|---|
+| U24-SELECT | In C64RE `runtime_backend list`, dann `probe` ohne Token, dann `select` mit dem Token (`POST /v1/ui/grant`). | `list` findet das Board, `probe` ohne Token meldet, dass es einen will, `select` mit Token waehlt "monitor". | C+A | 5 min |
+| U24-BASIC | `PRINT 1+1` in BASIC tippen lassen; PRG hochladen und starten; `load_prg` hochladen. | `2` auf dem Schirm; das PRG laeuft; nach `load_prg` steht READY, nichts gestartet. | C+A | 10 min |
+| U24-MEDIA | EasyFlash-CRT hochladen und starten; D64 hochladen, mounten, `LOAD"$",8`. | CRT startet; Verzeichnis erscheint. | C+A | 10 min |
+| U24-INPUT | In einem Spiel Joystick Port 2 per C64RE; ein Bild aus dem Video-Stream. | Figur bewegt sich; Screenshot zeigt den Schirm. | C+A | 10 min |
+| U24-MACHINE | Reset, Reboot, Power off aus C64RE. | Laufen ohne Rueckfrage am Schirm (Token = Zustimmung, D4); `POST /v1/ops/...` fragt weiter. | C+A | 5 min |
+| U24-MON | Monitor-Verbindung mit Token: Checkpoint setzen und zurueckspringen; dann ohne Token verbinden und dasselbe. | Mit Token geht es; ohne Token Absage mit `t=<token>` im Text. | C+A | 10 min |
+| U24-WASTELAND | Wasteland-CRT: im Intro SPACE, auf dem Titel S und R, alles per C64RE. | Ein neuer Spielstand wird angelegt. | C+A | 10 min |
+
 ## 2. Echte Carts am Port (T16 Abschlusssession, T57 B1-B10)
 
 Skript: `tests/cart/t16_session.sh plan | all --write | run --cart X --stages full --write`, Doku T16-board-session.md ("Final session").

@@ -1,6 +1,6 @@
-/* Moved from TREX/1541ultimate 0103c585, apps/trxmon/src/ring.c (TRX64-Ultimate U20 A2). */
+/* Moved from TREX/1541ultimate 0103c585, apps/trxmon/src/ring.c (TRX64-Ultimate U20 A2); named trxmon_ring.c since trx64u links it into the app (base 4.0, MultiCore T239.3 D58: an object is named after its source's stem, and ring, rpc and ui are taken). */
 /*
- * ring.c — the frame ring as the monitor's timeline (see ring.h).
+ * trxmon_ring.c — the frame ring as the monitor's timeline (see ring.h).
  *
  * Cycles: the firmware gives each entry its ring cycle count (phi2 cycles
  * since the ring started, kept on the debug block's CYCLES across cuts) and

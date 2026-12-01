@@ -1,6 +1,8 @@
 // The ring library's helpers over the base (ringsys.h).
 #include "ringsys.h"
 #include "libfmt.h"
+#include "libslot.h"
+#include "libslots.h"
 
 void *r_calloc(uint32_t n, uint32_t size)
 {
@@ -179,7 +181,7 @@ void r_log(const char *fmt, ...)
     if (n && line[n - 1] == '\n') {
         line[n - 1] = 0;
     }
-    g_api->log(line);
+    g_ring_api->log(line);
 }
 
 static int lower(int c)
@@ -245,16 +247,16 @@ void r_copy(char *out, int outlen, const char *s, size_t n)
 }
 
 // ---- the registers ---------------------------------------------------------------------------------------------------------------------------------
-uint8_t trx_io_caps(void)
+uint8_t ring_io_caps(void)
 {
     return HW_RD(ident_caps);
 }
 
-bool trx_io_slim(void)
+bool ring_io_slim(void)
 {
     static int slim = -1;                           // not looked yet
-    if (slim < 0 && g_api->io) {
-        slim = (trx_io_caps() & DRV_ident_caps_video_MASK) &&
+    if (slim < 0 && g_ring_api->io) {
+        slim = (ring_io_caps() & DRV_ident_caps_video_MASK) &&
                ((HW_RD(trx_text_ctrl) & DRV_trx_text_ctrl_version_MASK) >> DRV_trx_text_ctrl_version_SHIFT) >= 2;
     }
     return slim > 0;
@@ -263,27 +265,27 @@ bool trx_io_slim(void)
 // ---- the C64 machine's registers -------------------------------------------------------------------------------------------------------------------------
 uint8_t io_cart_rd(uint32_t off)
 {
-    const SvcIo *io = g_api->io;
+    const SvcIo *io = g_ring_api->io;
     return io ? io->cart_rd(off) : 0;
 }
 
 void io_cart_wr(uint32_t off, uint8_t v)
 {
-    if (const SvcIo *io = g_api->io) {
+    if (const SvcIo *io = g_ring_api->io) {
         io->cart_wr(off, v);
     }
 }
 
 void io_stop(bool on)
 {
-    if (const SvcIo *io = g_api->io) {
+    if (const SvcIo *io = g_ring_api->io) {
         io->stop(on);
     }
 }
 
 void io_memonly(bool on)
 {
-    if (const SvcIo *io = g_api->io) {
+    if (const SvcIo *io = g_ring_api->io) {
         io->ram_memonly(on);
     }
 }
@@ -291,30 +293,24 @@ void io_memonly(bool on)
 // ---- time ------------------------------------------------------------------------------------------------------------------------------------------------
 uint16_t r_ms_timer(void)
 {
-    const SvcSys *s = g_api->sys;
+    const SvcSys *s = g_ring_api->sys;
     return SVC_HAS(SvcSys, s, ms_timer) ? s->ms_timer() : uint16_t(s->ms());
 }
 
 // ---- the exports of the shared libraries -----------------------------------------------------------------------------------------------------------------
-static const char *const rx_name[RX_COUNT] = { "c64cart", "cbm1541", "uci" };
-static const void *rx_table[RX_COUNT];
-static uint32_t rx_size[RX_COUNT];
+// The TOML B's [[library]] ring needs c64cart, cbm1541 and uci (base 4.0, MultiCore T239.3 D31, D58): their slots are there when this file compiles, and
+// a table function answers null on a core without the table.
+static const unsigned rx_slot[RX_COUNT] = { LIBSLOT_c64cart, LIBSLOT_cbm1541, LIBSLOT_uci };
+static_assert(LIBSLOT_c64cart_MAJOR == 1 && LIBSLOT_cbm1541_MAJOR == 1 && LIBSLOT_uci_MAJOR == 1, "r_export reads every export at major 1");
 
 const void *r_export(RExportId id, uint32_t off, uint32_t len)
 {
     if (unsigned(id) >= unsigned(RX_COUNT)) {
         return 0;
     }
-    if (!rx_table[id] && g_api->lib) {
-        uint32_t size = 0;
-        const void *t = g_api->lib->find(rx_name[id], U2A3_VERSION(1, 0), &size);
-        if (t && size >= sizeof(uint32_t)) {
-            rx_size[id] = size;
-            rx_table[id] = t;
-        }
-    }
-    const uint8_t *t = (const uint8_t *)rx_table[id];
-    if (!t || rx_size[id] < off + len) {
+    uint32_t size = 0;
+    const uint8_t *t = (const uint8_t *)lib_slot(rx_slot[id], &size);
+    if (!t || size < off + len) {
         return 0;
     }
     uintptr_t member = 0;                           // a function pointer in every table this library uses
@@ -326,7 +322,7 @@ const void *r_export(RExportId id, uint32_t off, uint32_t len)
 bool rf_open(RFile *f, const char *path)
 {
     f->pos = 0;
-    f->h = g_api->fs ? g_api->fs->open(path, false) : 0;
+    f->h = g_ring_api->fs ? g_ring_api->fs->open(path, false) : 0;
     return f->h != 0;
 }
 
@@ -335,12 +331,12 @@ bool rf_create(RFile *f, const char *path)
 {
     f->pos = 0;
     f->h = 0;
-    if (!g_api->fs || !g_api->fs->save(path, "", 0)) {
+    if (!g_ring_api->fs || !g_ring_api->fs->save(path, "", 0)) {
         return false;
     }
-    f->h = g_api->fs->open(path, true);
-    if (f->h && !g_api->fs->writable(f->h)) {
-        g_api->fs->close(f->h);
+    f->h = g_ring_api->fs->open(path, true);
+    if (f->h && !g_ring_api->fs->writable(f->h)) {
+        g_ring_api->fs->close(f->h);
         f->h = 0;
     }
     return f->h != 0;
@@ -351,7 +347,7 @@ bool rf_read(RFile *f, void *buf, uint32_t len)
     if (!len) {
         return true;
     }
-    if (!g_api->fs->read(f->h, f->pos, buf, len)) {
+    if (!g_ring_api->fs->read(f->h, f->pos, buf, len)) {
         return false;
     }
     f->pos += len;
@@ -363,7 +359,7 @@ bool rf_write(RFile *f, const void *buf, uint32_t len)
     if (!len) {
         return true;
     }
-    if (!g_api->fs->write(f->h, f->pos, buf, len)) {
+    if (!g_ring_api->fs->write(f->h, f->pos, buf, len)) {
         return false;
     }
     f->pos += len;
@@ -372,25 +368,25 @@ bool rf_write(RFile *f, const void *buf, uint32_t len)
 
 uint64_t rf_size(RFile *f)
 {
-    return g_api->fs->fsize(f->h);
+    return g_ring_api->fs->fsize(f->h);
 }
 
 void rf_close(RFile *f)
 {
     if (f->h) {
-        g_api->fs->close(f->h);
+        g_ring_api->fs->close(f->h);
         f->h = 0;
     }
 }
 
 bool rf_remove(const char *path)
 {
-    return g_api->fs && g_api->fs->remove(path);
+    return g_ring_api->fs && g_ring_api->fs->remove(path);
 }
 
 bool rf_exists(const char *path)
 {
     uint64_t size;
     bool dir;
-    return g_api->fs && g_api->fs->stat(path, &size, &dir) && !dir;
+    return g_ring_api->fs && g_ring_api->fs->stat(path, &size, &dir) && !dir;
 }

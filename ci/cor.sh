@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Stage `cor`: the large core of this commit's CI package, trx64u.cor (U18): the package's c64_basic.bit, the pinned TRX64 SDK from
-# our registry (software/trx64u/sdk.pin, fetch_sdk.sh --download) and our libraries, TOMLs, icon and files (software/trx64u/pack_cor.sh:
+# MultiCore's release in the builds repository (software/trx64u/sdk.pin, fetch_sdk.sh --release) and our libraries, TOMLs, icon and files (software/trx64u/pack_cor.sh:
 # the app linked from the SDK with c64_basic's TOML A and our TOML B, the SDK's symbol check, the heap of word 0 checked against the
 # image) make trx64u_<commit8>.cor. It goes into the same package version (<branch>-<commit8> and <branch>-latest of trx64-ultimate)
 # with its SHA256SUMS extended. Runs in u64-build-env:ci after `package`, on every branch that has software/trx64u; on any other it
@@ -47,7 +47,7 @@ done < "$W/in/files.txt"
 echo "inputs match the manifest ($(cut -d' ' -f1 "$W/in/files.txt" | tr '\n' ' '))"
 
 echo "=== SDK"
-GITEA_URL="$GITHUB_SERVER_URL" sh "$T/fetch_sdk.sh" --download
+sh "$T/fetch_sdk.sh" --release
 
 echo "=== trx64u.cor"
 sh "$T/pack_cor.sh" --bit "$W/in/c64_basic.bit" --bit-commit "$sha8" --version "$ver" --out "$W/pub/trx64u_$sha8.cor"

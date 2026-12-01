@@ -5,8 +5,8 @@
     python3 twfont.py <designs/c64_basic/mem/ovl_font8.mem> <twfont.h>
 
 ovl_font8.mem holds 128 characters of 8 rows in ASCII order, one hex byte per line, bit 7 the left pixel: the font of Gideon's
-character generator (char_generator_rom_pkg.vhd, GPL-3), written by tools/font2mem.py (PROVENANCE.md). The ring library's
-Makefile runs this; the file is written only when its text changes.
+character generator (char_generator_rom_pkg.vhd, GPL-3), written by tools/font2mem.py (PROVENANCE.md). pack_cor.sh runs this
+for the ring library (linked into the app: base 4.0) and keeps the file only when its text changes.
 """
 import os
 import sys

@@ -1,6 +1,6 @@
 // The export "uci" (major 1) of trx64u's UCI library (trxuci_exports.cc): the Ultimate Command Interface at $DF1C-$DF1F. The library is linked into trx64u's app
-// (../app/toml_b.toml, library "uci"; its bind entry uci_bind adds the export); trx64u's libraries find the table with SvcLib::find("uci", U2A3_VERSION(1, 0),
-// &size) (base/lib_trx64u.cc x_table, ring/ringsys.cc). Not a member of LibApi.
+// (../app/toml_b.toml, library "uci"; its `exports` names the table function uci_table); trx64u's libraries reach the table at its slot of the app's link,
+// lib_slot(LIBSLOT_uci, &size) (libslot.h; base/lib_trx64u.cc x_table, ring/ringsys.cc). Not a member of LibApi.
 //
 // The slot registers are the block "cmd_if" of c64_basic's TOML A (slot_base, slot_enable; trxuci_slot.cc). The base library sets the slot from the menu's
 // setting (base/trx64u_ops.cc), the ring library for a .c64re (set_slot_enable, set_slot_base 0x47), both through this table.
@@ -58,7 +58,7 @@ typedef struct UciApi {
     // Starts the command interface once, with the machine's side (`hooks`). Null hooks, or a second call while the first table is in use, do nothing; the
     // interface itself starts at the first call only, and not at all when the bitstream lacks it (uci_start: the ITU's capability bits CAPAB_COMMAND_INTF and
     // CAPAB_CARTRIDGE). When the image that gave the table goes (an unload, a failed load), this library stops calling through it and a later start gives a
-    // new one; memory_file is copied. Call it from the core's start hook (core_hooks.h), never from lib_register. Task: lock.
+    // new one; memory_file is copied. Call it from the core's start hook (core_hooks.h), never from a library's entry (TOML B `register`). Task: lock.
     void (*start)(const UciHooks *hooks);
     // The slot of the interface: whether it answers at $DF1C (SLOT_ENABLE, 0 or 1) and the base address it answers at (SLOT_BASE; 0x47 is $DF1C). slot_enable
     // reads the register; set_slot_enable and set_slot_base write it. The rule of this export (trxuci_slot.cc uci_slot_present): the writes are ignored and

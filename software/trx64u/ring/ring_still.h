@@ -1,8 +1,7 @@
 // The picture under the base's Timewarp page as the ring library exports it (U18 T-3; MultiCore T256 D11, Alex's answer A): the export "ringstill", major 1
 // (twstill.cc, lib_ring.cc). The ring library owns that picture: a surface with the frame the machine drew last and Timewarp's bar, shown as the overlay's
-// still. When the page comes and goes is the core hook menu_video of the trx64u library (lib_trx64u.cc), which reads this table with
-// api->lib->find(RING_STILL_EXPORT, U2A3_VERSION(RING_STILL_MAJOR, 0), &size) and calls a member only when both that size and the table's own `size` cover
-// it and it is set. `size` first, members only appended within the major. C and C++.
+// still. When the page comes and goes is the core hook menu_video of the trx64u library (lib_trx64u.cc), which reads this table at its slot of the app's
+// link, lib_slot(LIBSLOT_ringstill, &size) (libslot.h), and calls a member only when that size covers it and it is set. `size` first, members only appended within the major. C and C++.
 #ifndef RING_STILL_H
 #define RING_STILL_H
 

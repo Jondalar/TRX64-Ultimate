@@ -1,6 +1,6 @@
-/* Moved from TREX/1541ultimate 0103c585, apps/trxmon/src/ui.c (TRX64-Ultimate U20 A2). */
+/* Moved from TREX/1541ultimate 0103c585, apps/trxmon/src/ui.c (TRX64-Ultimate U20 A2); named trxmon_ui.c since trx64u links it into the app (base 4.0, MultiCore T239.3 D58: an object is named after its source's stem, and ring, rpc and ui are taken). */
 /*
- * ui.c — the monitor screen's model, see ui.h. Layout and keys: T21-monitor.md §8.2, §8.3.
+ * trxmon_ui.c — the monitor screen's model, see ui.h. Layout and keys: T21-monitor.md §8.2, §8.3.
  */
 #include "ui.h"
 

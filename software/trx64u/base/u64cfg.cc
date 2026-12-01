@@ -6,7 +6,7 @@
 // What is different: the values come from this application's settings (menu.toml groups video, audio, sid, input, expert) instead of a ConfigStore, and
 // the system mode goes to the host's picture layer (board.video_set_system, which applies it through app/video/videomode.cc's video_apply).
 // U18: built as the trx64u library against the TRX64 SDK (base 3.3). The settings are read and written through the settings
-// group (setting.cc), the SID chips through the C64's memory window (api->c64), the keys, the SID sockets' supply, the video PLL, the picture layer, the
+// group (setting.cc), the SID chips through the C64's memory window (io->ram_read, ram_write), the keys, the SID sockets' supply, the video PLL, the picture layer, the
 // case LEDs and the ESP32 through the 3.3 groups io and board (g_api->io, board); every register through the driver table: the C64's I/O page, the U64
 // page, the speaker, reSID8, the mixer's and the speaker's gains, both palettes (core blocks of the TOML A since Alex's split, U18 §5 2026-11-24) and the
 // cartridge port's page. lib_trx64u.cc lists the operations and states of this file with their names and arguments.
@@ -589,7 +589,7 @@ int u64cfg_sid_map(uint8_t *data)
 // Run once at the start, as FW runs it in U64Config's constructor, on the machine let out of reset and stopped, over the DMA window. Types as sid_type_names:
 // 1 6581, 2 8580, 3 FPGASID, 4 SwinSID, 5 ARMSID, 6 ARM2SID, 8 FPGASID Dukestah, 9 PDsid, 10 SIDKick, 11 SIDKick Pico. A found FPGASID is set up from its settings
 // as SidDeviceFpgaSid does (sid_device_fpgasid.cc:126-144, S_effectuate :235); the Dukestah probe follows FW detectDukestahAdapter (u64_config.cc:746).
-// The chips are reached through the C64's memory window (api->c64), one byte per access: register r of socket s is $D400 + $100 * s + r.
+// The chips are reached through the C64's memory window (io->ram_read, ram_write), one byte per access: register r of socket s is $D400 + $100 * s + r.
 static uint8_t sr_rd(int s, uint32_t r) { return c64_peek(0xD400u + 0x100u * (uint32_t)s + r); }
 static void sr_wr(int s, uint32_t r, uint8_t v) { c64_poke(0xD400u + 0x100u * (uint32_t)s + r, v); }
 #define PEEK2() ((void)c64_peek(2))
@@ -1191,7 +1191,7 @@ static bool g_detected;
 // supply of a 6581 is only ever raised for a type 1 (write_sid_sockets) that the read-outs agreed on, and a new one switches its socket off. If the
 // machine does not stop in time nothing is written to a chip and every type stays 0 (FW would have used the stored type; a swapped chip must never
 // keep a 6581's supply). The type is stored after FW's CFG_SID1_TYPE (the settings file), and compared with the one of the last start. Without the
-// C64's memory window (api->c64) no chip can be looked at: the detection waits for a later call.
+// C64's memory window (io->ram_read, ram_write) no chip can be looked at: the detection waits for a later call.
 static void sid_types_detect(void)
 {
     const SvcSettings *set = g_api->settings;

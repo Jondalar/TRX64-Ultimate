@@ -8,7 +8,7 @@
 #include <string.h>
 
 #include "hw.h"
-#include "u2p_app.h"
+#include "../fwabi/u2p_app.h"
 
 /* The firmware's C64 windows on this board (the fork's software/system/iomap.h, u64.h
  * with U2P_IO_BASE 0x10100000) */
