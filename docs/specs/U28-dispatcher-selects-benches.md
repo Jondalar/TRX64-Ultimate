@@ -88,7 +88,15 @@ file (`.mem`, `.bin`, `.json`, `.asm`, …) counts byte for byte; a file its lex
 Runs whenever benches are demanded, also with an empty list: `ci/benches.py list --plan plan.json` → `ci/sims.sh --only <list> --passed
 <file>` → `ci/benches.py passed` writes `sims-passed.json` (what passed here with the plan's keys, plus the proven benches carried with their
 equal keys and the run that ran them) → artifact `sims-passed`, 90 days. GitHub's cache keeps only the bench ROMs (`bench-roms-<hash of
-ci/roms.txt>`, shared with the nightly). The nightly runs every bench (tier 2), each in its copy; no marker cache.
+ci/roms.txt>`, shared with the nightly).
+
+**The nightly is off** (Alex, 2026-12-01: *"die Nightly raus aus dem Automatismus, bis das mal sauber ist alles"*; the workflow is
+disabled in the repository: no schedule, no dispatch). Once he switches it back on, `nightly.yml` is the one run that runs every bench on purpose: `ci/sims.sh -t 2`, all 47, each in its copy, no marker cache
+(before U28 it restored and saved the markers of `ci-cache-sims-c64_basic-*`; red every night, it never saved any). It runs only by its
+schedule on the default branch (02:00 UTC) or when Alex dispatches it (Actions → Nightly); its input `benches` may name a few, e.g. to prove a
+new `ci/sims.deps` line on the sim image. The push trigger for `scratch/nightly/**` (U20: "goes at the switch") is gone. It takes the
+matrix's timeout factor (`CI_SIMS_TMO_PCT: 150`): without it, it ran red every night on timeouts (run 46559767403: dbgsess after 1200 s,
+text_geom after 1800 s).
 
 ### 3.4 `ci/sims.sh`
 
@@ -130,7 +138,19 @@ Proven by running in their copies (D4, §5).
 
 ## 5. Real runs
 
-Filled in by the history below.
+The branch's own diff touches no bench input (CI scripts, workflows, docs; the edits of `ci/sim_iv.sh` and the other bench inputs are
+comment-only, and `ci/sims.deps` is no input), so its M is empty: the dispatches prove the path (dispatcher, API, artifact, an empty list), the
+key and copy rules are proven by `ci/test_benches.py`.
+
+- **Run 46745255955** (dispatch `extra=sims`, 5c5fe79): base 44de3220f84d (merge-base with origin/integration), last green run none ("no run
+  of u28-bench-select on pipeline.yml is green with its sims job run"), M 0 of 47, proven 0, to run 0; job "2 Sims (bits:c64_basic, 0 to
+  run)" green ("no bench to run: … is empty"), artifact `sims-passed` (0 benches) uploaded. No Vivado (work order empty: c64u-3db636b51bf15e4f
+  is released). The run went red in step 12, the emulator: `cor_version` (`ci/lane.sh`) was `<branch>-<sha8>`, 25 bytes for this branch,
+  and ue2emu's `--handover` takes at most 23 ("--handover version: 25 bytes, the field holds 23"); every branch name over 14 characters broke
+  the emulator step. Fixed: the branch part keeps its first 14 characters (main, u27-hetzner, pr-N unchanged). Run 46747091262 (the same
+  commit) cancelled before it started, it would have failed the same way.
+- The nightly proof of every bench in its copy (run 46745262862, dispatched on the branch) was cancelled by Alex after 4 minutes; the copies
+  it logged: reu and steal 189 files / 2.6 MiB, statebus 193 / 2.7 MiB, uci_core 317 / 3.9 MiB, each in 0 s.
 
 ## 6. History
 

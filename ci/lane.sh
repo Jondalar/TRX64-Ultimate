@@ -37,10 +37,12 @@ entry() {   # the one entry of ci/keys.sh (an assignment in the caller: a failur
   printf '%s\n' "$e"
 }
 # the version the .cor carries: a v<x.y.z> tag's x.y.z, else <branch>-<sha8> (as the Gitea stage cor names it)
+# At most 23 bytes: ue2emu's --handover takes no longer version (run 46745255955 on u28-bench-select: "--handover version: 25 bytes, the
+# field holds 23"), so the branch part keeps its first 14 characters.
 cor_version() {
-  local ref; ref="${CI_BRANCH:-${GITHUB_REF_NAME:-}}"
+  local ref slug; ref="${CI_BRANCH:-${GITHUB_REF_NAME:-}}"
   if [ "${CI_REF_TYPE:-${GITHUB_REF_TYPE:-}}" = tag ] && [[ "$ref" =~ ^v([0-9]+\.[0-9]+\.[0-9]+)$ ]]; then echo "${BASH_REMATCH[1]}"
-  else echo "$(branch_slug)-$(git -C "$ROOT" rev-parse --short=8 HEAD)"; fi
+  else slug="$(branch_slug)"; echo "${slug:0:14}-$(git -C "$ROOT" rev-parse --short=8 HEAD)"; fi
 }
 
 case "$lane" in

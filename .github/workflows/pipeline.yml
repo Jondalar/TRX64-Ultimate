@@ -8,7 +8,7 @@ name: Pipeline
 # builds the missing bitstream entry and releases the environment `bitstreams`, where the bitstream job waits without a runner.
 # Pushes of this repository's branches run on `push`; a pull request from a fork runs on `pull_request` (a pull request from a branch of this
 # repository is the push's run). A documentation-only push starts no run. scratch/** branches carry the experiments with workflows of their own
-# (U20 F: scratch/ephemeral-*; the nightly's scratch/nightly/**), not this pipeline.
+# (U20 F: scratch/ephemeral-*), not this pipeline.
 # U27: where the bitstream's Vivado runs is the repository variable VIVADO_HOST (builder or hetzner; the workflow "Vivado: Builder oder Hetzner"
 # sets it); job vivado_server keeps and deletes the Hetzner server (docs/specs/U27-vivado-hetzner-switch.md).
 # Gitea runs .gitea/workflows only while that directory exists (Gitea's Actions read the first directory of WORKFLOW_DIRS that a commit has,
