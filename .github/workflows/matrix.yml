@@ -145,6 +145,8 @@ jobs:
       CI_BRANCH: ${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.number) || github.ref_name }}
       CI_REF_TYPE: ${{ github.ref_type }}
       TIER: ${{ needs.dispatch.outputs.sims_tier }}
+      # ci/sims.sh: the hosted runner's speed varies by a third, so its benches get 1.5 times ci/sims.txt's timeouts
+      CI_SIMS_TMO_PCT: "150"
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683   # v4.2.2
         with:
