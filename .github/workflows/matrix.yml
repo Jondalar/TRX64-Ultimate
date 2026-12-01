@@ -279,6 +279,13 @@ jobs:
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
+      # what the machine did since it booted: package runs and restarts of the runner service (run 46699901713: a shutdown signal mid-build)
+      - name: Server state
+        run: |
+          uptime
+          systemctl list-timers --all --no-pager 2> /dev/null | grep -E 'apt|NEXT' || true
+          for u in $(systemctl list-units --plain --no-legend 'actions.runner.*' | awk '{ print $1 }'); do systemctl show -p Id,ActiveEnterTimestamp,NRestarts "$u"; done
+          grep -h -E '^(Start-Date|Commandline|Requested-By|End-Date)' /var/log/apt/history.log 2> /dev/null | tail -20 || true
       # the environment check: when ci/ephemeral/parity.txt names a commit and its entry (one the builder has published), that tree is built
       # first and compared with the builder's release (ci/ephemeral/vivado_build.sh --parity); its verdict does not stop this commit's build
       - name: Parity build (ci/ephemeral/parity.txt)

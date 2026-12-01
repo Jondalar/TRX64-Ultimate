@@ -46,6 +46,13 @@ systemctl disable --now ssh.service ssh.socket > /dev/null 2>&1 || true
 
 # unattended-upgrades may hold the dpkg lock at the first boot: apt waits for it instead of failing
 echo 'DPkg::Lock::Timeout "600";' > /etc/apt/apt.conf.d/90-gh-ephemeral
+# no package upgrades while this short-lived machine runs builds (the snapshot is renewed by ci/ephemeral/snapshot.sh), and no service
+# restarts by needrestart: run 46699901713's runner service got a shutdown signal 8.5 min after boot, in the middle of place_design
+systemctl disable --now apt-daily.timer apt-daily-upgrade.timer > /dev/null 2>&1 || true
+systemctl stop apt-daily.service apt-daily-upgrade.service unattended-upgrades.service > /dev/null 2>&1 || true
+dpkg --configure -a > /dev/null 2>&1 || true
+mkdir -p /etc/needrestart/conf.d
+echo "\$nrconf{restart} = 'l';" > /etc/needrestart/conf.d/90-gh-vivado.conf
 
 useradd --create-home --shell /bin/bash runner
 if getent group docker > /dev/null; then usermod -aG docker runner; fi

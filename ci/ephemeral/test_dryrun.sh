@@ -375,6 +375,8 @@ t_mint() {
   grep -F -q "::add-mask::ghs_FAKEINSTALLATIONTOKENdryrunonly0123" "$o"
 }
 
+t_noupgrade() { grep -F -q 'systemctl disable --now apt-daily.timer apt-daily-upgrade.timer' "$1/user-data-runner.sh" &&
+  grep -F -q "nrconf{restart} = 'l';" "$1/user-data-runner.sh"; }
 # the live Vivado log (vivado_follow.py): a writer plays a Vivado log into two designs' files, slowly; the follower prints the progress lines
 # at once (the first is there while the writer still sleeps), leaves the rest out, prefixes the design, prints a last line without newline,
 # and ends by itself when the writer is gone, also when it is killed
@@ -491,6 +493,7 @@ U27_CHECKS=(
   "App token in vivado_server.py: minted once, kept, minted again after 45 min, only masked|t_mint"
   "App token: a longer form with dots and dashes passes; a quote, a backslash or a blank is refused|t_tokform"
   "registration token: a longer form goes into the user data; an apostrophe, a quote, a backslash or a blank is refused|t_regform"
+  "user data: no package upgrades, no service restarts while the server lives|t_noupgrade"
   "live Vivado log: the progress lines at once, the rest left out, the design in front, a last line without newline; ends with the writer|t_follow"
   "live Vivado log: ends by itself when the writer is killed|t_follow_killed"
   "parity: the same entry passes, 8 bytes of c64_basic may differ; 9 bytes, ddr2_test, WNS, LUTs, key, a missing bitstream fail|t_parity"
@@ -544,6 +547,7 @@ mutant "the App's key in the log" apptoken.sh '  rm -f "$EPH_TMP/app.pem"' '  ca
 mutant "any token form taken" apptoken.sh '  case "$tok" in *[!!-~]*' '  case "$tok" in NONE' t_tokform
 # shellcheck disable=SC2016
 mutant "any registration token form taken" ghrunner.sh '  case "$1" in *[!!-~]*' '  case "$1" in NONE' t_regform
+mutant "upgrades left on" user-data-runner.sh 'systemctl disable --now apt-daily.timer apt-daily-upgrade.timer' 'true' t_noupgrade
 mutant "the follower leaves out ERROR" vivado_follow.py '  | (?:ERROR|CRITICAL\ WARNING):.*' '  | CRITICAL\ WARNING:.*' t_follow
 mutant "the follower buffers its output" vivado_follow.py '            sys.stdout.flush()' '            pass' t_follow
 mutant "the follower never ends" vivado_follow.py '    while alive(a.pid):' '    while True:' t_follow_killed

@@ -220,3 +220,9 @@ limit of the project is 8: two CCX23 (TRX64-Ultimate and Kawari) fit; F-b's serv
   takes it; no RTL changed here). At 16:05:32 the server was busy (kept), at 17:05:49 idle: deleted, runner registration 25 removed,
   "2 started hours at EUR 0.1378 = EUR 0.2756 net"; the repository lists no runner. `parity.txt` removed after the run (the tool stays:
   without the file nothing happens); `hz_vivado` gets 150 min (a parity build and this design's own build took 70).
+- 2026-12-01: d39685f (the TRX64U-FW session's 5b39924 cherry-picked: a failed placement is a failed pass in c64_basic's build.tcl), key
+  `c64u-3db636b51bf15e4f`. Run 46699901713: no server left, a new one (178535744, CCX23, 17:10:58 UTC, running after 27 s, runner online
+  after 50 s more); `hz_vivado` was cut at 17:19:28, inside `place_design`: "The runner has received a shutdown signal" (the service was
+  stopped; the runner was online again a minute later). Not measured yet what stopped it (no shell on the server). Now: the user data
+  switches off apt's daily timers and unattended-upgrades and sets needrestart to list only; `hz_vivado` prints the server's state first
+  (uptime, apt timers, the runner service's start time and restarts, apt's history), so the next run shows what ran.
