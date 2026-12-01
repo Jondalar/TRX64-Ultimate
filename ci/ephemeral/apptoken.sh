@@ -22,7 +22,7 @@ source "$HERE/common.sh"
 
 GH_API=${GITHUB_API_URL:-https://api.github.com}
 GH_HEADERS=("Accept: application/vnd.github+json" "X-GitHub-Api-Version: 2022-11-28")
-FAKE_TOKEN=ghs_FAKEINSTALLATIONTOKENdryrunonly0123
+FAKE_TOKEN=${EPH_FAKE_APP_TOKEN:-ghs_FAKEINSTALLATIONTOKENdryrunonly0123}   # the dry run's token (a test sets another form)
 
 b64url() { openssl base64 -A | tr '+/' '-_' | tr -d '='; }
 
@@ -74,8 +74,11 @@ main() {
   [ "$st" = 201 ] || die "installation token ($(jq -c . "$body")): HTTP $st $(eph_err "$out")"
   tok=$(jq -r '.token // empty' "$out")
   if in_actions && [ -n "$tok" ]; then echo "::add-mask::$tok"; fi
-  [[ "$tok" =~ ^[A-Za-z0-9_]{20,}$ ]] || die "the answer holds no installation token"
-  note "installation $id: token for $(jq -r '[.repositories[]?.full_name] | join(", ")' "$out"), permissions $(jq -c '.permissions // {}' "$out"), until $(jq -r '.expires_at' "$out")"
+  # GitHub does not promise the token's form (it has grown before); what counts here: one line of printable ASCII without the quote and the
+  # backslash that would break the curl config (ci/ephemeral/common.sh) and the step output
+  [ -n "$tok" ] || die "the answer holds no installation token"
+  case "$tok" in *[!!-~]* | *'"'* | *\\* | *"'"*) die "the installation token (${#tok} characters) holds a character this script cannot pass on" ;; esac
+  note "installation $id: a token of ${#tok} characters for $(jq -r '[.repositories[]?.full_name] | join(", ")' "$out"), permissions $(jq -c '.permissions // {}' "$out"), until $(jq -r '.expires_at' "$out")"
   if [ -n "$EPH_OUTPUTS" ]; then printf 'token=%s\n' "$tok" >> "$EPH_OUTPUTS"; fi
   if [ "$print" = 1 ]; then printf '%s\n' "$tok"; fi
   rm -f "$out"
