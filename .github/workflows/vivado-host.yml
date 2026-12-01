@@ -1,0 +1,71 @@
+name: "Vivado: Builder oder Hetzner"
+run-name: "Vivado → ${{ inputs.host }}"
+
+# U27 D1 (docs/specs/U27-vivado-hetzner-switch.md): the switch, by hand, in the Actions tab ("Vivado: Builder oder Hetzner" → Run workflow →
+# builder or hetzner). It writes the repository variable VIVADO_HOST, which the dispatcher of every pipeline run reads (matrix.yml): builder =
+# our builder builds the bitstream (the default, also when the variable is not set), hetzner = a rented Hetzner Cloud server builds it
+# (ci/ephemeral/vivado_server.py). The run after the switch is the first to use it; a run that is already going keeps its host.
+# Token: an installation token of the GitHub App (EPH_APP_ID, EPH_APP_KEY) on this repository; the App needs the repository permission
+# "Variables: Read and write". GitHub offers workflow_dispatch only for workflows on the default branch: before this file is on main the
+# variable is set by hand (Settings → Secrets and variables → Actions → Variables, or `gh variable set VIVADO_HOST`).
+on:
+  workflow_dispatch:
+    inputs:
+      host:
+        description: 'Wo Vivado den Bitstream baut: builder = unser Rechner, hetzner = gemieteter Server (ca. EUR 0.14 je angefangene Stunde)'
+        type: choice
+        options:
+          - builder
+          - hetzner
+        default: builder
+
+permissions:
+  contents: read
+
+concurrency:
+  group: vivado-host
+  cancel-in-progress: false
+
+jobs:
+  switch:
+    name: "Vivado → ${{ inputs.host }}"
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683   # v4.2.2
+        with:
+          persist-credentials: false
+      - name: App token (this repository; ci/ephemeral/apptoken.sh)
+        id: app
+        env:
+          EPH_APP_ID: ${{ vars.EPH_APP_ID }}
+          EPH_APP_KEY: ${{ secrets.EPH_APP_KEY }}
+        # no permission named: GitHub's token request has none for variables; the token gets the installation's own, on this repository only
+        run: ci/ephemeral/apptoken.sh --repo "$GITHUB_REPOSITORY" --outputs "$GITHUB_OUTPUT"
+      - name: Set VIVADO_HOST
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          HOST: ${{ inputs.host }}
+          BEFORE: ${{ vars.VIVADO_HOST }}
+        run: |
+          set -euo pipefail
+          case "$HOST" in builder | hetzner) ;; *) echo "::error::host '$HOST' is neither builder nor hetzner"; exit 1 ;; esac
+          api="repos/$GITHUB_REPOSITORY/actions/variables"
+          hint="the GitHub App of EPH_APP_ID needs the repository permission 'Variables: Read and write' (its settings, then accept it for the installation)"
+          if gh api "$api/VIVADO_HOST" --silent 2> /dev/null; then
+            gh api -X PATCH "$api/VIVADO_HOST" -f name=VIVADO_HOST -f value="$HOST" --silent || { echo "::error::$hint"; exit 1; }
+          else
+            gh api -X POST "$api" -f name=VIVADO_HOST -f value="$HOST" --silent || { echo "::error::$hint"; exit 1; }
+          fi
+          now=$(gh api "$api/VIVADO_HOST" --jq .value)
+          [ "$now" = "$HOST" ] || { echo "::error::VIVADO_HOST reads '$now' after the write"; exit 1; }
+          if [ "$HOST" = hetzner ]; then what="ein gemieteter Hetzner-Server (er bleibt bis Minute 55 seiner bezahlten Stunde und wird dann gelöscht)"
+          else what="unser Builder"; fi
+          {
+            echo "## Vivado → $HOST"
+            echo
+            echo "Vorher: ${BEFORE:-builder (nicht gesetzt)}. Ab dem nächsten Pipeline-Lauf baut $what den Bitstream."
+            echo
+            echo "Zurück: Actions → Vivado: Builder oder Hetzner → Run workflow."
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "VIVADO_HOST: ${BEFORE:-unset} -> $HOST"

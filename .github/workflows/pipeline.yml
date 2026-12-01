@@ -9,6 +9,8 @@ name: Pipeline
 # Pushes of this repository's branches run on `push`; a pull request from a fork runs on `pull_request` (a pull request from a branch of this
 # repository is the push's run). A documentation-only push starts no run. scratch/** branches carry the experiments with workflows of their own
 # (U20 F: scratch/ephemeral-*; the nightly's scratch/nightly/**), not this pipeline.
+# U27: where the bitstream's Vivado runs is the repository variable VIVADO_HOST (builder or hetzner; the workflow "Vivado: Builder oder Hetzner"
+# sets it); job vivado_server keeps and deletes the Hetzner server (docs/specs/U27-vivado-hetzner-switch.md).
 # Gitea runs .gitea/workflows only while that directory exists (Gitea's Actions read the first directory of WORKFLOW_DIRS that a commit has,
 # .gitea/workflows before .github/workflows): this file runs on GitHub alone.
 on:
@@ -49,6 +51,9 @@ jobs:
     # a pull request from a branch of this repository is the push's run; a fork's pull request runs here
     if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository }}
     uses: ./.github/workflows/matrix.yml
+    secrets:
+      HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
+      EPH_APP_KEY: ${{ secrets.EPH_APP_KEY }}
 
   # The pre-release of a push to main or a v* tag (U20 D10, D12, D22): trx64u.cor, trex_crt.u2a and their manifest.json under
   # <prefix><branch>-<sha8> in the builds repository; MultiCore's runners take the two files from there (base 4.0: the online search is linked into the app). The environment `builds` lets only those refs in; the job runs the commit's own scripts with the token
@@ -90,6 +95,37 @@ jobs:
           CI_STAGE: ${{ env.CI_TEMP }}/prerelease-stage
           BUILDS_TOKEN: ${{ secrets.BUILDS_TOKEN }}
         run: ci/prerelease.sh
+
+  # U27 D2 (docs/specs/U27-vivado-hetzner-switch.md): the keeper of the repository's Vivado server on Hetzner. It holds the server this run took
+  # (and any whose holder run is over) until minute 55 of its paid hour, then deletes it when it is idle; a busy one stays until the next minute
+  # 55. Beside the matrix, not in it, so Result and the pre-release never wait for it; it ends early when a newer run of the same ref waits in the
+  # concurrency queue and this run's Result is done (the newer run's keeper adopts the server). Every run but a fork's (no secrets there) has
+  # one, so a server is never without a keeper while runs come; the hourly sweep (vivado-sweep.yml) and the server's power-off cap are the net.
+  vivado_server:
+    name: "Vivado server (Hetzner): kept to minute 55 of its paid hour, then deleted"
+    if: ${{ always() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683   # v4.2.2
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Keep, then delete
+        env:
+          HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
+          # the App's key: vivado_server.py mints an installation token (runner registrations) when it needs one, again after 45 min
+          EPH_APP_ID: ${{ vars.EPH_APP_ID }}
+          EPH_APP_KEY: ${{ secrets.EPH_APP_KEY }}
+          GH_READ_TOKEN: ${{ github.token }}
+          VIVADO_HOST_VAR: ${{ vars.VIVADO_HOST }}
+          REF: ${{ github.head_ref || github.ref_name }}
+        run: |
+          python3 -I ci/ephemeral/vivado_server.py keep --repo "$GITHUB_REPOSITORY" --run "$GITHUB_RUN_ID" --attempt "$GITHUB_RUN_ATTEMPT" \
+            --ref "$REF" --host "$VIVADO_HOST_VAR" --event "$GITHUB_EVENT_NAME" --workflow pipeline.yml
 
   summary:
     name: Result

@@ -7,11 +7,21 @@ run-name: "matrix @${{ github.event.pull_request.head.sha || github.sha }}"
 # 5 what must be in it, 6 build, 7 complete and fits, 8-10 tests, 11 package, 12 emulator tests, 13 deliver); a lane leaves a step empty when it does
 # not have it (ci/lane.sh names which). No SDK lane (we take MultiCore's SDK by its pin, sdk.pin sdk_release, D11), no host lane, no DFX lanes.
 # ci/dispatch.py decides what this push has to do; ci/lane.sh runs one step of one lane. Called by pipeline.yml, whose runs the builder serves.
+# U27 (docs/specs/U27-vivado-hetzner-switch.md): where Vivado runs is the repository variable VIVADO_HOST (builder, the default, or hetzner; the
+# workflow "Vivado: Builder oder Hetzner" sets it). With hetzner the builder's work order is empty and the jobs hz_start, hz_vivado and hz_publish
+# build the missing entries on the repository's Hetzner server and publish them in the builder's form; the bitstream job then fetches them as
+# always. A pull request (a fork's) builds on the builder whatever the variable says: no fork code ever reaches the Hetzner server.
 permissions:
   contents: read
 
 on:
   workflow_call:
+    # U27: only the Hetzner jobs read these (hz_start: both, hz_publish: the App's key); a fork's pull request gets them empty
+    secrets:
+      HCLOUD_TOKEN:
+        required: false
+      EPH_APP_KEY:
+        required: false
 
 jobs:
   # Every push: the plan, the lanes and steps of this push (ci/dispatch.py, the matrix in the summary), the work order of the builder (ci/order.py)
@@ -31,6 +41,8 @@ jobs:
       sims: ${{ steps.dispatch.outputs.sims }}
       sims_tier: ${{ steps.dispatch.outputs.sims_tier }}
       missing: ${{ steps.order.outputs.missing }}
+      entries: ${{ steps.order.outputs.entries }}
+      vivado_host: ${{ steps.host.outputs.vivado_host }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683   # v4.2.2
         with:
@@ -47,6 +59,28 @@ jobs:
         run: |
           echo "CI_HANDOFF=$RUNNER_TEMP/handoff" >> "$GITHUB_ENV"
           mkdir -p "$RUNNER_TEMP/handoff"
+      # U27 D1: the first lines of the run's summary say where Vivado runs and how to switch it
+      - name: Where Vivado runs (the repository variable VIVADO_HOST)
+        id: host
+        env:
+          VIVADO_HOST_VAR: ${{ vars.VIVADO_HOST }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          set -eu
+          case "$VIVADO_HOST_VAR" in
+            '' | builder) host=builder; why="VIVADO_HOST is ${VIVADO_HOST_VAR:-not set}" ;;
+            hetzner)
+              if [ "$EVENT" = push ] || [ "$EVENT" = workflow_dispatch ]; then host=hetzner; why="VIVADO_HOST is hetzner"
+              else host=builder; why="VIVADO_HOST is hetzner, but a pull request builds on the builder (no fork code on the Hetzner server)"; fi ;;
+            *) host=builder; why="VIVADO_HOST is '$VIVADO_HOST_VAR', neither builder nor hetzner"; echo "::warning::$why: the builder builds" ;;
+          esac
+          echo "vivado_host=$host" >> "$GITHUB_OUTPUT"
+          name=$([ "$host" = hetzner ] && echo "Hetzner (a rented server)" || echo "the builder (our machine)")
+          {
+            echo "**Vivado: $name** ($why) · umschalten: Actions → Vivado: Builder oder Hetzner"
+            echo
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "Vivado host of this run: $host ($why)"
       - name: 3 What has changed and the dispatcher (the lanes and steps of this push)
         id: dispatch
         env:
@@ -59,14 +93,25 @@ jobs:
           python3 ci/dispatch.py --plan-out "$CI_HANDOFF/plan.json" --tier "$tier" > "$CI_HANDOFF/dispatch.out"
           cat "$CI_HANDOFF/dispatch.out" >> "$GITHUB_OUTPUT"
           cat "$CI_HANDOFF/dispatch.out"
-      - name: Work order (the bitstream entries the builder builds)
+      - name: Work order (the bitstream entries the builder builds; none when Vivado runs on Hetzner)
         id: order
         env:
           GH_TOKEN: ${{ github.token }}
           PLAN_JSON_FILE: ${{ env.CI_TEMP }}/handoff/plan.json
           WORK_ORDER_OUT: ${{ env.CI_TEMP }}/handoff/work-order.json
           ORDER_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
-        run: python3 ci/order.py
+          ORDER_HOST: ${{ steps.host.outputs.vivado_host }}
+        run: |
+          set -eu
+          # into a file first: a failing ci/order.py fails this step (a pipe into tee would hide its exit code)
+          python3 ci/order.py > "$CI_HANDOFF/order.out"
+          cat "$CI_HANDOFF/order.out"
+          missing=$(sed -n 's/^missing=//p' "$GITHUB_OUTPUT" | tail -1)
+          {
+            if [ "$missing" = true ]; then echo "Vivado builds for this commit: $(sed -n 's/^work order: //p' "$CI_HANDOFF/order.out")"
+            else echo "Vivado is not needed for this commit: $(ci/keys.sh) is released already."; fi
+            echo
+          } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02   # v4.6.2
         with:
           name: plan
@@ -90,6 +135,227 @@ jobs:
     timeout-minutes: 5
     steps:
       - run: echo "approved; the builder builds the missing keys of this commit"
+
+  # U27: the repository's Hetzner server for the missing entries (VIVADO_HOST=hetzner): taken again when its paid hour has room
+  # (ci/ephemeral/vivado_server.py lease), else made from the Vivado snapshot with one runner (ci/ephemeral/user-data-runner.sh); pipeline.yml's
+  # job vivado_server keeps and deletes it. Only for a push of Alex's account or after the approval at `vivado` (the job approve), never for a
+  # pull request. Secrets: HCLOUD_TOKEN and the App's installation token (runner registrations of this repository), never printed; the server
+  # gets a registration token (one hour, registers only) and nothing else.
+  hz_start:
+    name: "Vivado on Hetzner: server (reuse or start)"
+    needs: [dispatch, approve]
+    if: >-
+      ${{ !cancelled() && needs.dispatch.result == 'success'
+      && needs.dispatch.outputs.vivado_host == 'hetzner' && needs.dispatch.outputs.missing == 'true'
+      && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+      && (needs.approve.result == 'success' || (github.event_name == 'push' && github.actor_id == '682272' && github.triggering_actor == github.actor)) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      # dedicated vCPUs (F-b: CCX23 1.5 times the builder's time, CCX33 1.3 times); CCX23 first: two repositories' servers fit the project's 8
+      EPH_TYPES: ccx23 ccx33
+      EPH_LOCATIONS: nbg1 fsn1
+      # the server powers itself off this long after boot (the last resort; vivado_server.py takes none within 75 min of it)
+      EPH_CAP_MINUTES: '360'
+    outputs:
+      label: ${{ steps.attach.outputs.label }}
+      server_id: ${{ steps.attach.outputs.server_id }}
+      runner_id: ${{ steps.attach.outputs.runner_id }}
+      reused: ${{ steps.lease.outputs.reused }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683   # v4.2.2
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: App token (the runner registrations of this repository; ci/ephemeral/apptoken.sh)
+        id: app
+        env:
+          EPH_APP_ID: ${{ vars.EPH_APP_ID }}
+          EPH_APP_KEY: ${{ secrets.EPH_APP_KEY }}
+        run: ci/ephemeral/apptoken.sh --repo "$GITHUB_REPOSITORY" --permission administration=write --outputs "$GITHUB_OUTPUT"
+      - name: Names (a new server's, its runner's and its one label)
+        id: names
+        run: |
+          run="$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          {
+            echo "run=$run"
+            echo "name=gh-vr-$run"
+            echo "label=viv-$(od -An -N12 -tx1 /dev/urandom | tr -d ' \n')"
+            echo "repo=${GITHUB_REPOSITORY//\//.}"
+          } >> "$GITHUB_OUTPUT"
+      - name: This repository's server, if one can be taken
+        id: lease
+        env:
+          HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
+          RUNNER_ADMIN_TOKEN: ${{ steps.app.outputs.token }}
+          RUN: ${{ steps.names.outputs.run }}
+        run: python3 -I ci/ephemeral/vivado_server.py lease --repo "$GITHUB_REPOSITORY" --run "$RUN" --cap-minutes "$EPH_CAP_MINUTES" --outputs "$GITHUB_OUTPUT"
+      - name: The Vivado snapshot (ci/ephemeral/snapshot.sh made it; a new server starts from it)
+        id: image
+        if: ${{ steps.lease.outputs.reused != 'true' }}
+        env:
+          HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
+        run: ci/ephemeral/hcloud.sh image --selector purpose=gh-ephemeral,role=vivado --outputs "$GITHUB_OUTPUT"
+      - name: Registration token and user data (a new server)
+        if: ${{ steps.lease.outputs.reused != 'true' }}
+        env:
+          RUNNER_ADMIN_TOKEN: ${{ steps.app.outputs.token }}
+          NAME: ${{ steps.names.outputs.name }}
+          LABEL: ${{ steps.names.outputs.label }}
+        run: |
+          mkdir -p -m 700 "$RUNNER_TEMP/eph"
+          ci/ephemeral/ghrunner.sh reg-token --repo "$GITHUB_REPOSITORY" --out "$RUNNER_TEMP/eph/reg"
+          ci/ephemeral/ghrunner.sh runner-data --reg-file "$RUNNER_TEMP/eph/reg" --repo "$GITHUB_REPOSITORY" --name "$NAME" --label "$LABEL" \
+            --cap-minutes "$EPH_CAP_MINUTES" --out "$RUNNER_TEMP/eph/user-data"
+      - name: Create the server
+        id: create
+        if: ${{ steps.lease.outputs.reused != 'true' }}
+        env:
+          HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
+          NAME: ${{ steps.names.outputs.name }}
+          LABEL: ${{ steps.names.outputs.label }}
+          RUN: ${{ steps.names.outputs.run }}
+          REPO_LABEL: ${{ steps.names.outputs.repo }}
+          IMAGE: ${{ steps.image.outputs.image_id }}
+        run: |
+          ci/ephemeral/hcloud.sh create --name "$NAME" \
+            --label purpose=gh-ephemeral --label role=vivado-runner --label "repo=$REPO_LABEL" --label "lease=$RUN" --label "leased=$(date -u +%s)" \
+            --label "rname=$NAME" --label "rlabel=$LABEL" \
+            --user-data "$RUNNER_TEMP/eph/user-data" --types "$EPH_TYPES" --locations "$EPH_LOCATIONS" --image "$IMAGE" --outputs "$GITHUB_OUTPUT"
+      - name: Drop the registration token from this machine
+        if: ${{ always() }}
+        run: rm -rf "$RUNNER_TEMP/eph"
+      - name: Wait until the server runs
+        if: ${{ steps.lease.outputs.reused != 'true' }}
+        env:
+          HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
+          SERVER_ID: ${{ steps.create.outputs.server_id }}
+        run: ci/ephemeral/hcloud.sh wait --id "$SERVER_ID" --timeout 300
+      - name: The runner online, its one label checked
+        id: attach
+        env:
+          HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
+          RUNNER_ADMIN_TOKEN: ${{ steps.app.outputs.token }}
+          SERVER_ID: ${{ steps.lease.outputs.server_id || steps.create.outputs.server_id }}
+          REUSED: ${{ steps.lease.outputs.reused }}
+        run: |
+          set -eu
+          python3 -I ci/ephemeral/vivado_server.py attach --repo "$GITHUB_REPOSITORY" --server-id "$SERVER_ID" --timeout 600 --outputs "$GITHUB_OUTPUT" > "$RUNNER_TEMP/attach"
+          v() { sed -n "s/^$1=//p" "$RUNNER_TEMP/attach"; }
+          {
+            echo "### Vivado on Hetzner: the server"
+            echo
+            echo "$([ "$REUSED" = true ] && echo "Taken again" || echo "Started"): $(v server_name) (id $(v server_id)), $(v server_type) in $(v location), EUR $(v price_hourly) per started hour (net),"
+            echo "created $(date -u -d "@$(v created)" +%H:%M) UTC, its next minute 55: $(date -u -d "@$(v next_mark)" +%H:%M) UTC; runner $(v runner_id) online."
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Delete the server this job made (the job failed)
+        if: ${{ failure() && steps.create.outputs.server_id != '' }}
+        env:
+          HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
+          RUNNER_ADMIN_TOKEN: ${{ steps.app.outputs.token }}
+          SERVER_ID: ${{ steps.create.outputs.server_id }}
+          NAME: ${{ steps.names.outputs.name }}
+        run: |
+          rc=0
+          ci/ephemeral/hcloud.sh delete --id "$SERVER_ID" || rc=1
+          ci/ephemeral/ghrunner.sh delete --repo "$GITHUB_REPOSITORY" --name "$NAME" || rc=1
+          exit "$rc"
+
+  # U27: Vivado on the server's runner. The documented exception to the rule "every runs-on is a GitHub-hosted image" (tools/check_workflows.py
+  # rule 6, EXCEPTIONS): it runs on the runner whose only label is the random one hz_start returns (no self-hosted, OS or architecture label, so
+  # a fork's queued job never matches it), only after hz_start (a push of Alex's account or the approval), never for a pull request; the
+  # runner's job-started hook refuses any job but a push or dispatch run of pipeline.yml. No secret. The entry goes to the artifact hetzner-bits.
+  hz_vivado:
+    name: "Vivado on Hetzner: build (ci/bitstream.sh c64u)"
+    needs: [dispatch, hz_start]
+    if: ${{ !cancelled() && needs.hz_start.result == 'success' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') }}
+    runs-on: ['${{ needs.hz_start.outputs.label }}']
+    timeout-minutes: 150     # c64_basic of today needs two place/route passes: 56 min on a CCX23; a parity build doubles the job
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683   # v4.2.2
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      # what the machine did since it booted: package runs and restarts of the runner service (run 46699901713: a shutdown signal mid-build)
+      - name: Server state
+        run: |
+          uptime
+          systemctl list-timers --all --no-pager 2> /dev/null | grep -E 'apt|NEXT' || true
+          for u in $(systemctl list-units --plain --no-legend 'actions.runner.*' | awk '{ print $1 }'); do systemctl show -p Id,ActiveEnterTimestamp,NRestarts "$u"; done
+          grep -h -E '^(Start-Date|Commandline|Requested-By|End-Date)' /var/log/apt/history.log 2> /dev/null | tail -20 || true
+      # the environment check: when ci/ephemeral/parity.txt names a commit and its entry (one the builder has published), that tree is built
+      # first and compared with the builder's release (ci/ephemeral/vivado_build.sh --parity); its verdict does not stop this commit's build
+      - name: Parity build (ci/ephemeral/parity.txt)
+        id: parity
+        continue-on-error: true
+        run: |
+          if [ ! -f ci/ephemeral/parity.txt ]; then echo "no ci/ephemeral/parity.txt: no parity build"; exit 0; fi
+          read -r sha entry < ci/ephemeral/parity.txt
+          ci/ephemeral/vivado_build.sh --parity "$sha" "$entry" "$RUNNER_TEMP/parity"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02   # v4.6.2
+        if: ${{ always() && hashFiles('ci/ephemeral/parity.txt') != '' }}
+        with:
+          name: hetzner-parity
+          path: |
+            ${{ runner.temp }}/parity
+            ${{ runner.temp }}/parity.*/tree/designs/*/build/vivado.log
+          retention-days: 7
+          if-no-files-found: ignore
+      - name: Vivado (every designs/*/build.tcl, in vivado-env:2024.1)
+        run: ci/ephemeral/vivado_build.sh "$RUNNER_TEMP/hetzner-bits"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02   # v4.6.2
+        with:
+          name: hetzner-bits
+          path: ${{ runner.temp }}/hetzner-bits
+          retention-days: 3
+          if-no-files-found: error
+      # a failed build leaves its Vivado log and reports only in the checkout, which the next job on this server cleans; there is no shell on the
+      # server (run 46675690374: place_design failed and only ci/bitstream.sh's last 40 lines were kept)
+      - name: Vivado's log and reports of a failed build
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02   # v4.6.2
+        with:
+          name: hetzner-vivado-failed
+          path: |
+            designs/*/build/vivado.log
+            designs/*/build/*.rpt
+          retention-days: 7
+          if-no-files-found: ignore
+
+  # U27: the release <prefix>bit-<entry> in the builds repository, in the builder's form (ci/publish_bits.py checks the entry first: this tree's
+  # key, this commit, every design's bitstream, timing met). GitHub-hosted, with the App's installation token for the builds repository only.
+  hz_publish:
+    name: "Vivado on Hetzner: publish (the release in the builds repository)"
+    needs: [dispatch, hz_vivado]
+    if: ${{ !cancelled() && needs.hz_vivado.result == 'success' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683   # v4.2.2
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093   # v4.3.0
+        with:
+          name: hetzner-bits
+          path: ${{ runner.temp }}/hetzner-bits
+      - name: App token (the builds repository's releases; ci/ephemeral/apptoken.sh)
+        id: app
+        env:
+          EPH_APP_ID: ${{ vars.EPH_APP_ID }}
+          EPH_APP_KEY: ${{ secrets.EPH_APP_KEY }}
+        run: |
+          set -eu
+          builds=$(sed -n 's/^MC_BUILDS_REPO=//p' ci/pkg.env)
+          ci/ephemeral/apptoken.sh --repo "$builds" --permission contents=write --outputs "$GITHUB_OUTPUT"
+      - name: Publish
+        env:
+          BUILDS_TOKEN: ${{ steps.app.outputs.token }}
+          ENTRIES: ${{ needs.dispatch.outputs.entries }}
+        run: python3 -I ci/publish_bits.py --dir "$RUNNER_TEMP/hetzner-bits" --sha "$GITHUB_SHA" --entries "$ENTRIES"
 
   # 1 Lint, one leg per lane (MultiCore T239.5 D7): tree, bits:c64_basic, core:trx64u (ci/lint.sh <group>)
   lint:
@@ -176,14 +442,18 @@ jobs:
       - name: Benches
         run: ci/sims.sh -t "$TIER"
 
-  # the bitstream lane - 3 key, 6 Vivado (the builder, while this job waits at the environment bitstreams), 7 report, 11 keep (the entry restored from
-  # the builds repository, D40: GitHub's cache first), 13 to the lanes (the artifact bits-<lane>)
+  # the bitstream lane - 3 key, 6 Vivado (the builder, while this job waits at the environment bitstreams; U27: or the hz_* jobs, which this job
+  # needs, and then the environment bitstreams-hetzner, which waits for nothing: the builder may be off), 7 report, 11 keep (the entry restored
+  # from the builds repository, D40: GitHub's cache first), 13 to the lanes (the artifact bits-<lane>)
   bits:
-    name: "Bitstream ${{ matrix.bits }}: key, Vivado (builder), report"
-    needs: [dispatch, approve, sims]
-    if: ${{ !cancelled() && needs.dispatch.result == 'success' && needs.approve.result != 'failure' && needs.approve.result != 'cancelled' && needs.sims.result != 'failure' && needs.sims.result != 'cancelled' }}
+    name: "Bitstream ${{ matrix.bits }}: key, Vivado (${{ needs.dispatch.outputs.vivado_host }}), report"
+    needs: [dispatch, approve, sims, hz_publish]
+    if: >-
+      ${{ !cancelled() && needs.dispatch.result == 'success' && needs.approve.result != 'failure' && needs.approve.result != 'cancelled'
+      && needs.sims.result != 'failure' && needs.sims.result != 'cancelled'
+      && (needs.dispatch.outputs.vivado_host != 'hetzner' || needs.dispatch.outputs.missing != 'true' || needs.hz_publish.result == 'success') }}
     runs-on: ubuntu-latest
-    environment: bitstreams
+    environment: ${{ needs.dispatch.outputs.vivado_host == 'hetzner' && 'bitstreams-hetzner' || 'bitstreams' }}
     container:
       image: ghcr.io/jondalar/trx64u-build@sha256:706a976b56de400970d5af3bac9358d063c1d87defe6a3630d3ed26c5bae0c08
     timeout-minutes: 40
@@ -222,7 +492,7 @@ jobs:
         with:
           path: ${{ env.CI_TEMP }}/bit
           key: bit-${{ steps.key.outputs.entry }}
-      - name: 6 Vivado (the builder) and 11 keep (the entry from the builds repository)
+      - name: 6 Vivado (the builder or Hetzner) and 11 keep (the entry from the builds repository)
         env:
           GH_TOKEN: ${{ github.token }}
         run: ci/lane.sh "$LANE" fetch
@@ -359,7 +629,7 @@ jobs:
 
   summary:
     name: Result (the matrix)
-    needs: [dispatch, approve, lint, sims, bits, core, emu]
+    needs: [dispatch, approve, lint, sims, hz_start, hz_vivado, hz_publish, bits, core, emu]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     steps:
