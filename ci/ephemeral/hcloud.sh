@@ -7,7 +7,8 @@
 #                    [--types "cpx02 cpx12 cx23 cpx22"] [--locations "nbg1 fsn1"] [--image ubuntu-24.04] [--ssh-key NAME]
 #       Takes the first type/location pair that GET /server_types?name= lists as available, x86 and not deprecated, and
 #       creates the server there (IPv4 only: github.com has no IPv6). A pair the create refuses as unavailable (412,
-#       503, 422 placement_error) passes to the next. Prints server_id, server_name, server_type, location, ipv4,
+#       503, 422 placement_error) or over the project's limits (resource_limit_exceeded: U27, the dedicated vCPUs that
+#       the Vivado servers of both repositories share) passes to the next. Prints server_id, server_name, server_type, location, ipv4,
 #       price_hourly (net EUR, the API's price for that location), t_create (epoch of the request).
 #   hcloud.sh wait --id ID [--timeout SEC] [--status running|off]
 #                                                      until the server has that status (default running, 300 s);
@@ -134,7 +135,7 @@ delete_server() {
 
 cmd_create() {
   local name="" ud="" types="cpx02 cpx12 cx23 cpx22" locs="nbg1 fsn1" image="ubuntu-24.04" sshkey="" labels='{}'
-  local k v t loc ok price cands="" c rest st size t_create pw
+  local k v t loc ok price cands="" c rest st size t_create pw code
   local out="$EPH_TMP/types.json" body="$EPH_TMP/create.json" resp="$EPH_TMP/created.json"
   while [ $# -gt 0 ]; do
     [ $# -ge 2 ] || die "$1 needs a value"
@@ -189,7 +190,8 @@ cmd_create() {
     t_create=$(date -u +%s)
     st=$(hc POST /servers "$body" "$resp")
     if [ "$st" = 201 ]; then break; fi
-    if [ "$st" = 412 ] || [ "$st" = 503 ] || [ "$(jq -r '.error.code // ""' "$resp" 2>/dev/null || true)" = placement_error ]; then
+    code=$(jq -r '.error.code // ""' "$resp" 2>/dev/null || true)
+    if [ "$st" = 412 ] || [ "$st" = 503 ] || [ "$code" = placement_error ] || [ "$code" = resource_limit_exceeded ]; then
       note "$t in $loc: HTTP $st $(eph_err "$resp"); next candidate"
       continue
     fi

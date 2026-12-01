@@ -3,16 +3,20 @@ name: Ephemeral Vivado (U20 F-b)
 # U20 D17 b, D25, experiment F-b (docs/specs/U20-github-home.md §6 "F"): the bitstream of this commit built by Vivado on a
 # Hetzner Cloud server made from our private snapshot (ci/ephemeral/snapshot.sh: the builder's vivado-env image, copied
 # once, and its Vivado cache), and compared with the builder's release of the same gateware key in time and cost.
-# The shape is F-a's (ephemeral-a.yml, whose header gives the reasons): job start creates the server with a just-in-time
+# The shape is F-a's (U20 §6 "F"): job start creates the server with a just-in-time
 # runner that carries one random label, job work runs on it, job stop deletes the server and the registration whatever
 # happened. Here job work runs ci/ephemeral/vivado.sh (two builds: warm with the snapshot's cache, cold without), and job
 # report (GitHub-hosted) writes the comparison (ci/ephemeral/vivado_report.py) into the run's summary.
 #
 # The documented exception to the workflow rule "every runs-on is a GitHub-hosted image" (tools/check_workflows.py rule 6,
-# EXCEPTIONS), for the reasons of ephemeral-a.yml: no event that carries fork code starts this workflow (a push to
+# EXCEPTIONS), for the reasons F-a's ephemeral-a.yml gave (U20 §6 "F"; retired by U27): no event that carries fork code starts this workflow (a push to
 # scratch/vivado-* by an account with write access, or workflow_dispatch), the runner is just-in-time with only the run's
 # random label, the server goes in job stop, by a later start's sweep or by its own power-off cap.
-# Secrets by name only, never printed: HCLOUD_TOKEN and RUNNER_REG_TOKEN, in start and stop. Jobs work and report get none.
+# Secrets by name only, never printed: HCLOUD_TOKEN and the GitHub App's key (EPH_APP_KEY, with EPH_APP_ID: an installation token of this
+# repository with Administration: write, U27; it replaced the 7-day token RUNNER_REG_TOKEN), in start and stop. Jobs work and report get none.
+# U27: the pipeline's Vivado can run on Hetzner itself (VIVADO_HOST=hetzner, matrix.yml); this workflow stays the measuring tool (warm and cold
+# builds, compared with the builder's). Its servers carry role=vivado-build and its sweep names that role: the pipeline's server (role
+# vivado-runner) is never touched here. Both take dedicated vCPUs of the same project (limit 8).
 #
 # A run: push a branch scratch/vivado-<type>-t<threads>, e.g. scratch/vivado-ccx23-t3 (the builder's thread count) or
 # scratch/vivado-ccx33-t8. The type must be one of EPH_VIVADO_TYPES. One run at a time (concurrency): Hetzner's limit of
@@ -47,7 +51,7 @@ env:
   EPH_LOCATIONS: nbg1 fsn1
   # the server powers itself off this long after its user data starts: start (20) + work (60) + margin
   EPH_CAP_MINUTES: '90'
-  # start deletes this repository's experiment servers older than this: none of a live run is (start + work + stop = 90)
+  # start deletes this repository's experiment servers (role vivado-build) older than this: none of a live run is (start + work + stop = 90)
   EPH_SWEEP_MINUTES: '120'
 
 jobs:
@@ -104,11 +108,20 @@ jobs:
         env:
           HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
           REPO_LABEL: ${{ steps.names.outputs.repo }}
-        run: ci/ephemeral/hcloud.sh sweep --older-than "$EPH_SWEEP_MINUTES" --selector "purpose=gh-ephemeral,repo=$REPO_LABEL"
+        run: ci/ephemeral/hcloud.sh sweep --older-than "$EPH_SWEEP_MINUTES" --selector "purpose=gh-ephemeral,role=vivado-build,repo=$REPO_LABEL"
+      - name: App token (the runner registrations of this repository)
+        id: app
+        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510   # v3.3.0
+        with:
+          app-id: ${{ vars.EPH_APP_ID }}
+          private-key: ${{ secrets.EPH_APP_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+          permission-administration: write
       - name: Just-in-time runner config
         id: jit
         env:
-          RUNNER_REG_TOKEN: ${{ secrets.RUNNER_REG_TOKEN }}
+          RUNNER_ADMIN_TOKEN: ${{ steps.app.outputs.token }}
           NAME: ${{ steps.names.outputs.name }}
           LABEL: ${{ steps.names.outputs.label }}
         run: |
@@ -147,7 +160,7 @@ jobs:
       - name: Wait until the runner is online
         id: online
         env:
-          RUNNER_REG_TOKEN: ${{ secrets.RUNNER_REG_TOKEN }}
+          RUNNER_ADMIN_TOKEN: ${{ steps.app.outputs.token }}
           RUNNER_ID: ${{ steps.jit.outputs.runner_id }}
         run: ci/ephemeral/ghrunner.sh wait-online --repo "$GITHUB_REPOSITORY" --id "$RUNNER_ID" --timeout 600 --outputs "$GITHUB_OUTPUT"
 
@@ -252,10 +265,20 @@ jobs:
           if [ -n "$SERVER_ID" ]; then ci/ephemeral/hcloud.sh delete --id "$SERVER_ID" || rc=1; fi
           ci/ephemeral/hcloud.sh delete --selector "purpose=gh-ephemeral,run in ($runs)" || rc=1
           exit "$rc"
+      - name: App token (the runner registrations of this repository)
+        id: app
+        if: ${{ always() }}
+        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510   # v3.3.0
+        with:
+          app-id: ${{ vars.EPH_APP_ID }}
+          private-key: ${{ secrets.EPH_APP_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+          permission-administration: write
       - name: Remove the runner registration
         if: ${{ always() }}
         env:
-          RUNNER_REG_TOKEN: ${{ secrets.RUNNER_REG_TOKEN }}
+          RUNNER_ADMIN_TOKEN: ${{ steps.app.outputs.token }}
           RUNNER_ID: ${{ needs.start.outputs.runner_id }}
         run: |
           rc=0

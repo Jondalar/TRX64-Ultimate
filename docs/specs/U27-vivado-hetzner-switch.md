@@ -1,0 +1,148 @@
+# U27 — the bitstream's Vivado switchable between our builder and a rented Hetzner server
+
+**Status:** 🔨 built 2026-12-01 on branch `u27-hetzner` (from `u24-c64re` f286b9e, which carries the A/V fix whose bitstream the first
+Hetzner run builds); workflows, scripts, tests and these docs; the first real run is in §7 "History". Not on `main` yet: until the merge the
+switch is the repository variable `VIVADO_HOST`, set by hand (D1), and the hourly sweep does not run (GitHub runs a schedule only from the
+default branch).
+**Repo:** TRX64-Ultimate (`.github/workflows`, `ci/`, `ci/ephemeral/`, `tools/check_workflows.py`); the Hetzner project `gh-trx64-ephemeral`
+(shared with TRX64-Ultimate-Kawari, D3); the GitHub App `trx64-hetzner-vivado` (installed on TRX64-Ultimate, TRX64-Ultimate-Kawari,
+trx64mc-builds).
+**Number:** U27 (registry: the TODO table in `TODO.md`).
+**Supersedes:** U20 D26 ("one server per build") and D27 ("the pipeline's Vivado stays on the builder"; its "later spec" is this one).
+
+## 1. Origin (Alex, 2026-12-01, through the TRX64U-FW session)
+
+- *"Also am liebsten umschaltbar .. wenn der Builder voll ist oder ich ruhe brauche im Arbeitszimmer, dann Hetzner"* — switchable: Hetzner
+  when the builder is busy or the room needs quiet.
+- *"von Hand ist ok, aber halt so dass ich Laie das finde und verstehe"* — by hand, findable and understandable for a non-expert.
+- *"die Runner bleiben 55 Minuten oben vor dem Abreißen, wenn ein neuer Lauf kommt und die 60-Minuten-Grenze überschritten wird, dann wieder
+  bis 1h55m"* — a server stays 55 minutes before it is torn down; a run that crosses the 60-minute line keeps it until 1:55.
+- *"ein Server pro Repo"* — one server per repository.
+- *"bau neu via Hetzner"* — build it and use it now.
+
+## 2. Decisions
+
+- **D1 (Alex): the switch, by hand.** A workflow in the Actions tab, **"Vivado: Builder oder Hetzner"** (`vivado-host.yml`, workflow_dispatch,
+  a dropdown `builder` / `hetzner`, run name "Vivado → hetzner"). It writes the repository variable `VIVADO_HOST` (unset = `builder`) with an
+  installation token of the GitHub App, which needs the repository permission **"Variables: Read and write"** (not granted yet, §6). Every
+  pipeline run says at the top of its summary where Vivado runs and how to switch ("umschalten: Actions → Vivado: Builder oder Hetzner").
+  workflow_dispatch appears only once the file is on `main`; until then `gh variable set VIVADO_HOST --body hetzner|builder`.
+- **D2 (Alex): a server's life.** Hetzner bills every started hour. A server stays until minute 55 of its current paid hour, counted from
+  its creation; runs in that window take it again (no new boot). A build that runs past minute 60 keeps it until 1:55, then 2:55 and so on;
+  it is deleted only when idle at such a mark.
+- **D3 (Alex): one server per repository.** TRX64-Ultimate and later TRX64-Ultimate-Kawari each have their own; they share the Hetzner
+  project and the Vivado snapshot. Every server carries its repository in a label, and every teardown or sweep touches only its own
+  repository's servers.
+- **D4 (this build, from the code): a pull request never builds on Hetzner.** With `VIVADO_HOST=hetzner` a run of `pull_request` (a fork's;
+  a pull request from a branch of this repository is the push's run) builds on the builder as before (the builder approves it at `vivado`).
+  Hetzner jobs run for a push of Alex's account (actor id 682272, as job `approve`) or a push or dispatch after the approval at `vivado`.
+- **D5 (this build): the keeper sits beside the matrix, not after it.** The brief asked for a teardown job at the end of the run that sleeps to
+  the deadline without delaying Result and the pre-release. Those jobs need the whole called workflow `matrix`, so the keeper is a job of
+  `pipeline.yml` beside it. And `pipeline.yml` queues the runs of one ref (`concurrency: queue: max`): a keeper sleeping to minute 55 would hold
+  the next push of the same branch for up to an hour. So the keeper hands over: when a newer run of its ref waits and its own run's Result is
+  done, it ends, and the newer run's keeper adopts the server.
+- **D6 (this build): F-a retired, F-b on the App token.** `ephemeral-a.yml` (the mechanism's proof) went: every Hetzner run of the pipeline
+  boots a server and registers a runner. `ephemeral-b.yml` stays the measuring tool (warm and cold builds against the builder's release) and
+  takes the App's token; its servers carry `role=vivado-build` and its sweep names that role, so it never touches the pipeline's server
+  (`role=vivado-runner`). The 7-day token `RUNNER_REG_TOKEN` is needed by nothing any more.
+
+## 3. Design
+
+**The switch and the summary.** The dispatcher (`matrix.yml` job `dispatch`) reads `vars.VIVADO_HOST`: `hetzner` only for `push` and
+`workflow_dispatch` (D4), else `builder`; anything else is `builder` with a warning. Its first summary lines: "Vivado: Hetzner (a rented
+server) (VIVADO_HOST is hetzner) · umschalten: Actions → Vivado: Builder oder Hetzner", then what this commit needs.
+
+**The work order.** `ci/order.py` with `ORDER_HOST=hetzner` writes the builder's `work-order.json` with no entry and no lane (the builder
+idles: an empty order is approved at `bitstreams` and nothing is built) and gives the dispatcher `missing` and `entries` (the missing entries)
+for the Hetzner jobs. With `builder` everything is as before.
+
+**The jobs (VIVADO_HOST=hetzner, an entry missing).**
+- `hz_start` (GitHub-hosted, 25 min; needs `dispatch`, `approve`): an App token (this repository, Administration: write);
+  `vivado_server.py lease` takes this repository's server when it may be taken (§3 rules) — else the snapshot (`hcloud.sh image`; the step
+  fails when it is gone), a registration token (`ghrunner.sh reg-token`, one hour, registers only), the user data
+  (`ghrunner.sh runner-data` → `ci/ephemeral/user-data-runner.sh`), `hcloud.sh create` (CCX23 first, then CCX33; nbg1, fsn1; labels below),
+  wait until running; then `vivado_server.py attach` waits for the runner online, checks that GitHub lists exactly its one label (else the
+  registration is removed and the job fails) and records its id. A failed job deletes a server it made.
+- `hz_vivado` (on the server's runner, `runs-on: [<its random label>]`, 90 min; no secret): `ci/ephemeral/vivado_build.sh` runs what the
+  builder runs, `ci/bitstream.sh c64u` (every `designs/*/build.tcl`, XC7A50T) in `vivado-env:2024.1` (the snapshot's image, its ID checked),
+  with the options of `ci/vivado.env`, the server's Vivado cache as `TRX_CACHE`, all cores; the cache entry `c64u-<key>` goes to the artifact
+  `hetzner-bits`.
+- `hz_publish` (GitHub-hosted, 20 min): an App token (trx64mc-builds, Contents: write); `ci/publish_bits.py` checks the entry (a name of this
+  tree's `ci/keys.sh` and of the work order, `key`, `from` = this commit, one bitstream per design, timing met, plain files) and publishes it in
+  the builder's form: tag and name `fw-bit-c64u-<key>`, a pre-release on the default branch, the body "Cache entry `c64u-<key>`, built from
+  `<sha>` of the source repository. …", assets `*.bit`, `from`, `key`, `wns.txt`, `reports.tar.gz` (members mode 644, owner 0, time 0, name
+  order), `SHA256SUMS` (every other asset, name order); draft first, every digest compared, then published. A release that exists is left.
+- `bits` (as before) needs `hz_publish` as well, runs in the environment `bitstreams-hetzner` (no protection rule: the builder may be off;
+  it holds no secret, as `bitstreams`) and fetches the release with `ci/fetch_bits.py` unchanged. With `builder` it waits at `bitstreams`.
+
+**The server.** Labels: `purpose=gh-ephemeral`, `role=vivado-runner`, `repo=Jondalar.TRX64-Ultimate`, `rname`/`rlabel` (runner name and its
+one label `viv-<24 hex>`), `rid` (runner id), `lease=<run id>-<attempt>` (the run that holds it), `leased=<epoch>` (the last take),
+`state=closing` (while it is deleted). The user data: a power-off cap (360 min), sshd off, user `runner` in the group `docker` (as good as root:
+the guards decide which jobs run there; no sudo), the Vivado cache `/var/lib/gh-vivado/cache` seeded from the snapshot's `/opt/trx-cache` and
+kept for every build on the server, actions/runner 2.338.2 (SHA-256 checked) registered once with `--labels <label> --no-default-labels` as a
+normal runner, a systemd service; the job-started hook fails every job that is not a `push` or `workflow_dispatch` run of this repository's
+`pipeline.yml`, before its first step; cloud-init's copies of the user data are removed after the registration (Hetzner's metadata service
+answers with it until the registration token expires). No Hetzner token on the server.
+
+**The keeper** (`pipeline.yml` job `vivado_server`, GitHub-hosted, 350 min, `always()`, every run but a fork's; `vivado_server.py keep`): it
+waits for its run's `hz_start` (when its run builds on Hetzner), holds the servers whose lease is its run and adopts those whose holder run
+is over (lease = its run), sleeps to their next minute 55 and decides there: idle → runner registration removed, server deleted (the summary
+gives the started hours and the cost); busy → kept to the next minute 55. It leaves a server a live run holds to that run's keeper. It ends
+when it holds nothing and its start job is over, or hands over (D5). Its summary lists what is left ("No server of … is left").
+
+**The rules** (`vivado_server.py`, constants at the top): a mark is created + 55 min + k hours. A run takes no server less than 3 min before
+its next mark or less than 2 min after a mark (the keeper decides in the minute after it), none older than its cap less 75 min, none that is
+not running, is closing, or whose runner is offline or never registered; it creates its own instead. Busy is: the runner runs a job, a job of
+a live run waits for or runs on its label, or the last take is less than 3 min old; an offline runner is idle. Labels have no
+compare-and-swap (PUT replaces all), so taking and closing keep apart in time: a take writes `lease`/`leased`, waits 5 s and reads again (a
+closing server is left); a close writes `state=closing` at most 3 s after its read, waits 10 s, reads again and deletes only when nothing
+changed and the server is still idle.
+
+**The net.** `vivado-sweep.yml` (hourly, from `main`; by hand too): deletes every idle server of this repository that no live run holds, and
+runner registrations named `gh-vr-*` whose server is gone. Last: the server's power-off cap (an off server is still billed until deleted).
+
+**Workflow rules.** `tools/check_workflows.py` rule 6 lists `matrix.yml` `hz_vivado` with its exact label expression; an exception in a
+workflow a pull request can reach (a called one: its caller's triggers) must carry `(github.event_name == 'push' || github.event_name ==
+'workflow_dispatch')` in its `if:` and no other mention of `pull_request` there (selftest: three faults). `ephemeral-a.yml`'s exception went.
+Actions pinned by SHA: `actions/create-github-app-token` v3.3.0 `64ab729a6294000f5aa4a4bc0b73d1f32bc45510` (`app-id`, which v3 marks deprecated
+in favour of `client-id`; the App id is what the repository variable holds).
+
+## 4. Checks
+
+- `ci/ephemeral/test_dryrun.sh`: 97 checks, no network. The U27 part runs `vivado_server.py` against `--fake` worlds (a simulated Hetzner
+  project, GitHub repository and clock): minute 55/115/175/235; reuse; no take 2 min before a mark (the guard is 3), none at minute 56, again at 58; no closing
+  server, no offline runner; idle → deleted at 55 with its registration and "none left" in the summary; busy at 55 → deleted at 115; a server a
+  newer run leased is left to it; hand-over only once Result is done; adoption; a take during a close wins; the sweep; attach refuses a runner
+  with an extra label; the label rule (hz_vivado, the user data's `--no-default-labels`, runner-data refuses `self-hosted`/`X64`); the
+  job-started hook (push, dispatch, tag pass; pull_request, pull_request_target, another workflow, another repository fail); the
+  registration token only in its 600 file and its mask line; no token in any log. Twenty negative controls: each check run on a copy with
+  one planted fault (minute 60, no guards, a closing server taken, no decision window, a busy runner idle, a live run's server adopted, no
+  or early hand-over, no adoption, no recheck wait, a held server swept, any labels attached, self-hosted on hz_vivado, default labels, the
+  label refusal off, the hook open, the registration token or an API token printed) must fail, and does.
+- `ci/test_builds.py` (in `ci/lint.sh tree`): `order.py` with `ORDER_HOST=hetzner` (empty builder order, `entries`), an unknown host refused;
+  `publish_bits.py` against the fake GitHub API: the release in the builder's form (tag, name, body, pre-release, branch, assets,
+  `reports.tar.gz` members, `SHA256SUMS`), `fetch_bits.py` takes it; a foreign entry, a `from` of another commit, a missing bitstream,
+  negative WNS, a link, no token: refused and nothing published; a published release left.
+- `ci/lint.sh tree` green on the Mac (workflow lint with the new selftest, shellcheck, ruff, keys, public tree).
+
+## 5. Cost
+
+Hetzner (net, the API's prices in nbg1 on 2025-11-25, U20 §6 "F-b"): CCX23 EUR 0.1378 and CCX33 EUR 0.2219 per started hour. One window
+(55 min) holds about three builds (F-b: CCX23 12:34 warm, 18:52 cold for all three designs, plus 75 s boot when the server is new). A push
+that needs Vivado: EUR 0.14 when it opens a window, nothing more while the window lasts; a build that crosses minute 60 adds one hour.
+The snapshot: EUR 0.14 a month (9.88 GB). The keeper and the other GitHub-hosted jobs cost nothing (public repository). The dedicated vCPU
+limit of the project is 8: two CCX23 (TRX64-Ultimate and Kawari) fit; F-b's servers count too.
+
+## 6. For Alex
+
+1. GitHub App `trx64-hetzner-vivado` → Permissions → Repository permissions → **Variables: Read and write**, then accept the new permission
+   for the installation (Settings → Applications). Without it the switch workflow fails with that hint; the pipeline does not need it.
+2. After the merge to `main`: Actions → "Vivado: Builder oder Hetzner" → Run workflow → `builder` or `hetzner`. Before it: `gh variable set
+   VIVADO_HOST --body builder` (or `hetzner`) `-R Jondalar/TRX64-Ultimate`.
+3. The secret `RUNNER_REG_TOKEN` (expires 2026-12-02) can be deleted: nothing uses it.
+4. A server by hand: `HCLOUD_TOKEN=… ci/ephemeral/hcloud.sh list --selector purpose=gh-ephemeral,role=vivado-runner`; delete one with
+   `hcloud.sh delete --id ID` (and its runner registration in Settings → Actions → Runners).
+
+## 7. History
+
+- 2026-12-01: built (D1-D6), tests and lint green on the Mac. The run: see below.

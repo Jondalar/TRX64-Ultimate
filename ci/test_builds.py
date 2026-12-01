@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
 """U20 B: the scripts that read and write the builds repository, run against a fake GitHub API on 127.0.0.1 (no network, no token):
-ci/order.py (missing, published, draft), ci/fetch_bits.py (a good entry, the cache record reused, a wrong digest, a SHA256SUMS that lists a missing asset,
+ci/order.py (missing, published, draft; U27: Vivado on Hetzner empties the builder's order), ci/fetch_bits.py (a good entry, the cache record reused, a wrong digest, a SHA256SUMS that lists a missing asset,
 a draft), ci/publish_release.py (a ref that publishes nothing, a tag without our prefix, a pull request event, main: draft -> published, the same files
 again, other files refused, a manifest.json that does not name the files), tools/builds.py fetch (a good asset, a wrong digest).
+U27: ci/publish_bits.py (a Hetzner build published in the builder's form: tag, name, body, pre-release, assets, reports.tar.gz, SHA256SUMS; ci/fetch_bits.py
+takes it; an entry that is not this tree's, a wrong from, a missing bitstream, negative WNS, a link refused; a published release left as it is).
 U20 D22, the sub-app beside the .cor: ci/prerelease.sh staging trx64u.cor and trex_crt.u2a with manifest.json and SHA256SUMS (and refusing an
 artifact without it); tools/release_trx64u.sh on a pre-release of a small .cor made here (good; the sub-app missing, a sub-app that is not the one
 the .cor carries, a manifest.json size that is not the file's: stopped); software/trx64u/tools/emu_ops.py's reader of record 8 on that .cor. The online
@@ -17,6 +19,7 @@ import io
 import json
 import os
 import re
+import shutil
 import struct
 import subprocess
 import sys
@@ -104,6 +107,7 @@ def serve(fake):
                 d = json.loads(self.body())
                 rid = fake.add(d["tag_name"], {}, draft=d.get("draft", False))
                 fake.releases[rid]["assets"] = []
+                fake.releases[rid].update({k: d[k] for k in ("name", "body", "prerelease", "target_commitish", "make_latest") if k in d})
                 return self.send(201, fake.view(fake.releases[rid], self.base()))
             m = re.match(r"^/uploads/(\d+)$", u.path)
             if m:
@@ -119,6 +123,7 @@ def serve(fake):
             d = json.loads(self.body())
             r = fake.releases[int(m.group(1))]
             r["draft"] = d.get("draft", r["draft"])
+            r["prerelease"] = d.get("prerelease", r.get("prerelease"))
             return self.send(200, fake.view(r, self.base()))
 
         def do_DELETE(self):
@@ -220,6 +225,16 @@ def main():
         expect("order: another prefix -> missing", run(["ci/order.py"], dict(oenv, BUILDS_TAG_PREFIX="xx-")), 0, "1 of 1 needed")
         open(os.path.join(td, "badkeys"), "w").write("host-0123456789abcdef\n")
         expect("order: a name that is not ours", run(["ci/order.py"], dict(oenv, ORDER_KEYS=os.path.join(td, "badkeys"))), 1, "not an entry name")
+        # U27: with Vivado on Hetzner the builder's order is empty, the dispatcher's outputs still name the missing entry
+        fake.releases[rid]["draft"] = True
+        gho = os.path.join(td, "gho")
+        r = run(["ci/order.py"], dict(oenv, ORDER_HOST="hetzner", GITHUB_OUTPUT=gho))
+        expect("order: hetzner -> the builder's order is empty", r, 0, "Vivado runs on Hetzner")
+        if r.returncode == 0 and (json.load(open(wo)) != {"version": 1, "sha": "a" * 40, "lanes": [], "entries": []}
+                                  or open(gho).read() != "missing=true\nentries=[\"%s\"]\n" % KEY):
+            errs.append("order: hetzner"); print("FAIL order: hetzner: %s / %s" % (open(wo).read(), open(gho).read()))
+        expect("order: an unknown host is refused", run(["ci/order.py"], dict(oenv, ORDER_HOST="aws")), 1, "not builder or hetzner")
+        fake.releases[rid]["draft"] = False
 
         # ci/fetch_bits.py
         fake.releases.pop(rid)
@@ -258,6 +273,67 @@ def main():
                1, "refused")
         if os.path.exists(os.path.join(td, "x")):
             errs.append("builds: the refused file was written"); print("FAIL builds: the refused file was written")
+
+        # ci/publish_bits.py (U27): a Hetzner build in the builder's form, which ci/fetch_bits.py takes
+        fake.releases.clear()
+        hz = os.path.join(td, "hz")
+        sha = "d" * 40
+        ent = os.path.join(hz, KEY)
+
+        def entry_dir(drop=(), extra=None, wns="c64_basic 0.005\nddr2_test 2.995\n", frm=sha[:8] + "\n"):
+            shutil.rmtree(hz, ignore_errors=True)
+            os.makedirs(ent)
+            files = {"c64_basic.bit": b"BITC", "ddr2_test.bit": b"BITD", "key": KEY[5:].encode() + b"\n", "from": frm.encode(), "wns.txt": wns.encode(),
+                     "c64_basic.timing.rpt": b"T", "c64_basic.utilization.rpt": b"| Slice LUTs | 1 |", "c64_basic.steps.txt": b"S",
+                     "c64_basic.vivado.log.gz": b"G", "ddr2_test.timing.rpt": b"T2", "DONE": b"", "SHA256SUMS": b"x  c64_basic.bit\n"}
+            files.update(extra or {})
+            for n, b in files.items():
+                if n not in drop:
+                    open(os.path.join(ent, n), "wb").write(b)
+        benv = dict(base, BITS_KEYS=keys, BITS_DESIGNS="c64_basic ddr2_test", BUILDS_TOKEN="t")
+        pb = ["ci/publish_bits.py", "--dir", hz, "--sha", sha, "--entries"]
+        entry_dir()
+        expect("publish_bits: an entry that is not this tree's is refused", run(pb + ['["c64u-ffffffffffffffff"]'], benv), 1, "not an entry of this tree")
+        expect("publish_bits: no token", run(pb + ['["%s"]' % KEY], dict(benv, BUILDS_TOKEN="")), 1, "BUILDS_TOKEN")
+        entry_dir(frm="eeeeeeee\n")
+        expect("publish_bits: a from of another commit is refused", run(pb + ['["%s"]' % KEY], benv), 1, "not this commit")
+        entry_dir(drop=("ddr2_test.bit",))
+        expect("publish_bits: a missing bitstream is refused", run(pb + ['["%s"]' % KEY], benv), 1, "the designs are")
+        entry_dir(wns="c64_basic -0.010\nddr2_test 2.995\n")
+        expect("publish_bits: negative WNS is refused", run(pb + ['["%s"]' % KEY], benv), 1, "failed timing")
+        entry_dir()
+        os.symlink("/etc/hostname", os.path.join(ent, "link.txt"))
+        expect("publish_bits: a link is refused", run(pb + ['["%s"]' % KEY], benv), 1, "no plain file")
+        if fake.releases:
+            errs.append("publish_bits: a refused entry left a release"); print("FAIL publish_bits: a refused entry left a release")
+        entry_dir()
+        r = run(pb + ['["%s"]' % KEY], benv)
+        expect("publish_bits: a good entry", r, 0, "published fw-bit-" + KEY)
+        rel = [x for x in fake.releases.values() if x["tag_name"] == "fw-bit-" + KEY]
+        want_assets = sorted(("c64_basic.bit", "ddr2_test.bit", "key", "from", "wns.txt", "reports.tar.gz", "SHA256SUMS"))
+        want_body = "Cache entry `%s`, built from `%s` of the source repository.\n\nSHA256SUMS lists every asset; GitHub shows the same digests." % (KEY, sha)
+        if (len(rel) != 1 or rel[0]["draft"] or rel[0].get("prerelease") is not True or rel[0].get("name") != "fw-bit-" + KEY
+                or rel[0].get("body") != want_body or rel[0].get("target_commitish") != "main" or sorted(a["name"] for a in rel[0]["assets"]) != want_assets):
+            errs.append("publish_bits: the release"); print("FAIL publish_bits: the release %s" % [{k: v for k, v in x.items() if k != "assets"} for x in rel])
+        else:
+            data = {a["name"]: a["data"] for a in rel[0]["assets"]}
+            with tarfile.open(fileobj=io.BytesIO(data["reports.tar.gz"]), mode="r:gz") as t:
+                mem = [(m.name, m.mode, m.uid, m.gid, m.mtime, m.isreg()) for m in t.getmembers()]
+            sums = data["SHA256SUMS"].decode().splitlines()
+            ok = (mem == [(n, 0o644, 0, 0, 0, True) for n in sorted(("c64_basic.steps.txt", "c64_basic.timing.rpt", "c64_basic.utilization.rpt",
+                                                                    "c64_basic.vivado.log.gz", "ddr2_test.timing.rpt"))]
+                  and [x.split("  ")[1] for x in sums] == sorted(n for n in want_assets if n != "SHA256SUMS")
+                  and all(hashlib.sha256(data[x.split("  ")[1]]).hexdigest() == x.split("  ")[0] for x in sums))
+            print("%s publish_bits: reports.tar.gz and SHA256SUMS in the builder's form" % ("ok  " if ok else "FAIL"))
+            if not ok:
+                errs.append("publish_bits: reports.tar.gz and SHA256SUMS"); print("     %s / %s" % (mem, sums))
+        expect("publish_bits: a published release is left as it is", run(pb + ['["%s"]' % KEY], benv), 0, "left as it is")
+        c3 = os.path.join(td, "bit-hz")
+        r = run(["ci/fetch_bits.py"], dict(base, FETCH_KEYS=keys, CI_BIT_CACHE=c3))
+        expect("publish_bits: ci/fetch_bits.py takes the Hetzner release", r, 0, "fetched fw-bit-" + KEY)
+        if r.returncode == 0 and not (open(os.path.join(c3, KEY, "c64_basic.bit"), "rb").read() == b"BITC"
+                                      and os.path.isfile(os.path.join(c3, KEY, "c64_basic.utilization.rpt"))):
+            errs.append("publish_bits: the fetched entry"); print("FAIL publish_bits: the fetched entry %s" % os.listdir(os.path.join(c3, KEY)))
 
         # ci/publish_release.py
         fake.releases.clear()

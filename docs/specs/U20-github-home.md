@@ -116,13 +116,16 @@ and steps; its D2: "this pipeline setup can then basically also be 'copied' by t
   bitstream is not compared byte for byte (the `.bit` header carries date and time; placement on another machine may differ). Criteria:
   the image ID on the snapshot is the builder's, timing met and DRC clean, utilization near the builder's build of the same key, and the
   board, when Alex tests a Hetzner bitstream.
-- **D26 (Alex, 2026-11-25): one server per build.** Hetzner bills every server by the started hour (billing FAQ: "If you create a server just
+- **D26 (Alex, 2026-11-25): one server per build.** *Superseded by U27 D2/D3 (2026-12-01): one server per repository, kept until minute 55
+  of its paid hour and taken again by the runs in that window ([U27](U27-vivado-hetzner-switch.md)).* Hetzner bills every server by the started hour (billing FAQ: "If you create a server just
   for a few minutes, we will still bill you for one whole hour"), so a server kept for several builds would be cheaper. For this repository
   a server per build with its just-in-time runner stays (one job, a clean snapshot every time). Keeping a server for several jobs (delete
   it at the end of its paid hour, not after a few idle minutes) is a matter for MultiCore, with its two costs: no clean state between
   builds, and a runner for several jobs in a public repository (fork pull requests can aim a workflow at its label; the approval rule for
   fork pull requests is the guard).
-- **D27 (Alex, 2026-11-25): the pipeline's Vivado stays on the builder.** "machen wir erstmal den Test und danach mit dem Builder unter dem
+- **D27 (Alex, 2026-11-25): the pipeline's Vivado stays on the builder.** *Superseded by U27 D1 (2026-12-01): the switch builder/Hetzner
+  is the repository variable `VIVADO_HOST` and the workflow "Vivado: Builder oder Hetzner"; the runner token is the GitHub App's
+  ([U27](U27-vivado-hetzner-switch.md)).* "machen wir erstmal den Test und danach mit dem Builder unter dem
   Tisch weiter"; "stell die Pipeline für den Vivado Schritt fest auf den Builder erstmal". `matrix.yml` keeps the builder; F-b runs only on a
   push of `scratch/vivado-*`. A switch builder/Hetzner (a repository variable; a publishing job with its own token; the runner token as a
   GitHub App instead of a 7-day token; the Vivado cache through `actions/cache`; MultiCore's empty work order) is a spec of its own, later.
