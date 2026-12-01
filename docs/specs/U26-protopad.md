@@ -154,7 +154,7 @@ One instance per port in `c64_top.v` (`c64_protopad_1`: word [11:0], `drive` = C
      Three mutants must fail (swap, keep, latch): good PASS, mutants FAIL 7 / 91 / 4.
 2. **P2 TOML A — done:** block `trx_pad`, caps3 field `protopad`; rtl_check: 41 blocks, 190 properties agree.
 3. **P3 menu — done:** `[pad]` registers and 12 buttons, the two rows, `[poll]`, the three operations, the golden list. Lint `core:trx64u`
-   green; local pack checked. The emulator test runs in CI. ue2emu has no Protopad, so it only checks the menu side.
+   green; local pack checked; the emulator test green in CI (run 46559735972). ue2emu has no Protopad, so it only checks the menu side.
 4. **P4 board (Alex) — open:**
    - `tests/protopad/protopad.prg` (source `protopad.asm`, `64tass -a`): per port the guide's fast routine, NATIVE YES/NO and the 12
      buttons (reversed = pressed); both joystick lines; POTX/POTY with PA6 and with PA7. Checked in the C64RE emulator: no pad there,
@@ -201,3 +201,6 @@ One instance per port in `c64_top.v` (`c64_protopad_1`: word [11:0], `drive` = C
   - The registers are in trx_io.v page 0 (0x050-0x054), not in trx_sys.v as §4.1 first said: the base writes the word as bytes.
   - POT has its own inputs in `c64_keyboard.v`, because joystick bit 5 also presses SPACE.
   - The code selects port 1's POT with PA6, the guide's table says PA7; the test PRG shows both.
+- **2026-12-01:** GitHub run 46559735972 green (sims tier 2 with `protopad`, bitstream, emulator test): c64_basic WNS +0.040 ns,
+  28,644 LUT (87.9 %; +140 against `u24-c64re`'s run 46559760817). On the way: the bench's mutant lines read as FAIL by `ci/sims.sh`
+  (fixed), `pixlayer` red since U23 `e1976fc` (fixed there, U23 spec), sims timeouts on the hosted runner (`CI_SIMS_TMO_PCT` 150).
