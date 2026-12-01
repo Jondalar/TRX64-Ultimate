@@ -22,7 +22,9 @@ creation, and further runs in that window take it again (D2). Hetzner bills ever
   Everywhere: --fake STATE (every request is answered from the JSON file STATE, a simulated Hetzner project, GitHub repository and clock, which
   is written back after each request and each sleep; ci/ephemeral/test_dryrun.sh) and GITHUB_STEP_SUMMARY (keep, sweep, attach write Markdown).
   Tokens, from the environment only and never printed: HCLOUD_TOKEN (Hetzner project, Read & Write), RUNNER_ADMIN_TOKEN (GitHub App installation
-  token, Administration: write: the runner registrations), GH_READ_TOKEN (the job's GITHUB_TOKEN with actions: read: runs and jobs).
+  token, Administration: write: the runner registrations), GH_READ_TOKEN (the job's GITHUB_TOKEN with actions: read: runs and jobs). With
+  EPH_APP_ID and EPH_APP_KEY (the App's id and key) in the environment instead, the script mints the installation token itself
+  (ci/ephemeral/apptoken.sh) and mints a new one when it is TOKEN_AGE_S old: an installation token lives one hour, a keeper up to six.
   HCLOUD_API and GITHUB_API_URL override the base addresses.
 
 The server's Hetzner labels: purpose=gh-ephemeral, role=vivado-runner, repo=<owner>.<name> (D3: every selector names its repository), rname and
@@ -48,12 +50,15 @@ import json
 import math
 import os
 import re
+import subprocess
 import sys
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
 
+HERE = os.path.dirname(os.path.abspath(__file__))
+TOKEN_AGE_S = 45 * 60
 MARK_S = 55 * 60
 HOUR_S = 3600
 GUARD_BEFORE_S = 3 * 60
@@ -130,9 +135,30 @@ def started_hours(created, end):
 # ---- transport: the real APIs, or the fake world of --fake ------------------------------------------------------------------------------
 
 class Real:
-    def __init__(self):
+    def __init__(self, repo=None):
         self.hc = os.environ.get("HCLOUD_API", "https://api.hetzner.cloud/v1").rstrip("/")
         self.gh = os.environ.get("GITHUB_API_URL", "https://api.github.com").rstrip("/")
+        self.repo, self.minted = repo, {}
+
+    def token(self, tokvar):
+        """The token of tokvar from the environment; RUNNER_ADMIN_TOKEN minted here from the App's key when EPH_APP_KEY is set."""
+        if tokvar != "RUNNER_ADMIN_TOKEN" or not os.environ.get("EPH_APP_KEY") or not self.repo:
+            return os.environ.get(tokvar, "")
+        tok, born = self.minted.get(tokvar, ("", 0.0))
+        if not tok or time.time() - born > TOKEN_AGE_S:
+            r = subprocess.run([os.path.join(HERE, "apptoken.sh"), "--repo", self.repo, "--permission", "administration=write", "--print"],
+                               capture_output=True, text=True)
+            lines = r.stdout.splitlines()
+            for line in lines:
+                if line.startswith("::add-mask::"):
+                    print(line, flush=True)         # the runner masks it in every later line of the job
+            rest = [x for x in lines if not x.startswith("::")]
+            if r.returncode != 0 or len(rest) != 1:
+                raise Fail("ci/ephemeral/apptoken.sh: %s" % (r.stderr.strip().splitlines() or ["no token"])[-1][:300])
+            tok = rest[0].strip()
+            self.minted[tokvar] = (tok, time.time())
+            note("a new installation token of the GitHub App (Administration: write on %s)" % self.repo)
+        return tok
 
     def now(self):
         return time.time()
@@ -142,7 +168,7 @@ class Real:
 
     def call(self, api, method, path, tokvar, body=None):
         """(status, parsed JSON or None). GET, PUT and DELETE are retried on 429, 5xx and no answer; the token goes into a header only."""
-        tok = os.environ.get(tokvar, "")
+        tok = self.token(tokvar)
         if not tok:
             raise Fail("%s is not set" % tokvar)
         url = (self.hc if api == "hc" else self.gh) + path
@@ -871,7 +897,7 @@ def main(argv=None):
         p = sub.add_parser(n)
         p.add_argument("--repo", required=True)
     a = ap.parse_args(argv)
-    t = Fake(a.fake) if a.fake else Real()
+    t = Fake(a.fake) if a.fake else Real(getattr(a, "repo", None))
     return {"deadline": cmd_deadline, "lease": cmd_lease, "attach": cmd_attach, "keep": cmd_keep, "sweep": cmd_sweep, "status": cmd_status}[a.cmd](a, t)
 
 

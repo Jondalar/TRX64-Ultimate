@@ -45,6 +45,12 @@ trx64mc-builds).
   boots a server and registers a runner. `ephemeral-b.yml` stays the measuring tool (warm and cold builds against the builder's release) and
   takes the App's token; its servers carry `role=vivado-build` and its sweep names that role, so it never touches the pipeline's server
   (`role=vivado-runner`). The 7-day token `RUNNER_REG_TOKEN` is needed by nothing any more.
+- **D7 (this build, after the first push): the App's tokens come from our own script.** The brief named `actions/create-github-app-token`;
+  this repository's Actions policy runs only the actions of its SHA allowlist (checkout, upload/download-artifact, cache), so the first push
+  (run 46672752505) failed at startup ("not allowed"). That list is Alex's setting and stays as it is. `ci/ephemeral/apptoken.sh` mints the
+  installation token itself (a JWT of the App signed by openssl, then `POST /app/installations/{id}/access_tokens` with the repositories and
+  permissions), masks the JWT and the token, keeps the key in a mode-600 temporary file only. It also answers a second need: an installation
+  token lives one hour, the keeper up to six, so `vivado_server.py` mints a new one when its last is 45 minutes old.
 
 ## 3. Design
 
@@ -57,7 +63,7 @@ idles: an empty order is approved at `bitstreams` and nothing is built) and give
 for the Hetzner jobs. With `builder` everything is as before.
 
 **The jobs (VIVADO_HOST=hetzner, an entry missing).**
-- `hz_start` (GitHub-hosted, 25 min; needs `dispatch`, `approve`): an App token (this repository, Administration: write);
+- `hz_start` (GitHub-hosted, 25 min; needs `dispatch`, `approve`): an App token (`apptoken.sh`: this repository, Administration: write);
   `vivado_server.py lease` takes this repository's server when it may be taken (§3 rules) — else the snapshot (`hcloud.sh image`; the step
   fails when it is gone), a registration token (`ghrunner.sh reg-token`, one hour, registers only), the user data
   (`ghrunner.sh runner-data` → `ci/ephemeral/user-data-runner.sh`), `hcloud.sh create` (CCX23 first, then CCX33; nbg1, fsn1; labels below),
@@ -67,7 +73,7 @@ for the Hetzner jobs. With `builder` everything is as before.
   builder runs, `ci/bitstream.sh c64u` (every `designs/*/build.tcl`, XC7A50T) in `vivado-env:2024.1` (the snapshot's image, its ID checked),
   with the options of `ci/vivado.env`, the server's Vivado cache as `TRX_CACHE`, all cores; the cache entry `c64u-<key>` goes to the artifact
   `hetzner-bits`.
-- `hz_publish` (GitHub-hosted, 20 min): an App token (trx64mc-builds, Contents: write); `ci/publish_bits.py` checks the entry (a name of this
+- `hz_publish` (GitHub-hosted, 20 min): an App token (`apptoken.sh`: trx64mc-builds, Contents: write); `ci/publish_bits.py` checks the entry (a name of this
   tree's `ci/keys.sh` and of the work order, `key`, `from` = this commit, one bitstream per design, timing met, plain files) and publishes it in
   the builder's form: tag and name `fw-bit-c64u-<key>`, a pre-release on the default branch, the body "Cache entry `c64u-<key>`, built from
   `<sha>` of the source repository. …", assets `*.bit`, `from`, `key`, `wns.txt`, `reports.tar.gz` (members mode 644, owner 0, time 0, name
@@ -104,21 +110,23 @@ runner registrations named `gh-vr-*` whose server is gone. Last: the server's po
 **Workflow rules.** `tools/check_workflows.py` rule 6 lists `matrix.yml` `hz_vivado` with its exact label expression; an exception in a
 workflow a pull request can reach (a called one: its caller's triggers) must carry `(github.event_name == 'push' || github.event_name ==
 'workflow_dispatch')` in its `if:` and no other mention of `pull_request` there (selftest: three faults). `ephemeral-a.yml`'s exception went.
-Actions pinned by SHA: `actions/create-github-app-token` v3.3.0 `64ab729a6294000f5aa4a4bc0b73d1f32bc45510` (`app-id`, which v3 marks deprecated
-in favour of `client-id`; the App id is what the repository variable holds).
+No new action: the installation tokens come from `ci/ephemeral/apptoken.sh` (D7).
 
 ## 4. Checks
 
-- `ci/ephemeral/test_dryrun.sh`: 97 checks, no network. The U27 part runs `vivado_server.py` against `--fake` worlds (a simulated Hetzner
+- `ci/ephemeral/test_dryrun.sh`: 104 checks, no network. The U27 part runs `vivado_server.py` against `--fake` worlds (a simulated Hetzner
   project, GitHub repository and clock): minute 55/115/175/235; reuse; no take 2 min before a mark (the guard is 3), none at minute 56, again at 58; no closing
   server, no offline runner; idle → deleted at 55 with its registration and "none left" in the summary; busy at 55 → deleted at 115; a server a
   newer run leased is left to it; hand-over only once Result is done; adoption; a take during a close wins; the sweep; attach refuses a runner
   with an extra label; the label rule (hz_vivado, the user data's `--no-default-labels`, runner-data refuses `self-hosted`/`X64`); the
   job-started hook (push, dispatch, tag pass; pull_request, pull_request_target, another workflow, another repository fail); the
-  registration token only in its 600 file and its mask line; no token in any log. Twenty negative controls: each check run on a copy with
+  registration token only in its 600 file and its mask line; the App token (D7: the JWT's RS256 signature verified with the public half of a
+  key made by the test, token and JWT only masked, the key nowhere; `vivado_server.py` mints once, keeps it, mints again after 45 min); no
+  token in any log. 25 negative controls: each check run on a copy with
   one planted fault (minute 60, no guards, a closing server taken, no decision window, a busy runner idle, a live run's server adopted, no
   or early hand-over, no adoption, no recheck wait, a held server swept, any labels attached, self-hosted on hz_vivado, default labels, the
-  label refusal off, the hook open, the registration token or an API token printed) must fail, and does.
+  label refusal off, the hook open, the registration token or an API token printed, the JWT unmasked or signed with SHA-1, the App's key
+  in the log, the minted token kept forever or printed) must fail, and does.
 - `ci/test_builds.py` (in `ci/lint.sh tree`): `order.py` with `ORDER_HOST=hetzner` (empty builder order, `entries`), an unknown host refused;
   `publish_bits.py` against the fake GitHub API: the release in the builder's form (tag, name, body, pre-release, branch, assets,
   `reports.tar.gz` members, `SHA256SUMS`), `fetch_bits.py` takes it; a foreign entry, a `from` of another commit, a missing bitstream,
@@ -145,4 +153,5 @@ limit of the project is 8: two CCX23 (TRX64-Ultimate and Kawari) fit; F-b's serv
 
 ## 7. History
 
-- 2026-12-01: built (D1-D6), tests and lint green on the Mac. The run: see below.
+- 2026-12-01: built (D1-D6), tests and lint green on the Mac; c5c8021 pushed with `VIVADO_HOST=hetzner`. Run 46672752505: startup failure,
+  `actions/create-github-app-token` is not on the repository's action allowlist → D7 (`apptoken.sh`).

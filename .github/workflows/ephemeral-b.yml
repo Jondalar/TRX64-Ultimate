@@ -109,15 +109,12 @@ jobs:
           HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
           REPO_LABEL: ${{ steps.names.outputs.repo }}
         run: ci/ephemeral/hcloud.sh sweep --older-than "$EPH_SWEEP_MINUTES" --selector "purpose=gh-ephemeral,role=vivado-build,repo=$REPO_LABEL"
-      - name: App token (the runner registrations of this repository)
+      - name: App token (the runner registrations of this repository; ci/ephemeral/apptoken.sh)
         id: app
-        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510   # v3.3.0
-        with:
-          app-id: ${{ vars.EPH_APP_ID }}
-          private-key: ${{ secrets.EPH_APP_KEY }}
-          owner: ${{ github.repository_owner }}
-          repositories: ${{ github.event.repository.name }}
-          permission-administration: write
+        env:
+          EPH_APP_ID: ${{ vars.EPH_APP_ID }}
+          EPH_APP_KEY: ${{ secrets.EPH_APP_KEY }}
+        run: ci/ephemeral/apptoken.sh --repo "$GITHUB_REPOSITORY" --permission administration=write --outputs "$GITHUB_OUTPUT"
       - name: Just-in-time runner config
         id: jit
         env:
@@ -265,16 +262,13 @@ jobs:
           if [ -n "$SERVER_ID" ]; then ci/ephemeral/hcloud.sh delete --id "$SERVER_ID" || rc=1; fi
           ci/ephemeral/hcloud.sh delete --selector "purpose=gh-ephemeral,run in ($runs)" || rc=1
           exit "$rc"
-      - name: App token (the runner registrations of this repository)
+      - name: App token (the runner registrations of this repository; ci/ephemeral/apptoken.sh)
         id: app
         if: ${{ always() }}
-        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510   # v3.3.0
-        with:
-          app-id: ${{ vars.EPH_APP_ID }}
-          private-key: ${{ secrets.EPH_APP_KEY }}
-          owner: ${{ github.repository_owner }}
-          repositories: ${{ github.event.repository.name }}
-          permission-administration: write
+        env:
+          EPH_APP_ID: ${{ vars.EPH_APP_ID }}
+          EPH_APP_KEY: ${{ secrets.EPH_APP_KEY }}
+        run: ci/ephemeral/apptoken.sh --repo "$GITHUB_REPOSITORY" --permission administration=write --outputs "$GITHUB_OUTPUT"
       - name: Remove the runner registration
         if: ${{ always() }}
         env:

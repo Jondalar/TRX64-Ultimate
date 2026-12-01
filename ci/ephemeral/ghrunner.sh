@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-3.0-or-later
 # U20 F-a (D17), U27: the GitHub side of a runner on a Hetzner server, through the REST API with curl and jq. Token: $RUNNER_ADMIN_TOKEN, an
-# installation token of the GitHub App (repository permission "Administration: Read and write", minted per job by actions/create-github-app-token;
+# installation token of the GitHub App (repository permission "Administration: Read and write", minted per job by ci/ephemeral/apptoken.sh;
 # U27 replaced the 7-day personal access token RUNNER_REG_TOKEN of F-a and F-b).
 #
 #   ghrunner.sh jit --repo OWNER/NAME --name RUNNER --label L [--label L ...] --out FILE

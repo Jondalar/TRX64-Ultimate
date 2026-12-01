@@ -111,21 +111,12 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
-      # needed only when a server exists (a runner registration to check or remove); without it the keeper fails only then
-      - name: App token (the runner registrations of this repository)
-        id: app
-        continue-on-error: true
-        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510   # v3.3.0
-        with:
-          app-id: ${{ vars.EPH_APP_ID }}
-          private-key: ${{ secrets.EPH_APP_KEY }}
-          owner: ${{ github.repository_owner }}
-          repositories: ${{ github.event.repository.name }}
-          permission-administration: write
       - name: Keep, then delete
         env:
           HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
-          RUNNER_ADMIN_TOKEN: ${{ steps.app.outputs.token }}
+          # the App's key: vivado_server.py mints an installation token (runner registrations) when it needs one, again after 45 min
+          EPH_APP_ID: ${{ vars.EPH_APP_ID }}
+          EPH_APP_KEY: ${{ secrets.EPH_APP_KEY }}
           GH_READ_TOKEN: ${{ github.token }}
           VIVADO_HOST_VAR: ${{ vars.VIVADO_HOST }}
           REF: ${{ github.head_ref || github.ref_name }}

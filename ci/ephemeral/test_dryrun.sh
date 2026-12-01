@@ -309,6 +309,52 @@ t_regtoken() {
 t_u27_tokens() { ! grep -F -q -e "$HCLOUD_TOKEN" -e "$RUNNER_ADMIN_TOKEN" -e "$GH_READ_TOKEN" "$U"/*.log "$U"/*.summary 2> /dev/null; }
 u27_leak() { t_keep55 "$@" || true; t_u27_tokens; }
 
+# U27 D7: the App's installation token (apptoken.sh --dry-run), the JWT signed with a key made here and checked against its public half
+openssl genrsa -out "$U/app.pem" 2048 2> /dev/null
+openssl rsa -in "$U/app.pem" -pubout -out "$U/app.pub" 2> /dev/null
+cat > "$U/jwt.py" <<'PY'
+import base64, json, sys
+jwt, sigfile = sys.argv[1], sys.argv[2]
+def d(x):
+    return base64.urlsafe_b64decode(x + "=" * (-len(x) % 4))
+h, p, s = jwt.split(".")
+h, p = json.loads(d(h)), json.loads(d(p))
+open(sigfile, "wb").write(d(s))
+sys.exit(0 if h == {"alg": "RS256", "typ": "JWT"} and p["iss"] == "6009071" and p["exp"] - p["iat"] == 600 else 1)
+PY
+cat > "$U/mint.py" <<'PY'
+import sys, time
+sys.path.insert(0, sys.argv[1])
+import vivado_server as v
+r = v.Real("Example/repo")
+a = r.token("RUNNER_ADMIN_TOKEN")
+b = r.token("RUNNER_ADMIN_TOKEN")
+r.minted["RUNNER_ADMIN_TOKEN"] = (a, time.time() - 46 * 60)
+c = r.token("RUNNER_ADMIN_TOKEN")
+sys.exit(0 if a == b == c == "ghs_FAKEINSTALLATIONTOKENdryrunonly0123" else 1)
+PY
+t_apptoken() {
+  local o=$U/apptoken.log out=$U/apptoken.out jwt tok=ghs_FAKEINSTALLATIONTOKENdryrunonly0123
+  rm -f "$out"
+  GITHUB_ACTIONS=true EPH_APP_ID=6009071 EPH_APP_KEY="$(cat "$U/app.pem")" "$1/apptoken.sh" --dry-run --repo Example/repo \
+    --permission administration=write --outputs "$out" > "$o" 2>&1 || return 1
+  [ -n "${MUTANT:-}" ] || cat "$o" >> "$LOG"
+  jwt=$(awk 'index($0, "::add-mask::") == 1 { print substr($0, 13); exit }' "$o")     # the first mask line: the JWT
+  python3 -I "$U/jwt.py" "$jwt" "$U/jwt.sig" &&
+  printf '%s' "${jwt%.*}" | openssl dgst -sha256 -verify "$U/app.pub" -signature "$U/jwt.sig" > /dev/null &&
+  [ "$(cat "$out")" = "token=$tok" ] && grep -F -q "::add-mask::$tok" "$o" && only_masked "$tok" "$o" && only_masked "$jwt" "$o" &&
+  ! grep -F -q "PRIVATE KEY" "$o" && grep -F -q '"administration": "write"' "$o" && grep -F -q '"repo"' "$o"
+}
+# vivado_server.py mints through apptoken.sh when EPH_APP_KEY is set, keeps the token, mints again when it is TOKEN_AGE_S old; the token only masked
+t_mint() {
+  local o=$U/mint.log
+  GITHUB_ACTIONS=true EPH_DRY_RUN=1 EPH_APP_ID=6009071 EPH_APP_KEY="$(cat "$U/app.pem")" RUNNER_ADMIN_TOKEN='' \
+    python3 -I "$U/mint.py" "$1" > "$o" 2>&1 || return 1
+  [ -n "${MUTANT:-}" ] || cat "$o" >> "$LOG"
+  [ "$(grep -c "a new installation token" "$o")" = 2 ] && only_masked ghs_FAKEINSTALLATIONTOKENdryrunonly0123 "$o" &&
+  grep -F -q "::add-mask::ghs_FAKEINSTALLATIONTOKENdryrunonly0123" "$o"
+}
+
 U27_CHECKS=(
   "deadline: minute 55, 115, 175, 235 of the paid hours|t_deadline"
   "lease: an idle server of a finished run is taken again (lease, leased written)|t_reuse"
@@ -328,6 +374,8 @@ U27_CHECKS=(
   "label rule: runner-data refuses self-hosted and X64|t_label_refuse"
   "job-started hook: push and dispatch runs of pipeline.yml only|t_hook"
   "registration token: its file and its mask line only, in the user data|t_regtoken"
+  "App token: a JWT signed RS256 by the App's key (verified), the token in the outputs and masked, the key nowhere|t_apptoken"
+  "App token in vivado_server.py: minted once, kept, minted again after 45 min, only masked|t_mint"
 )
 for c in "${U27_CHECKS[@]}"; do check "${c%%|*}" "${c##*|}" "$E" "$WFD"; done
 check "U27 logs and summaries: no token" t_u27_tokens
@@ -369,6 +417,14 @@ mutant "self-hosted allowed" ghrunner.sh '    self-hosted | linux | windows' '  
 mutant "the hook admits every event" user-data-runner.sh 'case "$ev" in push | workflow_dispatch) ;; *) ok=0 ;; esac' 'case "$ev" in *) ;; esac' t_hook
 # shellcheck disable=SC2016
 mutant "the registration token printed" ghrunner.sh '  emit expires_at "$(jq -r' '  echo "token $tok"; emit expires_at "$(jq -r' t_regtoken
+# shellcheck disable=SC2016
+mutant "the JWT not masked" apptoken.sh '  if in_actions; then echo "::add-mask::$jwt"; fi' '' t_apptoken
+mutant "the JWT signed with SHA-1" apptoken.sh 'openssl dgst -sha256 -sign' 'openssl dgst -sha1 -sign' t_apptoken
+# shellcheck disable=SC2016
+mutant "the App's key in the log" apptoken.sh '  rm -f "$EPH_TMP/app.pem"' '  cat "$EPH_TMP/app.pem" >&2; rm -f "$EPH_TMP/app.pem"' t_apptoken
+mutant "the token kept forever" vivado_server.py "TOKEN_AGE_S = 45 * 60" "TOKEN_AGE_S = 10 ** 9" t_mint
+mutant "the minted token printed" vivado_server.py '            tok = rest[0].strip()' '            tok = rest[0].strip()
+            print(tok)' t_mint
 mutant "the fake log prints the token" vivado_server.py '        if not os.environ.get(tokvar, ""):
             raise Fail("%s is not set" % tokvar)
         u = urllib.parse.urlparse(path)' '        note(os.environ.get(tokvar, ""))

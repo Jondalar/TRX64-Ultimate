@@ -164,15 +164,12 @@ jobs:
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
-      - name: App token (the runner registrations of this repository)
+      - name: App token (the runner registrations of this repository; ci/ephemeral/apptoken.sh)
         id: app
-        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510   # v3.3.0
-        with:
-          app-id: ${{ vars.EPH_APP_ID }}
-          private-key: ${{ secrets.EPH_APP_KEY }}
-          owner: ${{ github.repository_owner }}
-          repositories: ${{ github.event.repository.name }}
-          permission-administration: write
+        env:
+          EPH_APP_ID: ${{ vars.EPH_APP_ID }}
+          EPH_APP_KEY: ${{ secrets.EPH_APP_KEY }}
+        run: ci/ephemeral/apptoken.sh --repo "$GITHUB_REPOSITORY" --permission administration=write --outputs "$GITHUB_OUTPUT"
       - name: Names (a new server's, its runner's and its one label)
         id: names
         run: |
@@ -302,15 +299,15 @@ jobs:
         with:
           name: hetzner-bits
           path: ${{ runner.temp }}/hetzner-bits
-      - name: App token (the builds repository's releases)
+      - name: App token (the builds repository's releases; ci/ephemeral/apptoken.sh)
         id: app
-        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510   # v3.3.0
-        with:
-          app-id: ${{ vars.EPH_APP_ID }}
-          private-key: ${{ secrets.EPH_APP_KEY }}
-          owner: ${{ github.repository_owner }}
-          repositories: trx64mc-builds
-          permission-contents: write
+        env:
+          EPH_APP_ID: ${{ vars.EPH_APP_ID }}
+          EPH_APP_KEY: ${{ secrets.EPH_APP_KEY }}
+        run: |
+          set -eu
+          builds=$(sed -n 's/^MC_BUILDS_REPO=//p' ci/pkg.env)
+          ci/ephemeral/apptoken.sh --repo "$builds" --permission contents=write --outputs "$GITHUB_OUTPUT"
       - name: Publish
         env:
           BUILDS_TOKEN: ${{ steps.app.outputs.token }}
