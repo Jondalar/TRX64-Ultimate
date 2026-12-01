@@ -51,6 +51,10 @@ jobs:
     # a pull request from a branch of this repository is the push's run; a fork's pull request runs here
     if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository }}
     uses: ./.github/workflows/matrix.yml
+    # actions: read for the dispatcher alone (U28: the last green run of this ref and its artifact sims-passed); the other jobs keep contents: read
+    permissions:
+      contents: read
+      actions: read
     secrets:
       HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
       EPH_APP_KEY: ${{ secrets.EPH_APP_KEY }}

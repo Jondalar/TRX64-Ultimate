@@ -1,23 +1,28 @@
-# What each bench of ci/sims.txt reads (T31 §Per-bench cache, ci/sims.sh).
+# What each bench of ci/sims.txt reads (T31; U28: the dispatcher decides from it which benches a run needs, ci/benches.py).
 #
 #   @name = spec ...      a macro, replaced wherever @name appears further down
 #   bench: spec ...       the inputs of bench <bench>; an indented line goes on
 #
 # A spec is a git pathspec from the repository root: a file, a directory (every
 # tracked file below it), a :(glob) or an :(exclude). Only tracked files count, so
-# build/ directories and generated files never do. The key also holds the
-# bench's line of ci/sims.txt, the versions of iverilog/ghdl/verilator and KEY_EPOCH of
-# ci/sims.sh. The runner's own content is NOT in it: a comment there used to throw away
-# all 40 markers at once, and then the stage ran every bench.
+# build/ directories and generated files never do. A bench's key is made of the content
+# of these files, its line of ci/sims.txt, KEY_EPOCH of ci/sims.sh and the image of the
+# sims job of .github/workflows/matrix.yml (the simulators); a bench is in M when one of
+# them differs between the run's base and HEAD, and it counts as proven when the last
+# green run of the ref passed it with the key it has now. The runner's own content is
+# NOT in it: a comment there once made every bench run again.
 #
-# A bench without a line here keeps the key of the whole tree (designs cores vendor
-# tools ci): any change in those reruns it, nothing is ever skipped wrongly.
-# A spec that matches no tracked file makes the bench fall back the same way.
-#
-# Keep a line COMPLETE: what a bench reads and this list lacks is a change that does
-# not rerun it. ci/sims.sh --check-deps NAME runs the bench in a copy that holds only
-# these files, so a missing input fails there; the iverilog benches are also checked
-# on every run (the compiler's own list of files it read, ci/sim_iv.sh).
+# Every bench of ci/sims.txt needs its line here: ci/sims.sh runs a bench in a copy that
+# holds only these files (U28, Alex 2026-12-01), so a file a bench reads and its line
+# lacks makes the bench fail at once, and the dispatcher's M is complete by construction.
+# A bench without a line, a macro that is not defined or a spec that matches no tracked
+# file is a lint error (ci/benches.py check, ci/lint.sh tree), never "the whole tree".
+# The ROMs of ci/roms.txt are fetched into the copy (ci/roms.py); a bench that names them
+# lists ci/roms.txt here.
+
+# Keep a line COMPLETE: what its bench reads and the line lacks fails the bench in its copy.
+# ci/sims.sh --whole-tree (on a desk, never under CI) runs it in the checkout instead and,
+# for the iverilog benches, names what the compiler read beyond the line (ci/sim_iv.sh).
 
 # Gideon's VHDL: our copy in vendor/gideon, our patches applied (U20 A1); the benches call
 # tools/gideon_sources.sh, which checks that the copy is there
@@ -86,6 +91,17 @@ turbo: designs/c64_basic/sim/turbo @vcore tools/rom2mem.py
 # (had no line: the whole-tree key reran its 7.5 minutes on every push)
 dbgsess: designs/c64_basic/sim/dbgsess @vcore designs/c64_basic/cart_fill.v designs/c64_basic/dma_win.v
   designs/c64_basic/trx_sys.v @mig tools/gen_cart_descriptors.py tools/cart_descriptors
+# U28: the three Verilator machines that had no line (every change of designs cores vendor tools ci reran them). What their build.sh
+# compiles: icepi's C64 (@vcore: proc_core and the 1541 VIA through ghdl synth, the reDIP and Kawari Verilog, the ROM .mem files through
+# rom2mem) and the designs files it names; ultsys also GHDL's ultimate_sys from build.tcl's read_vhdl list (with its stubs) and boots through
+# ci/bootstate.sh; ring_core also the engine, the cartridge descriptors (gen_cart_descriptors.py) and the MIG model.
+statebus: designs/c64_basic/sim/statebus @vcore designs/c64_basic/dma_win.v designs/c64_basic/trx_sys.v designs/c64_basic/c64_text.v
+  designs/c64_basic/pal_ram.v
+ultsys: designs/c64_basic/sim/ultsys ci/bootstate.sh ci/lib.sh designs/c64_basic/sim/dbgsess/tb_dbgs_top.v designs/c64_basic/sim/usb/unisim_sim.vhd
+  designs/c64_basic/cart_fill.v designs/c64_basic/dma_win.v designs/c64_basic/trx_sys.v designs/c64_basic/ddr2_port.v @bt_vhdl @vcore @gideon
+ring_core: designs/c64_basic/sim/ring/build.sh designs/c64_basic/sim/ring/tb_ring.cpp designs/c64_basic/sim/ring/tb_ring_top.v @vcore
+  designs/c64_basic/dma_win.v designs/c64_basic/trx_sys.v designs/c64_basic/c64_text.v designs/c64_basic/pal_ram.v
+  designs/c64_basic/trx_engine.v designs/c64_basic/cart_fill.v @mig tools/gen_cart_descriptors.py tools/cart_descriptors
 # trx_engine.v's trace former under iverilog
 ring_trace: designs/c64_basic/sim/ring/run_trace.sh designs/c64_basic/sim/ring/tb_eng_trace.v designs/c64_basic/trx_engine.v
 

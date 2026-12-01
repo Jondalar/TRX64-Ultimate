@@ -1,6 +1,7 @@
 name: Sims
 
-# Stage sims: the benches of ci/sims.txt (ci/sims.sh); skipped when nothing they read changed.
+# Stage sims: the benches of ci/sims.txt (ci/sims.sh), every bench of the tier (U28: no PASS markers any more; the GitHub dispatcher
+# picks the benches there, this hand-run stage has none and runs them all).
 # Called by pipeline.yml (workflow_call) and runnable alone (workflow_dispatch).
 # No concurrency group here: a group in a called workflow made every call queue for
 # `gateware` again, so another pipeline slipped in between two stages of this one and
@@ -36,8 +37,8 @@ jobs:
         - /srv/trx64-build/cache:/cache
     # The long benches run one at a time (SOLO_TIMEOUT in ci/sims.sh), so a round that
     # has to rebuild all of them is hours, not minutes: slot 2942 s, turbo 2043 s,
-    # ddr2_test 1671 s measured on 2026-11-01. A normal round runs a handful and ends
-    # in minutes; this limit is for the rare full one.
+    # ddr2_test 1671 s measured on 2026-11-01. Without the PASS markers (U28) every
+    # round is a full one; this pipeline runs only by hand (U20 E).
     timeout-minutes: 300
     defaults:
       run:

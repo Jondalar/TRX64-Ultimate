@@ -12,6 +12,8 @@
 #  - the workflows: parse, every `needs:` names a job, every `uses:` a file (.gitea and .github); tools/check_workflows.py over .github
 #    (pinned actions and images, no self-hosted runner, permissions, the pre-release job's guard, the jobs' outputs)
 #  - ci/select.sh: its answers for the cases the workflows rely on
+#  - the dispatcher's bench selection (U28, ci/test_benches.py): fake git trees and a fake API, each case with a planted-fault control; and
+#    ci/sims.sh --only/--passed in a fake tree; every bench of ci/sims.txt has a ci/sims.deps line that resolves (ci/benches.py check)
 #  - ci/vivado.env against the Gitea bitstream stage (tools/check_vivado_env.py); ci/keys.sh against gateware_key of ci/lib.sh
 #  - the scripts that read and write the builds repository, against a fake API on 127.0.0.1 (ci/test_builds.py)
 #  - ci/roms.py: its unit test (no network) and the pins of ci/roms.txt
@@ -90,6 +92,8 @@ for p in glob.glob(".gitea/workflows/*.yml") + glob.glob(".github/workflows/*.ym
             print(f"{p}: job {name} uses {j['uses']}, which does not exist"); ok = False
 sys.exit(0 if ok else 1)
 PY
+check "bench selection (U28)" python3 -I ci/test_benches.py
+check "bench deps (U28: every bench of ci/sims.txt has its ci/sims.deps line)" python3 -I ci/benches.py check
 check "workflow lint (.github, U20 B)" bash -c 'python3 tools/check_workflows.py --selftest && python3 tools/check_workflows.py'
 check "vivado env (U20 A7)" bash -c 'python3 tools/check_vivado_env.py --selftest && python3 tools/check_vivado_env.py'
 check "keys (U20 A7)" keys_agree

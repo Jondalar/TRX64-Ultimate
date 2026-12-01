@@ -7,7 +7,8 @@
 #   ci/sim_iv.sh tb_scaler.v [iverilog options...]
 #
 # With SIM_DEPS_LOG set (ci/sims.sh does) the repository files the compiler read
-# are appended to it, one path per line: ci/sims.sh checks them against ci/sims.deps.
+# are appended to it, one path per line: ci/sims.sh --whole-tree checks them against ci/sims.deps (in a bench's
+# copy, the U28 default, a file the line lacks is not there to read).
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 here="$root/designs/c64_basic"

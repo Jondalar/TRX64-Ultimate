@@ -7,7 +7,7 @@
   roms.py fetch [--root DIR] [--list FILE] [--store DIR] [--bench NAME] [--strict] [PATH ...]
       makes each pinned file exist at DIR/<path> (DIR defaults to the repository root) with the pinned size and SHA-256:
       kept when it is there, else copied from the store (--store; else ROMS_STORE, where an empty value means none; else /cache/roms
-      when /cache can be written, the runner's cache that ci/sims.sh keeps its markers in; files named by their SHA-256), else
+      when /cache can be written, the Gitea runners' cache volume; files named by their SHA-256), else
       downloaded (and then put into the store). PATH ... or --bench NAME limit the work to those files.
       exit 0 all present (or, without --strict, a source could not be reached: a MISSING line says so),
       exit 1 a size or hash is wrong (the bad file is never written; a kept file with a wrong hash stays and is reported),

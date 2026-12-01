@@ -349,10 +349,11 @@ Built:
   `trx64u-sim@sha256:3e366a08…25e0` (lint, sims; the same OSS CAD Suite 2026-09-27 as our `trx64-sim-env:4`), `trx64u-emu@sha256:250f08bb…2281` (since 2026-11-25 `ba18a018…7984`, built with ue2emu's `net` feature, MultiCore T261 D8: our emulator step needs the network)
   (emu: build image plus ue2emu v0.7.0); actions pinned at their SHAs (checkout v4.2.2, cache v4.2.3, upload v4.6.2, download v4.3.0). Caches:
   the SDK release files (key: hash of `sdk.pin`), the restored bitstream entry (key: the entry name, D40), the bench markers and ROM store
-  (`ci-cache-sims-c64_basic-<sha>`, shared with the nightly), Gideon's ROM folder (key: its commit). Not taken: ccache (D41): the SDK's makefiles
+  (`ci-cache-sims-c64_basic-<sha>`, shared with the nightly; U28 replaced the markers: the dispatcher selects the benches from the last
+  green run's artifact `sims-passed`, the cache keeps only the ROMs, `bench-roms-<hash>`), Gideon's ROM folder (key: its commit). Not taken: ccache (D41): the SDK's makefiles
   call `$(RV_PREFIX)gcc`/`ld` with no launcher, and a launcher in `RV_PREFIX` would also front `ld`.
 - **4, sims, emulator, workflow lint.** `ci/select.sh sims-demand` (MultiCore's rule: 2 on `integration`, `integ-*`, `release/*`, tags,
-  `SIMS_INPUT=true` or `[sims]`, else 0; `sims-tier` stays for Gitea); the matrix's `sims` job runs `ci/sims.sh -t <tier>` before Vivado;
+  `SIMS_INPUT=true` or `[sims]`, else 0; `sims-tier` stays for Gitea); the matrix's `sims` job runs `ci/sims.sh -t <tier>` before Vivado (U28: the dispatcher's list, `ci/sims.sh --only`);
   `.github/workflows/nightly.yml` runs tier 2 (schedule, dispatch, or a push to `scratch/nightly/**` with `[nightly]` until the switch). The emulator
   step: `ci/emu_roms.sh` fetches `roms/` of GideonZ/1541ultimate 700c7f2f (MultiCore's pin; tree id e3085066 read from GitHub 2026-11-25) and checks
   the tree id, then `emu_ops.py --check base/ops_trx64u.txt` runs the `.cor` with its own app; no work directory is kept (it holds the ROMs).

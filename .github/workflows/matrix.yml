@@ -6,7 +6,8 @@ run-name: "matrix @${{ github.event.pull_request.head.sha || github.sha }}"
 # libraries linked with MultiCore's SDK into trx64u.cor). The thirteen steps from left to right (1 lint, 2 unit tests, 3 what has changed, 4 comparison,
 # 5 what must be in it, 6 build, 7 complete and fits, 8-10 tests, 11 package, 12 emulator tests, 13 deliver); a lane leaves a step empty when it does
 # not have it (ci/lane.sh names which). No SDK lane (we take MultiCore's SDK by its pin, sdk.pin sdk_release, D11), no host lane, no DFX lanes.
-# ci/dispatch.py decides what this push has to do; ci/lane.sh runs one step of one lane. Called by pipeline.yml, whose runs the builder serves.
+# ci/dispatch.py decides what this push has to do, the benches that run included (U28); ci/lane.sh runs one step of one lane. Called by pipeline.yml,
+# whose runs the builder serves.
 # U27 (docs/specs/U27-vivado-hetzner-switch.md): where Vivado runs is the repository variable VIVADO_HOST (builder, the default, or hetzner; the
 # workflow "Vivado: Builder oder Hetzner" sets it). With hetzner the builder's work order is empty and the jobs hz_start, hz_vivado and hz_publish
 # build the missing entries on the repository's Hetzner server and publish them in the builder's form; the bitstream job then fetches them as
@@ -24,22 +25,28 @@ on:
         required: false
 
 jobs:
-  # Every push: the plan, the lanes and steps of this push (ci/dispatch.py, the matrix in the summary), the work order of the builder (ci/order.py)
+  # Every push: the plan, the lanes and steps of this push (ci/dispatch.py, the matrix in the summary), the benches that run (U28, ci/benches.py: M,
+  # proven, to run, in the summary and in plan.json), the work order of the builder (ci/order.py). actions: read: the last green run of this ref and
+  # its artifact sims-passed (by run id).
   dispatch:
     name: Dispatcher (what this push has to do)
     runs-on: ubuntu-latest
     container:
       image: ghcr.io/jondalar/trx64u-build@sha256:706a976b56de400970d5af3bac9358d063c1d87defe6a3630d3ed26c5bae0c08
     timeout-minutes: 30
+    permissions:
+      contents: read
+      actions: read
     env:
       CI_BRANCH: ${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.number) || github.ref_name }}
       CI_REF_TYPE: ${{ github.ref_type }}
+      CI_EVENT: ${{ github.event_name }}
     outputs:
       lint_groups: ${{ steps.dispatch.outputs.lint_groups }}
       bits: ${{ steps.dispatch.outputs.bits }}
       cores: ${{ steps.dispatch.outputs.cores }}
       sims: ${{ steps.dispatch.outputs.sims }}
-      sims_tier: ${{ steps.dispatch.outputs.sims_tier }}
+      sims_run: ${{ steps.dispatch.outputs.sims_run }}
       missing: ${{ steps.order.outputs.missing }}
       entries: ${{ steps.order.outputs.entries }}
       vivado_host: ${{ steps.host.outputs.vivado_host }}
@@ -81,11 +88,12 @@ jobs:
             echo
           } >> "$GITHUB_STEP_SUMMARY"
           echo "Vivado host of this run: $host ($why)"
-      - name: 3 What has changed and the dispatcher (the lanes and steps of this push)
+      - name: 3 What has changed and the dispatcher (the lanes and steps of this push, the benches that run)
         id: dispatch
         env:
           SIMS_INPUT: ${{ contains(github.event.inputs.extra, 'sims') }}
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -eu
           tier="$(ci/select.sh sims-demand)"
@@ -393,10 +401,12 @@ jobs:
       - name: Lint
         run: ci/lint.sh "$GROUP"
 
-  # the bitstream lane, step 2: the benches of ci/sims.txt, on demand only ("[sims]", the dispatch input, integration, tags), before Vivado. Per-bench
-  # PASS markers (ci/sims.sh) and the bench ROMs (ci/roms.py's store) are kept in GitHub's cache; a hosted job stops after 6 h.
+  # the bitstream lane, step 2: the benches of ci/sims.txt, on demand only ("[sims]", the dispatch input, integration, tags), before Vivado. Which of
+  # them run is the dispatcher's decision (U28, ci/benches.py: plan.json's benches); this job runs exactly that list, an empty one too (and says
+  # so), and hands the benches proven for this commit on as the artifact sims-passed, which the next run's dispatcher reads by run id. GitHub's
+  # cache holds only the bench ROMs (ci/roms.py's store). A hosted job stops after 6 h.
   sims:
-    name: "2 Sims (bits:${{ matrix.bits }}, tier ${{ needs.dispatch.outputs.sims_tier }})"
+    name: "2 Sims (bits:${{ matrix.bits }}, ${{ needs.dispatch.outputs.sims_run }} to run)"
     needs: dispatch
     if: ${{ !cancelled() && needs.dispatch.result == 'success' && needs.dispatch.outputs.sims != '[]' }}
     runs-on: ubuntu-latest
@@ -410,7 +420,6 @@ jobs:
     env:
       CI_BRANCH: ${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.number) || github.ref_name }}
       CI_REF_TYPE: ${{ github.ref_type }}
-      TIER: ${{ needs.dispatch.outputs.sims_tier }}
       # ci/sims.sh: the hosted runner's speed varies by a third, so its benches get 1.5 times ci/sims.txt's timeouts
       CI_SIMS_TMO_PCT: "150"
     steps:
@@ -427,20 +436,39 @@ jobs:
         run: |
           {
             echo "CI_HANDOFF=$RUNNER_TEMP/handoff"
-            echo "CI_SIMS_OK=$RUNNER_TEMP/ci-cache/sims-ok"
-            echo "ROMS_STORE=$RUNNER_TEMP/ci-cache/roms"
+            echo "ROMS_STORE=$RUNNER_TEMP/roms"
             echo "CI_SIMS_JOBS=$(nproc)"
           } >> "$GITHUB_ENV"
-          mkdir -p "$RUNNER_TEMP/handoff" "$RUNNER_TEMP/ci-cache/sims-ok" "$RUNNER_TEMP/ci-cache/roms"
+          mkdir -p "$RUNNER_TEMP/handoff" "$RUNNER_TEMP/roms"
       - uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684   # v4.2.3
         with:
-          path: ${{ env.CI_TEMP }}/ci-cache
-          # one key per run and leg; the leg restores its newest entry
-          key: ci-cache-sims-${{ matrix.bits }}-${{ github.sha }}
-          restore-keys: |
-            ci-cache-sims-${{ matrix.bits }}-
-      - name: Benches
-        run: ci/sims.sh -t "$TIER"
+          path: ${{ env.CI_TEMP }}/roms
+          key: bench-roms-${{ hashFiles('ci/roms.txt') }}
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093   # v4.3.0
+        with:
+          name: plan
+          path: ${{ env.CI_TEMP }}/handoff
+      - name: Benches (exactly the dispatcher's list)
+        run: |
+          set -eu
+          python3 -I ci/benches.py list --plan "$CI_HANDOFF/plan.json" > "$CI_HANDOFF/benches.run"
+          ci/sims.sh --only "$CI_HANDOFF/benches.run" --passed "$CI_HANDOFF/benches.passed"
+      - name: The benches proven for this commit (the artifact sims-passed)
+        env:
+          SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -eu
+          # into a file first: a failing ci/benches.py fails this step (a pipe into tee would hide its exit code)
+          python3 -I ci/benches.py passed --plan "$CI_HANDOFF/plan.json" --passed "$CI_HANDOFF/benches.passed" --run "$GITHUB_RUN_ID" \
+            --sha "$SHA" --out "$CI_HANDOFF/sims-passed/sims-passed.json" > "$CI_HANDOFF/passed.out"
+          cat "$CI_HANDOFF/passed.out"
+          cat "$CI_HANDOFF/passed.out" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02   # v4.6.2
+        with:
+          name: sims-passed
+          path: ${{ env.CI_TEMP }}/handoff/sims-passed
+          retention-days: 90
+          if-no-files-found: error
 
   # the bitstream lane - 3 key, 6 Vivado (the builder, while this job waits at the environment bitstreams; U27: or the hz_* jobs, which this job
   # needs, and then the environment bitstreams-hetzner, which waits for nothing: the builder may be off), 7 report, 11 keep (the entry restored
