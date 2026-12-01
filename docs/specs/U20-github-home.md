@@ -763,7 +763,7 @@ every layer is kept twice. `snapshot.sh` now writes `"containerd-snapshotter": f
 F-b's runs (2026-11-25, branch `scratch/vivado-<type>-t<threads>` at `1a45dd0`/`94dc08c`, key `c64u-0dce5fff4ef99009`, compared with the
 builder's release of that key; Vivado's own elapsed time per command, summed over the three designs c64_basic, ddr2_test, hdmi_test):
 
-| | builder (3 threads) | CCX23, 3 threads (run 45629761710) | CCX33, 8 threads (run 45630520133) |
+| | builder (8 threads: its release's log, "maximum of 8 CPUs"; corrected by U27) | CCX23, 3 threads (run 45629761710) | CCX33, 8 threads (run 45630520133) |
 |---|---|---|---|
 | cores, price (net, the API's, nbg1) | 16 | 4 dedicated, EUR 0.1378/h | 8 dedicated, EUR 0.2219/h |
 | server running / runner online (s after the create request) | - | 23 / 74 | 28 / 76 |

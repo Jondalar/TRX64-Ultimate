@@ -279,6 +279,24 @@ jobs:
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
+      # the environment check: when ci/ephemeral/parity.txt names a commit and its entry (one the builder has published), that tree is built
+      # first and compared with the builder's release (ci/ephemeral/vivado_build.sh --parity); its verdict does not stop this commit's build
+      - name: Parity build (ci/ephemeral/parity.txt)
+        id: parity
+        continue-on-error: true
+        run: |
+          if [ ! -f ci/ephemeral/parity.txt ]; then echo "no ci/ephemeral/parity.txt: no parity build"; exit 0; fi
+          read -r sha entry < ci/ephemeral/parity.txt
+          ci/ephemeral/vivado_build.sh --parity "$sha" "$entry" "$RUNNER_TEMP/parity"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02   # v4.6.2
+        if: ${{ always() && hashFiles('ci/ephemeral/parity.txt') != '' }}
+        with:
+          name: hetzner-parity
+          path: |
+            ${{ runner.temp }}/parity
+            ${{ runner.temp }}/parity.*/tree/designs/*/build/vivado.log
+          retention-days: 7
+          if-no-files-found: ignore
       - name: Vivado (every designs/*/build.tcl, in vivado-env:2024.1)
         run: ci/ephemeral/vivado_build.sh "$RUNNER_TEMP/hetzner-bits"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02   # v4.6.2

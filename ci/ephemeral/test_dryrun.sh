@@ -375,6 +375,99 @@ t_mint() {
   grep -F -q "::add-mask::ghs_FAKEINSTALLATIONTOKENdryrunonly0123" "$o"
 }
 
+# the live Vivado log (vivado_follow.py): a writer plays a Vivado log into two designs' files, slowly; the follower prints the progress lines
+# at once (the first is there while the writer still sleeps), leaves the rest out, prefixes the design, prints a last line without newline,
+# and ends by itself when the writer is gone, also when it is killed
+mkdir -p "$U/fw/designs/c64_basic/build" "$U/fw/designs/ddr2_test/build"
+cat > "$U/fw/play.sh" <<'SH'
+#!/bin/bash
+# play.sh DIR: writes the logs as Vivado would, with pauses
+a=$1/designs/c64_basic/build/vivado.log b=$1/designs/ddr2_test/build/vivado.log
+printf '%s\n' '#-----------------------------------------------------------' 'Command: synth_design -top top -part xc7a50tfgg484-1' 'INFO: [Synth 8-7079] Multithreading enabled' >> "$a"
+sleep 3
+printf '%s\n' 'Start Handling Custom Attributes' 'WARNING: [Synth 8-7129] Port x in module y is either unconnected' 'Finished RTL Elaboration : Time (s): cpu = 00:00:10' \
+  'synth_design completed successfully' 'synth_design: Time (s): cpu = 00:01:39 ; elapsed = 00:01:40' 'Phase 1 Placer Initialization' \
+  'Phase 1 Placer Initialization | Checksum: 1a2b3c' 'INFO: [Place 30-746] Post Placement Timing Summary WNS=-0.358.' \
+  'Starting Routing Task' ' Number of Nodes with overlaps = 1234' 'INFO: [Route 35-416] Intermediate Timing Summary | WNS=0.012 | TNS=0.000 |' \
+  'CRITICAL WARNING: [Vivado 12-4739] create_clock:No valid object(s) found' 'Time (s): cpu = 00:00:01 ; elapsed = 00:00:01 . Memory (MB): peak = 1' >> "$a"
+printf '%s\n' '=== ddr2_test (c64u)' 'Command: place_design -directive ExtraTimingOpt' >> "$b"
+printf '%s' 'ERROR: [Place 30-99] Placer failed with error' >> "$b"
+sleep "${2:-1}"
+SH
+chmod +x "$U/fw/play.sh"
+follow_run() {   # follow_run E-DIR KILL: the writer, the follower beside it; KILL=1 kills the writer while it sleeps
+  local d=$U/fw wp fp n=0
+  rm -f "$d"/designs/*/build/vivado.log "$d/out" "$d/early"
+  "$d/play.sh" "$d" 30 & wp=$!
+  python3 -I "$1/vivado_follow.py" --pid "$wp" --interval 0.2 "$d/designs/c64_basic/build/vivado.log" "$d/designs/ddr2_test/build/vivado.log" > "$d/out" 2>&1 & fp=$!
+  sleep 1.5
+  cp "$d/out" "$d/early"
+  if [ "$2" = 1 ]; then sleep 3; kill -9 "$wp"; else sleep 3; kill "$wp"; fi
+  wait "$wp" 2> /dev/null || true
+  while kill -0 "$fp" 2> /dev/null && [ "$n" -lt 20 ]; do sleep 0.25; n=$((n + 1)); done
+  if kill -0 "$fp" 2> /dev/null; then kill "$fp"; wait "$fp" 2> /dev/null; return 1; fi   # it did not end by itself
+  wait "$fp"
+}
+t_follow() {
+  local d=$U/fw
+  follow_run "$1" 0 || return 1
+  [ -n "${MUTANT:-}" ] || cat "$d/out" >> "$LOG"
+  grep -F -x -q 'c64_basic | Command: synth_design -top top -part xc7a50tfgg484-1' "$d/early" &&
+  [ "$(cat "$d/out")" = "c64_basic | Command: synth_design -top top -part xc7a50tfgg484-1
+c64_basic | Start Handling Custom Attributes
+c64_basic | Finished RTL Elaboration : Time (s): cpu = 00:00:10
+c64_basic | synth_design completed successfully
+c64_basic | synth_design: Time (s): cpu = 00:01:39 ; elapsed = 00:01:40
+c64_basic | Phase 1 Placer Initialization
+c64_basic | INFO: [Place 30-746] Post Placement Timing Summary WNS=-0.358.
+c64_basic | Starting Routing Task
+c64_basic |  Number of Nodes with overlaps = 1234
+c64_basic | INFO: [Route 35-416] Intermediate Timing Summary | WNS=0.012 | TNS=0.000 |
+c64_basic | CRITICAL WARNING: [Vivado 12-4739] create_clock:No valid object(s) found
+ddr2_test | === ddr2_test (c64u)
+ddr2_test | Command: place_design -directive ExtraTimingOpt
+ddr2_test | ERROR: [Place 30-99] Placer failed with error" ]
+}
+t_follow_killed() { follow_run "$1" 1 && grep -F -q 'ddr2_test | ERROR: [Place 30-99] Placer failed with error' "$U/fw/out"; }
+
+# the parity verdict (vivado_parity.py): two entries made here; the same -> 0; 8 bytes of c64_basic may differ, 9 not, none of ddr2_test;
+# another WNS, another LUT count, another key -> 1
+mkpar() {   # mkpar DIR: an entry of three designs
+  local d=$1 x
+  mkdir -p "$d"
+  echo 35b133af40eab0e3 > "$d/key"
+  printf 'c64_basic 0.005\nddr2_test 2.995\nhdmi_test none\n' > "$d/wns.txt"
+  for x in c64_basic ddr2_test hdmi_test; do
+    { printf 'HEADER %s 12:00:00 ' "$x"; printf '\xaa\x99\x55\x66'; head -c 4096 /dev/zero | tr '\0' 'Q'; } > "$d/$x.bit"
+    printf '| Slice LUTs                 | 28504 |\n| Slice Registers            | 31396 |\n| Block RAM Tile    |   64 |\n| DSPs           |   34 |\n' > "$d/$x.utilization.rpt"
+  done
+}
+flip() {   # flip FILE OFFSET COUNT: COUNT bytes from OFFSET after the sync word changed
+  python3 -I - "$@" <<'PY'
+import sys
+p, off, n = sys.argv[1], int(sys.argv[2]), int(sys.argv[3])
+b = bytearray(open(p, "rb").read())
+i = b.find(bytes.fromhex("aa995566")) + off
+b[i:i + n] = b"R" * n
+open(p, "wb").write(bytes(b))
+PY
+}
+t_parity() {
+  local e=$1 P=$U/par r=0 c
+  rm -rf "$P"; mkpar "$P/b"
+  par() { rm -rf "$P/h"; cp -R "$P/b" "$P/h"; "$@"; python3 -I "$e/vivado_parity.py" "$P/h" "$P/b" > "$P/out.md"; }
+  par true || return 1
+  grep -F -q "**Parity: yes.**" "$P/out.md" || return 1
+  par flip "$P/h/c64_basic.bit" 100 8 || return 1
+  for c in "flip $P/h/c64_basic.bit 100 9" "flip $P/h/ddr2_test.bit 100 1" "sed -i.o s/0.005/-0.001/ $P/h/wns.txt" \
+           "sed -i.o s/28504/28505/ $P/h/c64_basic.utilization.rpt" "sed -i.o s/35b133af40eab0e3/bc3a6b7d57b886f0/ $P/h/key" "rm $P/h/hdmi_test.bit"; do
+    # shellcheck disable=SC2086  # the command and its arguments
+    if par $c; then r=1; fi
+    grep -F -q "**Parity: NO.**" "$P/out.md" || r=1
+  done
+  [ "$r" = 0 ]
+}
+
 U27_CHECKS=(
   "deadline: minute 55, 115, 175, 235 of the paid hours|t_deadline"
   "lease: an idle server of a finished run is taken again (lease, leased written)|t_reuse"
@@ -398,6 +491,9 @@ U27_CHECKS=(
   "App token in vivado_server.py: minted once, kept, minted again after 45 min, only masked|t_mint"
   "App token: a longer form with dots and dashes passes; a quote, a backslash or a blank is refused|t_tokform"
   "registration token: a longer form goes into the user data; an apostrophe, a quote, a backslash or a blank is refused|t_regform"
+  "live Vivado log: the progress lines at once, the rest left out, the design in front, a last line without newline; ends with the writer|t_follow"
+  "live Vivado log: ends by itself when the writer is killed|t_follow_killed"
+  "parity: the same entry passes, 8 bytes of c64_basic may differ; 9 bytes, ddr2_test, WNS, LUTs, key, a missing bitstream fail|t_parity"
 )
 for c in "${U27_CHECKS[@]}"; do check "${c%%|*}" "${c##*|}" "$E" "$WFD"; done
 check "U27 logs and summaries: no token" t_u27_tokens
@@ -448,6 +544,14 @@ mutant "the App's key in the log" apptoken.sh '  rm -f "$EPH_TMP/app.pem"' '  ca
 mutant "any token form taken" apptoken.sh '  case "$tok" in *[!!-~]*' '  case "$tok" in NONE' t_tokform
 # shellcheck disable=SC2016
 mutant "any registration token form taken" ghrunner.sh '  case "$1" in *[!!-~]*' '  case "$1" in NONE' t_regform
+mutant "the follower leaves out ERROR" vivado_follow.py '  | (?:ERROR|CRITICAL\ WARNING):.*' '  | CRITICAL\ WARNING:.*' t_follow
+mutant "the follower buffers its output" vivado_follow.py '            sys.stdout.flush()' '            pass' t_follow
+mutant "the follower never ends" vivado_follow.py '    while alive(a.pid):' '    while True:' t_follow_killed
+mutant "the follower drops the last line" vivado_follow.py '            if last and self.part[p]:' '            if False:' t_follow
+mutant "the follower prints every line" vivado_follow.py '        if FILTER.match(line):' '        if True:' t_follow
+mutant "parity ignores 9 bytes in c64_basic" vivado_parity.py 'TIMESTAMPED = {"c64_basic": 8}' 'TIMESTAMPED = {"c64_basic": 9}' t_parity
+mutant "parity ignores WNS" vivado_parity.py '        good_wns = design in wh and wh.get(design) == wb.get(design)' '        good_wns = True' t_parity
+mutant "parity ignores the key" vivado_parity.py '    if kh != kb or kh == "-":' '    if False:' t_parity
 mutant "the token kept forever" vivado_server.py "TOKEN_AGE_S = 45 * 60" "TOKEN_AGE_S = 10 ** 9" t_mint
 mutant "the minted token printed" vivado_server.py '            tok = rest[0].strip()' '            tok = rest[0].strip()
             print(tok)' t_mint

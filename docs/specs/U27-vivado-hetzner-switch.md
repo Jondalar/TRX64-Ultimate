@@ -51,6 +51,9 @@ trx64mc-builds).
   installation token itself (a JWT of the App signed by openssl, then `POST /app/installations/{id}/access_tokens` with the repositories and
   permissions), masks the JWT and the token, keeps the key in a mode-600 temporary file only. It also answers a second need: an installation
   token lives one hour, the keeper up to six, so `vivado_server.py` mints a new one when its last is 45 minutes old.
+- **D8 (Alex, 2026-12-01, through the TRX64U-FW session): Vivado's output live and filtered in the step log** (§3 `hz_vivado`).
+- **D9 (TRX64U-FW session, 2026-12-01): environment parity is proven on the server with known-good gateware** before a Hetzner placement
+  failure is taken for the design's (§3 `hz_vivado`, §7).
 
 ## 3. Design
 
@@ -71,8 +74,22 @@ for the Hetzner jobs. With `builder` everything is as before.
   registration is removed and the job fails) and records its id. A failed job deletes a server it made.
 - `hz_vivado` (on the server's runner, `runs-on: [<its random label>]`, 90 min; no secret): `ci/ephemeral/vivado_build.sh` runs what the
   builder runs, `ci/bitstream.sh c64u` (every `designs/*/build.tcl`, XC7A50T) in `vivado-env:2024.1` (the snapshot's image, its ID checked),
-  with the options of `ci/vivado.env`, the server's Vivado cache as `TRX_CACHE`, all cores; the cache entry `c64u-<key>` goes to the artifact
-  `hetzner-bits`; a failed build's Vivado log and reports to `hetzner-vivado-failed`.
+  with the options of `ci/vivado.env`, the server's Vivado cache as `TRX_CACHE`, the builder's 8 threads (`general.maxThreads`, on the
+  CCX23's 4 cores; `EPH_VIVADO_THREADS` sets another); the cache entry `c64u-<key>` goes to the artifact `hetzner-bits`; a failed build's
+  Vivado log and reports to `hetzner-vivado-failed`.
+  - **Live log (D8).** The container runs in the background; `ci/ephemeral/vivado_follow.py` reads every `designs/<design>/build/vivado.log`
+    as Vivado writes it and prints, flushed per line and behind the design's name, the progress lines: each step's command, end and time
+    (synth_design, opt_design, place_design, phys_opt_design, route_design, write_bitstream), the phases (start lines), the tasks,
+    synthesis' Start/Finished lines, every timing summary with WNS/TNS, the router's overlap counts, every ERROR and CRITICAL WARNING, and
+    build.tcl's `===` lines; about 150 to 300 lines per design. It ends by itself one read after the container's client is gone (finished,
+    failed or killed); the build gives it 15 s, then kills it. The whole log stays in the entry's `reports.tar.gz` and in the failed build's
+    artifact.
+  - **Parity build (D9).** When `ci/ephemeral/parity.txt` names a commit and its entry (`<sha> c64u-<key>`, a key the builder has
+    published), the job first builds that commit's tree (`vivado_build.sh --parity`: fetched by its hash into a repository of its own) and
+    `ci/ephemeral/vivado_parity.py` compares it with the builder's release (downloaded, SHA256SUMS checked): key, WNS, LUT/FF/BRAM/DSP and the
+    configuration data after the sync word per design; parity allows 8 differing bytes in c64_basic (USR_ACCESS timestamp and CRC). The
+    table goes to the summary, the entry and a failed tree's logs to the artifact `hetzner-parity`; nothing is published, and the verdict
+    does not stop the commit's own build. Without the file nothing happens.
 - `hz_publish` (GitHub-hosted, 20 min): an App token (`apptoken.sh`: trx64mc-builds, Contents: write); `ci/publish_bits.py` checks the entry (a name of this
   tree's `ci/keys.sh` and of the work order, `key`, `from` = this commit, one bitstream per design, timing met, plain files) and publishes it in
   the builder's form: tag and name `fw-bit-c64u-<key>`, a pre-release on the default branch, the body "Cache entry `c64u-<key>`, built from
@@ -116,7 +133,7 @@ No new action: the installation tokens come from `ci/ephemeral/apptoken.sh` (D7)
 
 ## 4. Checks
 
-- `ci/ephemeral/test_dryrun.sh`: 108 checks, no network. The U27 part runs `vivado_server.py` against `--fake` worlds (a simulated Hetzner
+- `ci/ephemeral/test_dryrun.sh`: 119 checks, no network. The U27 part runs `vivado_server.py` against `--fake` worlds (a simulated Hetzner
   project, GitHub repository and clock): minute 55/115/175/235; reuse; no take 2 min before a mark (the guard is 3), none at minute 56, again at 58; no closing
   server, no offline runner; idle → deleted at 55 with its registration and "none left" in the summary; busy at 55 → deleted at 115; a server a
   newer run leased is left to it; hand-over only once Result is done; adoption; a take during a close wins; the sweep; attach refuses a runner
@@ -124,11 +141,14 @@ No new action: the installation tokens come from `ci/ephemeral/apptoken.sh` (D7)
   job-started hook (push, dispatch, tag pass; pull_request, pull_request_target, another workflow, another repository fail); the
   registration token only in its 600 file and its mask line; the App token (D7: the JWT's RS256 signature verified with the public half of a
   key made by the test, token and JWT only masked, the key nowhere; `vivado_server.py` mints once, keeps it, mints again after 45 min); no
-  token in any log. 27 negative controls: each check run on a copy with
+  token in any log; the live log (the progress lines at once and only those, the design in front, a last line
+  without newline, the end with the writer, also a killed one); the parity verdict (8 bytes of c64_basic pass; 9 bytes, another design's
+  byte, WNS, LUTs, key, a missing bitstream fail). 35 negative controls: each check run on a copy with
   one planted fault (minute 60, no guards, a closing server taken, no decision window, a busy runner idle, a live run's server adopted, no
   or early hand-over, no adoption, no recheck wait, a held server swept, any labels attached, self-hosted on hz_vivado, default labels, the
   label refusal off, the hook open, the registration token or an API token printed, the JWT unmasked or signed with SHA-1, the App's key
-  in the log, any App or registration token form taken, the minted token kept forever or printed) must fail, and does.
+  in the log, any App or registration token form taken, the minted token kept forever or printed, the follower without ERROR, buffered,
+  endless, without the last line or unfiltered, the parity blind to 9 bytes, to WNS or to the key) must fail, and does.
 - `ci/test_builds.py` (in `ci/lint.sh tree`): `order.py` with `ORDER_HOST=hetzner` (empty builder order, `entries`), an unknown host refused;
   `publish_bits.py` against the fake GitHub API: the release in the builder's form (tag, name, body, pre-release, branch, assets,
   `reports.tar.gz` members, `SHA256SUMS`), `fetch_bits.py` takes it; a foreign entry, a `from` of another commit, a missing bitstream,
@@ -176,3 +196,11 @@ limit of the project is 8: two CCX23 (TRX64-Ultimate and Kawari) fit; F-b's serv
   `designs/c64_basic/av_out.v`. `hz_publish` and `bits` skipped; the keeper holds the server to 16:05:32 UTC. A failed build kept only
   `ci/bitstream.sh`'s last lines (no shell on the server, the next checkout cleans): `hz_vivado` now uploads `designs/*/build/vivado.log`
   and `*.rpt` of a failed build as the artifact `hetzner-vivado-failed` (7 days). 65362f0 (docs only) started no run (`paths-ignore`).
+- 2026-12-01: 6552e8f. Run 46679526421: the first run's keeper handed the server over at 15:29:19 UTC (a newer run of the branch queued, its
+  Result done); the new run's keeper adopted it, `hz_start` took it again at 15:30 ("reused=true", runner online after 0 s, 22 s for the
+  job). The same build failed the same way (post-placement WNS -0.358 ns, 'failed to commit all instances'); the artifact
+  `hetzner-vivado-failed` now holds the whole log. Its threads: 4 here, and the builder's releases' logs say "maximum of 8 CPUs"
+  (35b133af40eab0e3, and 0dce5fff4ef99009 of F-b, whose table said 3: corrected in U20). So the server now runs the builder's 8 threads.
+- 2026-12-01: D8 (the live log) and D9 (parity): `ci/ephemeral/parity.txt` names e50aee6 and `c64u-35b133af40eab0e3`, the builder's
+  release of run 46559760817 (c64_basic WNS +0.005 ns, 28,504 LUTs). The next run builds it on the server, then the A/V fix, both with 8
+  threads.
