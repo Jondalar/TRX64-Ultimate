@@ -157,3 +157,19 @@ key and copy rules are proven by `ci/test_benches.py`.
 - 2026-12-01: built on `u28-bench-select` from `origin/integration` 44de322. The branch's own diff touches no bench input (CI scripts, the
   workflows, docs; `ci/sim_iv.sh` and the other comment edits are comment-only), so its M is empty: the real runs prove the path (dispatcher,
   API, artifact, empty list), the bench path is proven by the nightly dispatched on the branch (every bench in its copy).
+- 2026-12-01, hand-over (the agent stops at its context limit). **Done:** in 5c5fe79 the selection (D1, D5-D7), the sims job and
+  `ci/sims.sh --only/--passed`, the markers gone, and all three of Alex's additions: the deps lines for statebus, ultsys (with `ci/lib.sh`,
+  which `ci/bootstate.sh` sources) and ring_core (D3, §3.6); no whole-tree fallback, a missing or wrong line is a lint error
+  (`ci/benches.py check`, D3); comment-insensitive M and keys (D2, §3.2); every bench in its deps copy, `--whole-tree` refused under CI (D4).
+  In 8374f61 the version fix of `ci/lane.sh` (§5), the nightly (no push trigger, input `benches`, off by Alex's decision). Checks green
+  on the Mac: `ci/lint.sh tree` (43 bench-selection checks), `test_dryrun.sh`, `check_workflows.py`, the public tree. Push run of 8374f61
+  (46748745472) green, the emulator step included. **Next:** the two proof runs on 8374f61, followed by the TRX64U-FW session:
+  46748764664 (dispatch `extra=sims`) must show M 0 of 47, last green run none, sims job "0 to run" green, artifact `sims-passed`, the run
+  green; 46748786162 (the same commit) must show last green run used = 46748764664 (its list read), M 0, proven 0, to run 0, the sims job
+  green. Then §5 gets both ids. **Paths:** `ci/benches.py`, `ci/test_benches.py`, `ci/dispatch.py`, `ci/sims.sh`, `ci/sims.deps`,
+  `ci/lint.sh`, `ci/lane.sh`, `.github/workflows/{matrix,pipeline,nightly}.yml`, this spec, `TODO.md`, U20 §6 B. **Open:** the three new deps
+  lines and the copy mode are not yet proven by a real bench run on the sim image (no GHDL on the Mac; the branch's M is empty; the nightly is
+  off) - the first [sims] run whose M holds them, or Alex's dispatch of the nightly with `benches="statebus ultsys ring_core"`, proves them;
+  a bench that fails in its copy there names its missing file. The branch's diff against integration does not touch
+  `designs/c64_basic/build.tcl` (only CI files and docs), so no bench was in M. Merge: Alex.
+
