@@ -246,9 +246,14 @@ resize_pblock pb_c64mem -add {CLOCKREGION_X0Y0:CLOCKREGION_X0Y2 CLOCKREGION_X1Y1
 # the multiplier, the directives stay for the rest of the design.
 write_checkpoint -force $bdir/opt.dcp
 
-# One implementation pass: place, phys_opt, route, phys_opt. Returns the worst setup slack.
+# One implementation pass: place, phys_opt, route, phys_opt. Returns the worst setup slack,
+# or -1000.0 when the placer gives up ([Place 30-99] "failed to commit all instances": the
+# 60 Hz sync change of av_out.v tipped ExtraTimingOpt into it, U23 2026-12-01).
 proc impl_pass {place_dir} {
-  place_design -directive $place_dir
+  if {[catch {place_design -directive $place_dir} e]} {
+    puts "=== impl pass ($place_dir): placement failed: $e"
+    return -1000.0
+  }
   phys_opt_design -directive AggressiveExplore
   route_design -directive Explore
   phys_opt_design -directive AggressiveExplore
@@ -257,15 +262,19 @@ proc impl_pass {place_dir} {
   return [get_property SLACK $p]
 }
 
-# The chip is ~99.9 % slices, so placement decides timing. A failed first pass gets a
-# second one with directives that spread logic / pessimise net delay, from the same
-# post-opt checkpoint; the better of the two is kept (docs/architecture-reset-2026-10-05.md).
+# The chip is ~99.9 % slices, so placement decides timing. A first pass that misses timing
+# or does not place gets further passes with directives that spread logic / pessimise net
+# delay, from the same post-opt checkpoint, until one meets timing; the best routed one is
+# kept (docs/architecture-reset-2026-10-05.md). No pass placed = the build fails.
 set wns [impl_pass ExtraTimingOpt]
 puts "=== impl pass 1 (ExtraTimingOpt): WNS $wns ns"
 if {$wns < 0} {
-  write_checkpoint -force $bdir/routed_pass1.dcp
   set best $wns
-  set best_dcp $bdir/routed_pass1.dcp
+  set best_dcp ""
+  if {$wns > -1000.0} {
+    write_checkpoint -force $bdir/routed_pass1.dcp
+    set best_dcp $bdir/routed_pass1.dcp
+  }
   foreach dir {AltSpreadLogic_high ExtraNetDelay_high} {
     open_checkpoint $bdir/opt.dcp
     set w [impl_pass $dir]
@@ -277,6 +286,7 @@ if {$wns < 0} {
     }
     if {$w >= 0} { break }
   }
+  if {$best_dcp eq ""} { error "no implementation pass placed the design" }
   open_checkpoint $best_dcp
   puts "=== kept: $best_dcp (WNS $best ns)"
 }

@@ -70,6 +70,13 @@ the video standards, not measured and iterated (Alex: "Einfach mal machen. Und d
   interlace over a halt of five frames: every field 312.5 / 262.5 lines from broad block to broad block, 12 equalising and 6 / 12 broad
   pulses each. PASS. `av_out.v` before it fails (60 Hz: 6 broad, lines 24-26 picture); field Y skipping line 23 inside the longer
   block fails (32 equalising pulses in three fields, want 36).
+- Vivado 2026-12-01 (U27's Hetzner runs 46679526421, 46684299220): with the six broad lines c64_basic no longer places:
+  `place_design -directive ExtraTimingOpt` ends in `[Place 30-99] failed to commit all instances` (post-placement WNS -0.358;
+  synthesis +98 LUT, `av_out` +2). Deterministic: the same checksums with 4 and 8 threads, and the tree before it (`e50aee6`) built
+  there exactly as on the builder (WNS +0.005, 28,504 LUT, the same bitstream). The failure ended the build because the
+  alternative passes of `designs/c64_basic/build.tcl` ran only after a negative slack; a failed placement now counts as a failed
+  pass (`impl_pass` returns -1000), so `AltSpreadLogic_high` and `ExtraNetDelay_high` run; no pass placed = the build fails.
+  The pass logic checked in tclsh with stubbed Vivado commands (six outcomes: met, missed, failed placement first, all failed).
 - Bench `pixlayer`, first run of the halved layer 2026-11-30 (in U26's GitHub run 46473489942, then locally): red since `e1976fc`.
   - HDMI lost 3 lines in frame C (scale 1, no hog): the A/V pair was one job of 2 x 120 reads, and HDMI's line waited for all of it.
     Now the pair is two jobs of one line; HDMI goes between them. Frame C clean; the hog frame E: 468 HDMI lines late (was 556).
