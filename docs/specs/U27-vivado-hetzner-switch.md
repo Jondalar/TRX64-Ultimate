@@ -230,7 +230,8 @@ limit of the project is 8: two CCX23 (TRX64-Ultimate and Kawari) fit; F-b's serv
   (made with the old user data). Its state step showed the cause of the cut: `apt-daily-upgrade.timer` last ran 17:17:05 (catching up after
   the boot), `/usr/bin/unattended-upgrade` ran until after 17:22, the runner service was started again at 17:21:20: unattended-upgrades and
   needrestart stopped the runner mid-build. The new user data keeps both off on every new server. The build (17:24-18:04, 40 min; c64_basic
-  Vivado 27:26, one place/route pass): c64_basic WNS +0.050 ns, 28,605 LUTs, 31,356 FFs, 64 BRAM, 34 DSP; ddr2_test 2.995 ns; hdmi_test
+  Vivado 27:26; pass 1 `ExtraTimingOpt` failed placement as before, U23's fallback ran `AltSpreadLogic_high`, which placed and routed:
+  its log `=== impl pass (AltSpreadLogic_high): WNS 0.050 ns`): c64_basic WNS +0.050 ns, 28,605 LUTs, 31,356 FFs, 64 BRAM, 34 DSP; ddr2_test 2.995 ns; hdmi_test
   none. `hz_publish` made `fw-bit-c64u-3db636b51bf15e4f` (pre-release, body and assets in the builder's form), `bits` fetched it, Result
   green. The keeper deleted the server at 18:06:16, 55 min after its creation: 1 started hour, EUR 0.1378; no runner left. Hetzner on
   2026-12-01 in all: two servers, three started hours, EUR 0.4134 net.
