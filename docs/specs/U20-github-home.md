@@ -12,8 +12,8 @@ and `--rewrite` (§6 "A8"); the check stays after the switch (D20). C: MultiCore
 fetched and checked it), the contract (copied 50e49dec), the builder's `fw` row deployed (keycode ref `u20` until the switch PR is merged; its
 `SOURCES` switch waits for `u20` on GitHub). D done 2026-11-25 (§6 "D"). E: `u18` 9d93d185 replayed as 121 export commits onto GitHub `main` 2b545a8 (part a with the tool of 92645aeb,
 part b with the current one, the one rewrite: §6 "E"), branch `u20` pushed to GitHub 2026-11-25 (head 26be21a); from here the work is native on
-GitHub, Gitea `u18` is the archive. D22 (MultiCore T261 D7) built on `u20-apps`: the `fw-*` pre-release carries `trx64u.cor`, `trex_crt.u2a`,
-`online.u2a`; online is built here (§6 "fw- assets"). Next: the first green matrix run on `u20`, `integration` cut, Alex merges the switch PR.
+GitHub, Gitea `u18` is the archive. D22 (MultiCore T261 D7) built on `u20-apps`: the `fw-*` pre-release carries `trx64u.cor`, `trex_crt.u2a`
+(`online.u2a` until base 4.0; since P2-6 online is a library linked into `trx64u.cor`, U18); online is built here (§6 "fw- assets"). Next: the first green matrix run on `u20`, `integration` cut, Alex merges the switch PR.
 **Repo:** TRX64-Ultimate (CI, tools, the firmware submodule's replacement); the builder (a private Gitea repo); GitHub settings (Alex).
 **Number:** U20 (registry: the TODO table in `TODO.md`).
 **Origin:** Alex, 2026-11-24, after reading MultiCore's pipeline: *"Stellen wir den Build um auf GitHub. Der builder baut nur noch den
