@@ -202,7 +202,7 @@ module c64_top #(
   input  wire        ext_restore,
 
   // U29: the joystick ports' POT lines (docs/specs/U29-pot-lines-1351.md, cores/trx_sid/rtl/pot_port.v). pot_cmp: the
-  // comparators X1 Y1 X2 Y2 (PADDLE_CMP, 1 = the line is above the threshold), synchronised to clk; pot_dis: the
+  // comparators Y1 X1 X2 Y2 (PADDLE_CMP, 1 = the line is above the threshold), synchronised to clk; pot_dis: the
   // SID's discharge phase (the board drives PADDLE_DIS from it, pot_pins in top.v); pot_mode (POT_MODE b0) with
   // pot_x1 / pot_y1: port 1 from the generator (the USB mouse as a 1351), any clock, quasi-static
   input  wire  [3:0] pot_cmp,

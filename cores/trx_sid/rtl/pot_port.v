@@ -4,13 +4,15 @@
 //              generator in place of port 1's comparators (SID cores), or the VC-20's own 512-cycle measurement (the 6561 model has none)
 //   pot_pins   in the clock of the POT_PINS register: PADDLE_DIS and PADDLE_ADJ, driven per phase as POT_PINS says
 //
-// The board (host/pins.xdc, T175): four comparator inputs PADDLE_CMP[3:0] = X1, Y1, X2, Y2 (idle 1, a line pulled to ground 0) and the two
+// The board (host/pins.xdc, T175): four comparator inputs PADDLE_CMP[3:0] = Y1, X1, X2, Y2 (idle 1, a line pulled to ground 0; port 1's two
+// are crossed: a 1351 moved up and down in port 1 swept PADDLE_CMP[0], one moved left and right in port 2 swept PADDLE_CMP[2], MultiCore
+// #146 BASIC POT(1..4) on the board, 2026-12-02) and the two
 // outputs PADDLE_DIS and PADDLE_ADJ, shared by both ports. DIS low discharges the lines (T175); the diag core's measurement read a 1351 in both
 // ports with DIS low in the discharge and DIS driven high in the count, ADJ open, low or high (T277, board 2026-12-01). POT_PINS holds a level
 // and an enable for each pin and each phase, so a .cor re-pack (the core's TOML reset_write) changes them without a Vivado run.
 
 // pot_port: VC20 = 0, a SID core. The SID counts and loads its POT registers itself (sid_pot.sv); this module gives it the pot inputs.
-//   charged[0] (POT X) = btn[0] | sel1 & (mode ? generator X : cmp[0]) | sel2 & cmp[2], charged[1] (POT Y) the same with btn[1], cmp[1], cmp[3].
+//   charged[0] (POT X) = btn[0] | sel1 & (mode ? generator X : cmp[1]) | sel2 & cmp[2], charged[1] (POT Y) the same with btn[1], cmp[0], cmp[3].
 //   The generator (POT_MODE b0, the USB mouse as a 1351 on port 1): g = 0 while dis_i (the SID's discharge phase), then +1 at every cyc;
 //   charged = g > value. sid_pot.sv takes the strobe two clocks after cyc (sid_api start, voice_cycle 1) and loads its 8-bit count P when
 //   charged: g is P + 1 then, so the SID loads exactly `value` (P = value is the first count with P + 1 > value); value 0xFF never charges
@@ -27,7 +29,7 @@ module pot_port #(
     input  wire       dis_i,        // VC20 = 0: the SID's discharge phase (c64_redip_sid_pot pot_dis), in clk
     input  wire       sel1,         // port 1 is switched to the pot inputs (CIA 1 PA6, or the line is an input)
     input  wire       sel2,         // port 2 (CIA 1 PA7)
-    input  wire [3:0] cmp,          // the comparators X1 Y1 X2 Y2, synchronised to clk; 1 = the line is above the threshold
+    input  wire [3:0] cmp,          // the comparators Y1 X1 X2 Y2, synchronised to clk; 1 = the line is above the threshold
     input  wire [1:0] btn,          // {Y, X}: a source that pulls the line itself (a USB pad's second and third button), 1 = charged
     input  wire       mode,         // POT_MODE b0, other clock (quasi-static)
     input  wire [7:0] x1,           // POT_X1, other clock
@@ -54,8 +56,8 @@ generate if (VC20 == 0) begin : sid
     end
     wire gx = g > vx;
     wire gy = g > vy;
-    assign charged[0] = btn[0] || (sel1 && (mode_s ? gx : cmp[0])) || (sel2 && cmp[2]);
-    assign charged[1] = btn[1] || (sel1 && (mode_s ? gy : cmp[1])) || (sel2 && cmp[3]);
+    assign charged[0] = btn[0] || (sel1 && (mode_s ? gx : cmp[1])) || (sel2 && cmp[2]);
+    assign charged[1] = btn[1] || (sel1 && (mode_s ? gy : cmp[0])) || (sel2 && cmp[3]);
     assign dis = dis_i;
     always @(posedge clk) begin
         potx <= 8'hFF;
@@ -70,11 +72,11 @@ end else begin : vic
             if (c[8]) begin
                 det <= 2'b00;
             end else begin
-                if (!det[0] && ((sel1 && cmp[0]) || btn[0] || c[7:0] == 8'hFF)) begin
+                if (!det[0] && ((sel1 && cmp[1]) || btn[0] || c[7:0] == 8'hFF)) begin
                     det[0] <= 1'b1;
                     potx   <= c[7:0];
                 end
-                if (!det[1] && ((sel1 && cmp[1]) || btn[1] || c[7:0] == 8'hFF)) begin
+                if (!det[1] && ((sel1 && cmp[0]) || btn[1] || c[7:0] == 8'hFF)) begin
                     det[1] <= 1'b1;
                     poty   <= c[7:0];
                 end

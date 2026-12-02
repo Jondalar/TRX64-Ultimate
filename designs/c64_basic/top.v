@@ -74,7 +74,7 @@ module top #(
     input  wire [4:0] KBJOY_1_JOY, KBJOY_2_JOY, // up, down, left, right, fire; low = pressed
     input  wire       KBJOY_RESTORE,            // low = pressed
     input  wire       KBJOY_INT,                // keyboard controller interrupt (1.8 V)
-    // U29: the joystick ports' POT lines: four comparators X1 Y1 X2 Y2 (1.8 V, 1 = the line is above the threshold) and the
+    // U29: the joystick ports' POT lines: four comparators Y1 X1 X2 Y2 (1.8 V, 1 = the line is above the threshold) and the
     // two pins shared by both ports, driven per phase of the SID's POT counter as POT_PINS says (trx_io 0x050), else released
     input  wire [3:0] PADDLE_CMP,
     output wire       PADDLE_DIS, PADDLE_ADJ,

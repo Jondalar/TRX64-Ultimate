@@ -88,7 +88,7 @@ module c64_core #(
     input  wire [4:0] joy1, joy2,           // up, down, left, right, fire (clk)
     input  wire       restore,
     input  wire       freeze_btn,           // a freezer cartridge's button, held (clk)
-    // U29: the joystick ports' POT lines (c64_top, cores/trx_sid/rtl/pot_port.v): the comparators X1 Y1 X2 Y2 synchronised to clk,
+    // U29: the joystick ports' POT lines (c64_top, cores/trx_sid/rtl/pot_port.v): the comparators Y1 X1 X2 Y2 synchronised to clk,
     // the SID's discharge phase (gclk) for PADDLE_DIS / PADDLE_ADJ (top.v pot_pins), POT_MODE b0 and POT_X1 / POT_Y1 (trx_io,
     // the app's clock, quasi-static: pot_port takes them in)
     input  wire [3:0] pot_cmp,

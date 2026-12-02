@@ -61,7 +61,7 @@ module tb_pot;
     wire PADDLE_DIS = pdis_en ? pdis_o : 1'bz;
     wire PADDLE_ADJ = padj_en ? padj_o : 1'bz;
 
-    // ---- the ports: a 1351 or paddles per port. pos[i] for line i = X1 Y1 X2 Y2: 0-255; 9'h1FF nothing in the port (never rises).
+    // ---- the ports: a 1351 or paddles per port. pos[i] for the axes X1 Y1 X2 Y2 (the board crosses port 1, below): 0-255; 9'h1FF nothing in the port (never rises).
     reg  [8:0] pos [0:3];
     reg [15:0] t = 16'hFFFF;                    // C64 clocks since PADDLE_DIS stopped pulling the lines low
     wire       dis_low = PADDLE_DIS === 1'b0;
@@ -74,7 +74,7 @@ module tb_pot;
     // top.v: PADDLE_CMP into the C64 clock
     reg  [3:0] pcmp_s1 = 4'd0, pcmp_s2 = 4'd0;
     always @(posedge sys_clk) begin
-        pcmp_s1 <= line;
+        pcmp_s1 <= {line[3], line[2], line[0], line[1]};   // the board: PADDLE_CMP = Y1 X1 X2 Y2 (pot_port.v)
         pcmp_s2 <= pcmp_s1;
     end
 
