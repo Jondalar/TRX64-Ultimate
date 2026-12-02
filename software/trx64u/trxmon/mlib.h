@@ -9,7 +9,7 @@
 
 #include <stddef.h>
 #include <stdint.h>
-#include <string.h> /* memcpy, memset, memmove, memcmp: in trx64u the SDK's sdk/libc.c (../monitor/Makefile LIB_LIBC) */
+#include <string.h> /* memcpy, memset, memmove, memcmp: in trx64u the app's C library (the monitor library is linked into the app) */
 
 int m_strlen(const char *s);
 int m_streq(const char *a, const char *b);

@@ -1,7 +1,7 @@
 // The ring library's entry (U18 D5): its operations and state values (ringops.cc), its poll (ring.poll every TRX_RING_POLL_MS, not while the
 // machine is frozen) and the three tables it exports: "ring", the firmware's ring table, and "ringsteps", the dumps in steps (ring_api.cc), and
 // "ringstill", the picture under the Timewarp page (twstill.cc, U18 T-3). The engine
-// does not start here: the api's groups (sync, io, ctx, ...) are null while lib_register runs, so the core's start hook starts it through the operation
+// does not start here: the api's groups (sync, io, ctx, ...) are null while ring_register runs, so the core's start hook starts it through the operation
 // ring.init; the log starts from the poll.
 #include "ringsys.h"
 #include "ringops.h"
@@ -10,27 +10,23 @@
 #include "trx_ring.h"
 #include "libfmt.h"
 
-const LibApi *g_api;
+const LibApi *g_ring_api;
 
 const void *ring_table(uint32_t *size);
 const void *ring_steps_table(uint32_t *size);
 
-// The named exports (LibRecord::export_list); the Makefile's LIB_EXPORTS lists the same names and majors, and the loader refuses the library
-// when lib_register does not return each of them. Filled in lib_register: the tables and their sizes are ring_api.cc's and twstill.cc's.
+// The named exports (LibRecord::export_list); the TOML B's `exports` of [[library]] ring lists the same names and majors, and the base refuses the start
+// when ring_register does not return each of them. Filled in ring_register: the tables and their sizes are ring_api.cc's and twstill.cc's.
 static LibExportDecl s_exports[3];
 
-// lib.ld puts this section first, so the entry is at offset 0 of the image
-#ifdef __riscv
-#define LIB_ENTRY_ATTR __attribute__((visibility("default"), section(".text.lib_register")))
-#else
-#define LIB_ENTRY_ATTR
-#endif
-extern "C" LIB_ENTRY_ATTR int lib_register(const LibApi *api, LibRecord *out)
+// The library's entry: the TOML B's [[library]] ring names it (`register`); the base calls it at the start, after the libraries it needs (base 4.0,
+// MultiCore T239.3 D58: the library is linked into the app).
+extern "C" int ring_register(const LibApi *api, LibRecord *out)
 {
     if (api->abi_major != U2A_ABI_MAJOR || !api->sys || !api->mem) {
         return 1;
     }
-    g_api = api;
+    g_ring_api = api;
     ringops_record(out);
     out->poll.op = "ring.poll";
     out->poll.period_ms = TRX_RING_POLL_MS;

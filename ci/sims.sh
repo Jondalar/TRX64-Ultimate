@@ -63,6 +63,10 @@ fi
 # and a timeout after 2400 s with three others beside it. The long ones run after the
 # others, one at a time, longest first.
 SOLO_TIMEOUT=2400
+# CI_SIMS_TMO_PCT: every timeout of ci/sims.txt in percent on this runner (default 100), the solo lane still chosen by the listed
+# value. GitHub's hosted runner (4 vCPU, its speed varies by a third: scaler alone 1368 s, then 1825 s) takes 150, matrix.yml.
+TMO_PCT="${CI_SIMS_TMO_PCT:-100}"
+case "$TMO_PCT" in ''|*[!0-9]*) echo "CI_SIMS_TMO_PCT=$TMO_PCT is no percentage" >&2; exit 2 ;; esac
 want=" $* "
 [ -z "$check" ] || [ "$want" != "  " ] || { echo "--check-deps needs bench names" >&2; exit 2; }
 ok_dir="${CI_SIMS_OK:-/cache/sims-ok}/bench"
@@ -196,10 +200,11 @@ run_one() {
   local name="$1" tmo cmd key kind verdict note="" rc start secs sb specs k missing log
   # shellcheck disable=SC1090
   source "$logdir/$name.job"
+  tmo=$(( tmo * TMO_PCT / 100 ))
   start=$(date +%s)
   log="$logdir/$name.log"
   rm -f "$logdir/$name.deps" "$logdir/$name.out"
-  echo "--- start $name"
+  echo "--- start $name (timeout ${tmo}s)"
   if [ -n "$check" ]; then
     if ! sb="$(sandbox "$name")"; then echo "no sandbox for $name" > "$logdir/$name.out"; echo "no sandbox||$kind|" > "$logdir/$name.result"; return 0; fi
     roms_gate "$name" "$sb"
@@ -246,7 +251,7 @@ for i in "${!names[@]}"; do
   run_names+=("${tmos[$i]} $name")
 done
 if [ ${#run_names[@]} -gt 0 ]; then
-  export ROOT logdir check cache_on ok_dir
+  export ROOT logdir check cache_on ok_dir TMO_PCT
   export -f run_one verdict_of declare_specs deps_of sandbox roms_gate
   solo=() para=()
   for entry in "${run_names[@]}"; do

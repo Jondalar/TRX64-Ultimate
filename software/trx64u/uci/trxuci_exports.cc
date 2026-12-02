@@ -1,5 +1,6 @@
-// The table of trx64u's UCI library (trxuci.cc, trxuci_slot.cc): its export "uci" (trxuci_api.h), answered by api->lib->find under its export name. This file is
-// part of the library: the base's libtab.cc calls uci_bind once, when the loader is made (the library's bind entry in ../app/toml_b.toml).
+// The table of trx64u's UCI library (trxuci.cc, trxuci_slot.cc): its export "uci" (trxuci_api.h), declared by the library's `exports` in ../app/toml_b.toml
+// with the table function uci_table (base 4.0: a slot of the app's link, libslot.h). This file is part of the library: the base's libtab.cc calls uci_bind
+// once, when the loader is made (the library's bind entry in ../app/toml_b.toml).
 // The bodies call the code of the library with the core's context that is given here once, so no member of a table takes one.
 // PROVENANCE: copied from TRX64U-MultiCore t239.3 e8b76719 coreapp/src/uci_exports.cc (= TRX64 SDK 0.4.5 base/src/coreapp/src/uci_exports.cc, GPL-3.0).
 // Changes here: the file's name, this paragraph, the names of the three headers of the library, and the comments that named them.
@@ -128,5 +129,7 @@ void uci_bind(CoreCtx *c, LibLoader &ld)
     g_hooks_owner = -1;
     g_uci_started = false;
     ld.set_discard_notify(hooks_image_gone);
-    ld.add_export("uci", 1, &g_uci);
 }
+
+// The export "uci" (the TOML B's `exports` names this function; base 4.0 has no add_export): there whatever the core, its calls test the slot themselves.
+const void *uci_table(void) { return &g_uci; }

@@ -35,7 +35,7 @@ TAG_OK = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._+-]{0,99}$")
 MAX_ASSET = 1900 * 1024 * 1024
 MAX_ASSETS = 200
 UPLOADS = "https://uploads.github.com/"
-BODY = ("Pre-release of commit `%s` of %s, made by its pipeline (U20 B, D22): trx64u.cor, the sub-apps trex_crt.u2a and online.u2a it carries, manifest.json."
+BODY = ("Pre-release of commit `%s` of %s, made by its pipeline (U20 B, D22): trx64u.cor, the sub-app trex_crt.u2a it carries, manifest.json."
         "\n\nSHA256SUMS lists every file; GitHub shows the same digests; manifest.json gives each file's SHA-256 and size.")
 
 

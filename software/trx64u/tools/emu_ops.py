@@ -8,8 +8,8 @@
 base/ops_trx64u.txt is the list pack_cor.sh hands cor_pack.py (--ops): every operation and binding of record 6 is checked against
 it. Since MultiCore T239.3 D31 each core's app is linked with everything it uses, ours by pack_cor.sh, so the list has to come from
 that app (T239.3 P2-5: our emu run and our --ops check are its proof). The SDK's link step writes no such list (app_build.py generates
-appsizes.h, the driver table, libtab_table.cc and io.ld; the operations are registered at run time by the base, the catalog's
-libraries and the .u2a of record 7), so it is read from the running app. This tool writes it as MultiCore's tests/ui/export.py
+appsizes.h, the driver table, libtab_table.cc and io.ld; the operations are registered at run time by the base and the libraries
+linked into the app, the catalog's and ours), so it is read from the running app. This tool writes it as MultiCore's tests/ui/export.py
 (8ff28ba9) does: GET /v1/ops and GET /v1/state,
 paged by "next"; a line per operation, `op<TAB>name<TAB>arg:type:lo:hi:maxlen:label|label...` (int: min and max; bool: 0 and 1;
 enum: 0, the number of labels less one, the labels; string, path, slot: maxlen; others 0), then a line per state, `state<TAB>name`,
@@ -41,7 +41,7 @@ Defaults: --ue2emu $UE2EMU, else ~/Development/u64-emulator/target/release/ue2em
 ~/Development/u64-emulator/firmware/1541ultimate/roms; --timeout 300, the seconds from ue2emu's start to the ping's answer (ue2emu
 gets --max-seconds of that plus 60, so it ends by itself when this script cannot end it).
 The module is also the .cor reader of ci/lane.sh (step deliver) and tools/release_trx64u.sh: read_cor, and for the sub-apps the fw-
-pre-release ships beside the .cor (U20 D22) cor_libs, cor_files and check_subapps.
+pre-release ships beside the .cor (U20 D22) cor_files and check_subapps.
 """
 import argparse
 import base64
@@ -116,26 +116,9 @@ def read_cor(path):
     return man, recs, data
 
 
-# The sub-apps the fw- pre-release ships beside the .cor (U20 D22, MultiCore T261 D7) and where pack_cor.sh puts the same file into the .cor:
-# online.u2a is a library of record 7 (its header names it online), trex_crt.u2a the file apps/trex_crt.u2a of record 8.
-SUBAPPS = {"online.u2a": (7, "online"), "trex_crt.u2a": (8, "apps/trex_crt.u2a")}
-
-
-def cor_libs(rec):
-    """The .u2a files of record 7: "TRXL", u32 version 1, u32 count, then per library u32 length, the file, zeros to a multiple of 4 (cor_pack.py
-    pack_libs)."""
-    if len(rec) < 12 or rec[:4] != b"TRXL" or struct.unpack_from("<I", rec, 4)[0] != 1:
-        raise Failed("record 7 is not a library set of version 1")
-    p, out = 12, []
-    for _ in range(struct.unpack_from("<I", rec, 8)[0]):
-        if p + 4 > len(rec) or p + 4 + struct.unpack_from("<I", rec, p)[0] > len(rec):
-            raise Failed("record 7: a library runs past its end")
-        n = struct.unpack_from("<I", rec, p)[0]
-        out.append(rec[p + 4:p + 4 + n])
-        p += 4 + n + (-n % 4)
-    if p != len(rec):
-        raise Failed("record 7: %d bytes behind the last library" % (len(rec) - p))
-    return out
+# The sub-app the fw- pre-release ships beside the .cor (U20 D22, MultiCore T261 D7) and where pack_cor.sh puts the same file into the .cor: the file
+# apps/trex_crt.u2a of record 8. Base 4.0 (MultiCore T239.3 D58) has no library file: the online search is linked into the app, not a .u2a.
+SUBAPPS = {"trex_crt.u2a": (8, "apps/trex_crt.u2a")}
 
 
 def cor_files(rec):
@@ -165,10 +148,7 @@ def check_subapps(recs, files):
             raise Failed("no %s" % name)
         if t not in recs:
             raise Failed("the .cor has no record %d, which carries %s" % (t, name))
-        if t == 7:
-            ok = files[name][20:36].split(b"\0")[0] == where.encode() and files[name] in cor_libs(recs[7])
-        else:
-            ok = cor_files(recs[8]).get(where) == files[name]
+        ok = cor_files(recs[t]).get(where) == files[name]
         if not ok:
             raise Failed("%s (%d bytes) is not the %s the .cor's record %d carries" % (name, len(files[name]), where, t))
 

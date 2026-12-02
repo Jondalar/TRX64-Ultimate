@@ -1,45 +1,47 @@
 // The monitor of F4: trxmon's engine in the monitor library (monitor.h). PROVENANCE: monitor.cc of MultiCore's core application (TRX64U-MultiCore 3b8e2955,
 // coreapp/src); the session is ui_session() of trxmon's main.c (ui_set_size, ui_set_keys, ui_open, ui_map_key, ui_key, ui_tick, ui_render) without the
 // overlay, with what reaches the machine moved into the poll (ui_set_polled, ui_poll); the RPC server is monsrv.cc, the platform calls are lib_monitor.cc.
-// This file reads the firmware's application ABI (u2p_app.h, app_api.h), as trxmon does, and no header of the SDK: svctab.h defines u2p_video_t and the ring
-// records again. The base's tables reach it through monlib.h.
+// This file reads the firmware's application ABI (u2p_app.h, app_api.h), as trxmon does, and no header of the SDK. The core's debug block and the ring
+// library's tables reach it through monlib.h.
 #include "monitor.h"
 #include "monlib.h"
 #include "monsrv.h"
-#include "ring_steps.h"
+#include "../ring/ring_steps.h"
 #include <stddef.h>
 #include <string.h>
 
 extern "C" {
-#include "u2p_app.h"
-#include "trxmon/hw.h"
-#include "trxmon/mach.h"
-#include "trxmon/mon.h"
-#include "trxmon/ring.h"
-#include "trxmon/rpc.h"
-#include "trxmon/ui.h"
+#include "../fwabi/u2p_app.h"
+#include "../trxmon/hw.h"
+#include "../trxmon/mach.h"
+#include "../trxmon/mon.h"
+#include "../trxmon/ring.h"
+#include "../trxmon/rpc.h"
+#include "../trxmon/ui.h"
 }
 
-static_assert(sizeof(u2p_video_t) == 20, "u2p_video_t: the layout lib_monitor.cc hands over from svctab.h");
+static_assert(sizeof(MonVideo) == sizeof(u2p_video_t) && offsetof(MonVideo, frame_cycles) == offsetof(u2p_video_t, frame_cycles) &&
+                  offsetof(MonVideo, fps_x100) == offsetof(u2p_video_t, fps_x100) && offsetof(MonVideo, hz60) == offsetof(u2p_video_t, hz60),
+              "MonVideo: the layout of app_api.h's u2p_video_t");
 static_assert(int(RING_JOB_FRAME) == int(RING_STEPS_FRAME) && int(RING_JOB_RING) == int(RING_STEPS_RING),
               "trxmon's kinds of a dump in steps are the ring library's");
 
 // ---- trxmon's trx table ------------------------------------------------------------------------------------------------------------------------------------
-// What the firmware's app loader gave trxmon (app_api.h u2p_trx_api_t), made of the base's trx table (api->trx) and the ring library's table. detach,
+// What the firmware's app loader gave trxmon (app_api.h u2p_trx_api_t), made of the core's debug block (monlib_trx) and the ring library's table. detach,
 // stop_requested and ui_request stay null: the library has no task of its own and no overlay, and their callers in trxmon's main.c are not built here.
 static u2p_trx_api_t s_trx;
 
-static int trx_video(u2p_video_t *v) { return monlib_trx_video(v); }
+static int trx_video(u2p_video_t *v) { return monlib_trx_video((MonVideo *)v); }
 
 // The ring library's dumps in steps, its export "ringsteps" (ring_steps.h), handed to trxmon (ring.h): the screen's dumps then run in the poll
 // (mon_serve) one step per pass, so the core lock is held one step at a time. Without the export, or with a table that does not reach `drop` (the size
-// find reports and the table's own size both have to) or lacks a member, trxmon gets none and the poll runs each file verb whole in one pass.
+// the slot reports and the table's own size both have to) or lacks a member, trxmon gets none and the poll runs each file verb whole in one pass.
 static ring_steps_t s_steps;
 
 static void steps_table(void)
 {
     uint32_t n = 0;
-    const RingSteps *x = (const RingSteps *)monlib_find(RING_STEPS_EXPORT, RING_STEPS_MAJOR, &n);
+    const RingSteps *x = (const RingSteps *)monlib_ring_steps(&n);
     const uint32_t need = offsetof(RingSteps, drop) + sizeof(x->drop);
     if (!x || n < need || x->size < need) {
         return;
@@ -73,7 +75,7 @@ static void trx_table(void)
     s_trx.video = trx_video;
     // The ring as trxmon's hw_trx.c reads it: null without the engine. The table must reach `load`: hw_trx.c calls status ... load without asking for them.
     uint32_t n = 0;
-    const u2p_ring_api_t *r = (const u2p_ring_api_t *)monlib_find("ring", 1, &n);
+    const u2p_ring_api_t *r = (const u2p_ring_api_t *)monlib_ring(&n);
     if (r && n >= offsetof(u2p_ring_api_t, load) + sizeof(r->load) && U2P_HAS(r, load) && r->status) {
         u2p_ring_status_t st;
         memset(&st, 0, sizeof(st));
@@ -216,7 +218,7 @@ void mon_release(void)
     session_end();
 }
 
-// RUN/STOP pauses the running machine, and cancels the screen's queued line or ring file job while one is on (ui.c)
+// RUN/STOP pauses the running machine, and cancels the screen's queued line or ring file job while one is on (trxmon_ui.c)
 bool mon_wants_stop(void) { return g_open && g_ok && (M.running || ring_job_state() != 0 || ui_waiting(&s_ui)); }
 
 bool mon_key(int k)

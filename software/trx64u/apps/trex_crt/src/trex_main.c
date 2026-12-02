@@ -177,8 +177,8 @@ int trex_main(const u2p_api_t *api, const char *action, const char *file)
 {
     g_api = api;
     u2p_ui_init(api);
-    if (!g_api->c64) {                                  // the C64 service is only in a core of the TRX64 line (appsvc_c64); the index offers the tools nowhere else
-        LOG("[TrexCrt] this core gives no C64 service: no cartridge port\n");
+    if (!g_api->root || !g_api->root->io) {             // the core's register window (the io group): the C64's memory and the cartridge port's registers
+        LOG("[TrexCrt] this core gives no register window: no cartridge port\n");
         return -1;
     }
     core_detect();

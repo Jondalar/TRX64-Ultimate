@@ -10,7 +10,7 @@
 #define ONLINE_JSON_MAX (96u * 1024u)             // the longest JSON answer taken (presets, results, entries of one result)
 #define ONLINE_DOWNLOAD_MAX (6u << 20)            // the longest file taken from a result
 
-// The tables lib_register hands the loader.
+// The tables online_register hands the loader.
 extern const LibOpDecl online_ops[];
 extern const int online_nops;
 extern const LibStateDecl online_states[];

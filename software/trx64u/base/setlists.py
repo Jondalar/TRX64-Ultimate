@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """setlists.h for setting.cc: every choice setting (core_setting) of menu.toml with its values, so that setting.cc knows which keys the menu has (and keeps
-their indexes in the base's settings), their number of values, a range's low end and base, and the labels. Written by the Makefile from the core's menu.toml
+their indexes in the base's settings), their number of values, a range's low end and base, and the labels. Written by pack_cor.sh from the core's menu.toml
 (the description MultiCore's pipeline packs into trx64u.cor); never edited by hand.
 
     python3 setlists.py <SDK tools dir> menu.toml setlists.h
@@ -41,7 +41,7 @@ def main(argv):
             rows.append((key, vals, len(vals), 0, cs.get("base", 0)))
     rows.sort(key=lambda r: r[0].encode("utf-8"))                     # strcmp's order: setting.cc searches by halves
     with open(argv[2], "w", encoding="utf-8") as f:
-        f.write("// Generated from menu.toml by setlists.py (base/Makefile). Do not edit.\n")
+        f.write("// Generated from menu.toml by setlists.py (pack_cor.sh). Do not edit.\n")
         f.write("// key, the labels (each ends in NUL; null: a range), the number of values, a range's low end, the base.\n")
         f.write("static const SetDef set_defs[] = {\n")
         for key, vals, n, lo, base in rows:

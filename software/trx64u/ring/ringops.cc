@@ -19,7 +19,7 @@
 // has no such setting or the label is not one of these.
 static int cfg_index(const char *state, const char *const *labels, int n, int def)
 {
-    const char *v = g_api->ops ? g_api->ops->state(state, 0) : 0;
+    const char *v = g_ring_api->ops ? g_ring_api->ops->state(state, 0) : 0;
     for (int i = 0; v && i < n; i++) {
         if (!strcmp(v, labels[i])) {
             return i;
@@ -246,26 +246,26 @@ static int op_clear_marks(CoreCtx *, const OpArgs &, OpOut &o)
 // ---- the menu's write protocol and target path (base 3.3 ctx group; without it every write runs on the caller and nothing is placed) ----------------
 static bool job_step(void)
 {
-    const SvcCtx *c = g_api->ctx;
+    const SvcCtx *c = g_ring_api->ctx;
     return c && c->job_step();
 }
 
 static bool job_cancelled(void)
 {
-    const SvcCtx *c = g_api->ctx;
+    const SvcCtx *c = g_ring_api->ctx;
     return c && c->job_cancelled();
 }
 
 static void job_progress(int pct, const char *path)
 {
-    if (const SvcCtx *c = g_api->ctx) {
+    if (const SvcCtx *c = g_ring_api->ctx) {
         c->job_progress(pct, path);
     }
 }
 
 static bool target_path(const char *name, const char *ext, char *out, int n)
 {
-    const SvcCtx *c = g_api->ctx;
+    const SvcCtx *c = g_ring_api->ctx;
     return c && c->target_path(name, ext, out, n);
 }
 
@@ -554,7 +554,7 @@ static const ArgSpec name_arg[] = { ARG_STRING("name", 55) };
 static const ArgSpec path_arg[] = { ARG_PATH("path") };
 
 // ---- the engine's start, the library's poll and the menu's close (U18: calls of the core application's main loop before) ------------------------
-// ring.init: the core's start hook (core_hooks.h `start`, in the base library) calls it once the api's groups exist; lib_register cannot (they are null
+// ring.init: the core's start hook (core_hooks.h `start`, in the base library) calls it once the api's groups exist; ring_register cannot (they are null
 // there). The engine starts on the first call only; later calls answer the same and change nothing.
 static int op_start(CoreCtx *, const OpArgs &, OpOut &o)
 {

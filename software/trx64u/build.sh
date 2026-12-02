@@ -1,19 +1,16 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Build trx64u's libraries and sub-apps against the pinned TRX64 SDK (U18; sdk.pin, fetch_sdk.sh first).
-#   software/trx64u/build.sh [trx64u] [ring] [monitor] [trex_crt] [online]        (default: all five)
-#   software/trx64u/build.sh --check                                               (only check the unpacked SDK against sdk.pin)
+# Build trx64u's sub-app against the pinned TRX64 SDK (U18; sdk.pin, fetch_sdk.sh first).
+#   software/trx64u/build.sh [trex_crt]        (default: trex_crt)
+#   software/trx64u/build.sh --check           (only check the unpacked SDK against sdk.pin)
 # The SDK is .sdk/trx64-sdk-<sdk_version>/; its VERSION must name the pinned commit, base API and hashes (a dev build
 # and the release of the same version unpack to the same folder).
-# Each library is built in build/<name>/ from copies of its sources (lib.mk writes its objects next to the sources); the monitor also gets
-# trxmon/, the monitor's engine (U20 A2: moved from the firmware fork, this tree's only copy). The monitor and the ring library read the
-# firmware's application ABI in fwabi/ (FWABI). The two sub-apps, TREX CRT (apps/trex_crt, MultiCore T239.3 P2-5) and the online search
-# (apps/online, T239.3 L-3; ours since U20 D22, MultiCore T261 D6), are built the same way with the SDK's mk/app.mk, each folder copied whole (trex_crt's C
-# sources are in src/). Softboot is not built here (Alex, 2026-11-24, and U20 D22: not ours to ship): it starts the firmware application of a .cfw on the
-# running bitstream, and c64_basic under this app is not the bitstream that application needs. The driver table of c64_basic's
-# TOML A (gateware/c64_basic.toml, passed as GATEWARE) is made in a library's build folder by the SDK's descrec.py (its Makefile; api.md 6.17,
-# SDK 0.4.0 and later). In the build image
-# (riscv32-unknown-elf-g++ on PATH) it runs make directly; elsewhere it runs itself in the u64-build-env container.
+# Base 4.0 (MultiCore T239.3 D58) loads no library file: our libraries trx64u, ring, monitor and the online search are linked into the app from
+# app/toml_b.toml by pack_cor.sh, not built here. What stays a file is the sub-app TREX CRT (apps/trex_crt, MultiCore T239.3 P2-5), which the core
+# installs in its folder: it is built in build/trex_crt/ from a copy of its folder with the SDK's mk/app.mk; its Makefile makes the driver table of
+# c64_basic's TOML A (gateware/c64_basic.toml, passed as GATEWARE) with the SDK's descrec.py (api.md 6.17). Softboot is not built here (Alex,
+# 2026-11-24, and U20 D22: not ours to ship). In the build image (riscv32-unknown-elf-g++ on PATH) it runs make directly; elsewhere it runs itself in
+# the u64-build-env container.
 set -eu
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$HERE/../.." && pwd)"
@@ -41,33 +38,19 @@ if ! command -v riscv32-unknown-elf-g++ >/dev/null 2>&1; then
     exec container run --rm --name "trx64u-build-$$" --rosetta --arch amd64 -v "$ROOT:/trx" -w /trx u64-build-env \
         sh /trx/software/trx64u/build.sh "$@"
 fi
-LIBS="${*:-trx64u ring monitor trex_crt online}"
+LIBS="${*:-trex_crt}"
 rc=0
 for lib in $LIBS; do
     case "$lib" in
-        trx64u) src=base ;;
-        ring|monitor) src="$lib" ;;
-        trex_crt|online) src="apps/$lib" ;;
-        *) echo "build.sh: no library or sub-app $lib" >&2; exit 1 ;;
+        trex_crt) src="apps/$lib" ;;
+        *) echo "build.sh: no sub-app $lib (base 4.0: the libraries are linked into the app by pack_cor.sh)" >&2; exit 1 ;;
     esac
     B="$HERE/build/$lib"
-    # Objects of another SDK would stay: make takes them as up to date, as their .d files name that SDK's headers, which stay in .sdk/ (U18 T-3,
-    # 2026-11-24: the first builds after a pin change linked objects of 0.4.1). A build folder made with another SDK tarball starts clean.
-    [ "$(cat "$B/.sdk" 2>/dev/null)" = "$(pin sdk_tarball_sha256)" ] || rm -rf "$B"
-    # lib.mk's .u2a depends on the .elf and the menu only, not on the Makefile's budget, needs, version or exports: a library is linked and packed again
-    # each time; app.mk tracks no header either (no .d files), so a sub-app is built from a clean copy each time
-    case "$src" in apps/*) rm -rf "$B" ;; *) rm -f "$B/$lib.elf" "$B/$lib.u2a" ;; esac
+    # app.mk tracks no header (no .d files): the sub-app is built from a clean copy each time
+    rm -rf "$B"
     mkdir -p "$B"
-    pin sdk_tarball_sha256 > "$B/.sdk"
-    case "$src" in
-        apps/*) cp -Rp "$HERE/$src/." "$B/" ;;
-        *) find "$HERE/$src" -maxdepth 1 -type f -exec cp -p {} "$B/" \; ;;
-    esac
-    if [ "$lib" = monitor ]; then
-        mkdir -p "$B/trxmon"
-        cp -p "$HERE"/trxmon/*.c "$HERE"/trxmon/*.h "$B/trxmon/"
-    fi
+    cp -Rp "$HERE/$src/." "$B/"
     echo "== $lib"
-    make -C "$B" SDK="$SDK" FWABI="$HERE/fwabi" GATEWARE="$HERE/gateware" RV_PREFIX=riscv32-unknown-elf- || rc=1
+    make -C "$B" SDK="$SDK" GATEWARE="$HERE/gateware" RV_PREFIX=riscv32-unknown-elf- || rc=1
 done
 exit $rc

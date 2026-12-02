@@ -5,7 +5,7 @@
 #   software/trx64u/fetch_sdk.sh --download      (our registry's copy, sdk.pin's sdk_package; the server is GITEA_URL,
 #                                                  which CI sets to its own server, else the url: of the tea login)
 #   software/trx64u/fetch_sdk.sh --release       (the release sdk.pin's sdk_release of the builds repository, U20 D11: tools/builds.sh fetch checks
-#                                                  the asset against the SHA-256 GitHub lists and the release's SHA256SUMS; GitHub's runners)
+#                                                  the asset against the SHA-256 GitHub lists and the release's SHA256SUMS; GitHub's runners and Gitea's CI)
 # The tarball is checked against its sha256 in sdk.pin first; a different file is refused. It unpacks to trx64-sdk-<sdk_version>/
 # whatever its own name (some dev builds carry their commit in it, 0.3.0 and the 0.4.x do not); its VERSION must match the pin (build.sh --check).
 # Only the tarball: the online sub-app is built here from apps/online (build.sh, U20 D22), no longer taken from the SDK's release.
@@ -17,8 +17,9 @@ VER="$(pin sdk_version)"
 SUM="$(pin sdk_tarball_sha256)"
 DIR="trx64-sdk-$VER"
 TAR="${1:?usage: fetch_sdk.sh <path to $(pin sdk_tarball)> | --download | --release}"
-[ $# -le 1 ] || { echo "usage: fetch_sdk.sh <path to $(pin sdk_tarball)> | --download | --release (online.u2a is built by build.sh, U20 D22)" >&2; exit 2; }
+[ $# -le 1 ] || { echo "usage: fetch_sdk.sh <path to $(pin sdk_tarball)> | --download | --release" >&2; exit 2; }
 if [ "$TAR" = --download ]; then
+    [ -n "$(pin sdk_package)" ] || { echo "fetch_sdk.sh --download: sdk.pin names no sdk_package (no registry copy of SDK $VER): use --release" >&2; exit 1; }
     mkdir -p "$HERE/.sdk"
     # the Gitea server: GITEA_URL, else the url: of the tea login (tea's config on macOS, then on Linux); the public tree names no host (U20 A8)
     SRV="${GITEA_URL:-}"

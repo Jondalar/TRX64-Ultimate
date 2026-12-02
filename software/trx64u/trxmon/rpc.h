@@ -11,10 +11,10 @@
 
 #include "mlib.h"
 
-/* trxmon's build id, injected as -DTRXMON_BUILD=\"...\" by the Makefile: "in-trx64u" in trx64u (../monitor/Makefile);
- * the fork's makefiles give their own (its git hash, "test" for its host tests) */
+/* trxmon's build id: "in-trx64u", the one build of this copy (the monitor library, linked into trx64u's app: ../app/toml_b.toml, which names no
+ * define); a host test may give its own with -DTRXMON_BUILD=\"...\" */
 #ifndef TRXMON_BUILD
-#define TRXMON_BUILD "unknown"
+#define TRXMON_BUILD "in-trx64u"
 #endif
 #define TRXMON_VERSION "trxmon " TRXMON_BUILD
 /* a second RPC connection is refused with this JSON-RPC error code */
@@ -44,7 +44,7 @@ void rpc_poll(void);
 void rpc_client_gone(int cid);
 int rpc_quit_requested(void);
 
-/* The person at the screen (ui.c, T21 §8). Runs a line as the screen's own: narrow formatting,
+/* The person at the screen (trxmon_ui.c, T21 §8). Runs a line as the screen's own: narrow formatting,
  * source "human". MON_PENDING: a run-to verb waits for its stop; rpc_local_take gives its text.
  * MON_QUEUED: a ring file verb waits for the platform's poll (ring_job_queue, ring.h). */
 int rpc_local_exec(const char *cmd, sbuf_t *out);

@@ -76,6 +76,23 @@
 // Events for trx_io's IRQ_CAUSE (clk_sys pulses): ev_vsync at every frame
 // start (cy = 0, the vertical blanking of the mode, yact0 lines, before the first visible line), ev_flip when a
 // flip was done.
+//
+// The A/V port (U23, av_out.v): the same layer on the analogue picture, on av_out's raster in vclk (tv_hc: the clock of
+// the line, dot x 4 + the dot's clock; tv_tl: the line, 0 = the first after the vertical sync; tv_v60: the 6567R8 raster).
+// PX_CTRL's enable and format, PX_SIZE, PX_STRIDE, PX_GALPHA, PX_KEY, PX_FRONT and PX_BACK hold for it as for HDMI; the
+// scale and PX_POS are HDMI's. The layer is halved (Alex 2026-11-26: the 576p / 480p canvas shown at half; T265 D10 "A":
+// two lines averaged): L = H / 2 lines (at most 288 on the 6569 raster, 240 on the 6567R8), centred on line 157 / 132;
+// layer line k averages source lines m = floor(k H / L) and m + 1; in an interlaced field (tv_il, taken at the frame
+// start with tv_fo; T259 D11: while the machine is halted) it shows source line m + tv_fo alone (both words of the pair
+// fetched from it, so the average is that line). Width: 2 clocks a source pixel, at most 1440 clocks
+// (W = 960: 1.5), centred on clock 1168 / 1200; clock j shows source pixel floor(j W / clocks) (nearest). So 720 x 576
+// gives 288 lines of 1440 clocks, 640 x 480 240 lines of 1280, 960 x 540 270 lines of 1440. A flip takes effect at this
+// raster's own frame start (tv_tl back to 0). Its own line buffer (two pairs of lines, 512 x 128 bit) is filled by the same
+// DDR2 client: one job at a time (HDMI's line, or one line of the A/V port's pair: the pair is two jobs, so HDMI waits for
+// one line at most), HDMI's first when both wait; a new request of an output stops that output's job in progress (late),
+// never the other's. A line not in when it starts is not shown at
+// all. Out, four vclk after tv_hc: tv_fg (RGB565, the pair's average; a key pixel of the pair leaves the other) and tv_on
+// (inside the layer, the line in, not both the key); the frame's global alpha tv_ga (0..256).
 module pix_layer #(
     parameter [9:0] X0S = 10'd96,       // still window, as vic_scaler's X0, Y0
     parameter [8:0] Y0S = 9'd16
@@ -107,6 +124,14 @@ module pix_layer #(
     input  wire [9:0]   px,
     input  wire [8:0]   py,
     input  wire         v60,            // 65 x 263 VIC (any clock; as vic_scaler's)
+    input  wire [11:0]  tv_hc,          // U23: av_out's raster (vclk)
+    input  wire [8:0]   tv_tl,
+    input  wire         tv_v60,
+input  wire         tv_il,          // av_out: interlaced field (taken at tv_tl 0)
+input  wire         tv_fo,          //   the field shows the odd layer lines
+    output reg  [15:0]  tv_fg = 16'd0,
+    output reg          tv_on = 1'b0,
+    output reg  [8:0]   tv_ga = 9'd256,
 
     input  wire         clk,
     input  wire         ce,             // pixel enable (hdmi_timing.v)
@@ -408,25 +433,48 @@ module pix_layer #(
         {de, hs, vs, cx, cy} <= vctl[8];
     end
 
+    // ======================= the A/V port's requests and line buffers (U23; driven at the end, in vclk)
+    // A request is a pair of source lines (the two averaged into one TV line), into one buffer: {slot, half, word}.
+    reg         tq_tgl = 1'b0, tq_slot = 1'b0;
+    reg  [6:0]  tq_n = 7'd0;
+    reg  [9:0]  tq_tag = 10'd0;         // {frame parity, layer line}
+    reg  [31:0] tq_addr = 32'd0, tq_addr2 = 32'd0;
+    wire        ftd_tgl, ftd_slot;      // fetch done (ui_clk)
+    wire [9:0]  ftd_tag;
+    (* ram_style = "block" *) reg [127:0] tlb [0:511];
+
     // ======================= DDR2 side (ui_clk) ================================
-    (* ASYNC_REG = "TRUE" *) reg [2:0] u_rq = 3'd0;
+    // One job at a time for two outputs: HDMI's line (rq_*) and the A/V port's pair of lines (tq_*), the pair as two jobs
+    // of one line each (its second waits in t2_pend), so HDMI waits for one line at most. A request waits until the job in
+    // progress has all its words in; HDMI's goes first. A new request of an output stops that output's own job in progress
+    // (it is late anyway) and drops the pair's second line, never the other output's.
+    (* ASYNC_REG = "TRUE" *) reg [2:0] u_rq = 3'd0, u_tq = 3'd0;
     (* ASYNC_REG = "TRUE" *) reg [1:0] u_st = 2'd0;
-    reg        nxt = 1'b0, run = 1'b0;
-    reg [31:0] n_addr;                  // the request, taken on its toggle
-    reg [6:0]  n_n;
-    reg        n_slot;
-    reg [11:0] n_tag;
+    reg        h_pend = 1'b0, t_pend = 1'b0;   // a job waiting: HDMI's, the A/V port's (taken on its toggle)
+    reg [31:0] h_addr, t_addr, t_addr2;
+    reg [6:0]  h_n, t_n;
+    reg        h_slot, t_slot;
+    reg [11:0] h_tag;
+    reg [9:0]  t_tag;
+    reg        run = 1'b0, cur_tv = 1'b0;      // a job in progress; it is the A/V port's
+    reg        t2_pend = 1'b0, t_half = 1'b0;  // the A/V pair's second line waiting; the A/V job is the pair's second line
+    reg [26:0] t_b_addr;                       // the pair's second line: its address, reads, slot, tag
+    reg [6:0]  t_ncur;
+    reg        t2_slot;
+    reg [9:0]  t2_tag;
     reg [26:0] rd_a;                    // MIG address of the next read
-    reg [6:0]  n_left;                  // reads still to issue
-    reg [6:0]  rcv_left;                // words still to land for this line
+    reg [6:0]  n_left;                  // reads still to issue (of the line being asked for)
+    reg [7:0]  rcv_left;                // words still to land for this job
     reg [4:0]  out = 5'd0;              // reads in flight
     reg [7:0]  wa;                      // line buffer address of the next word
     reg        cur_slot;
     reg [9:0]  age;                     // ui_clk since the line's fetch began
     reg [11:0] cur_tag;
-    reg        done_tgl = 1'b0, done_slot = 1'b0;
+    reg        done_tgl = 1'b0, done_slot = 1'b0, tdone_tgl = 1'b0, tdone_slot = 1'b0;
     reg [11:0] done_tag = 12'hFFF;
+    reg [9:0]  tdone_tag = 10'h3FF;
     assign fd_tgl = done_tgl; assign fd_slot = done_slot; assign fd_tag = done_tag;
+    assign ftd_tgl = tdone_tgl; assign ftd_slot = tdone_slot; assign ftd_tag = tdone_tag;
 
     // the still word from vclk: one entry, full while its toggle differs from the ack
     reg          st_tgl = 1'b0, st_ack = 1'b0;
@@ -434,21 +482,26 @@ module pix_layer #(
     reg  [26:4]  st_a;
     wire         st_pend = u_st[1] != st_ack;
 
-    wire issue = run && !nxt && n_left != 7'd0;
+    wire h_new = u_rq[2] != u_rq[1];
+    wire t_new = u_tq[2] != u_tq[1];
+    wire issue = run && !(h_new && !cur_tv) && !(t_new && cur_tv) && n_left != 7'd0;
     assign v_en       = st_pend || issue;
     assign v_cmd      = st_pend ? 3'b000 : 3'b001;
     assign v_addr     = st_pend ? {1'b0, st_a, 3'b000} : rd_a;
     assign v_wdf_data = st_d;
     assign v_wdf_mask = 16'h0000;
     assign v_wdf_wren = st_pend;
-    wire rd_go = v_rdy && !st_pend;
+    wire rd_go = v_rdy && !st_pend;     // mig_arb gives v_rdy only while v_en
 
     always @(posedge ui_clk) begin
         u_rq  <= {u_rq[1:0], rq_tgl};
+        u_tq  <= {u_tq[1:0], tq_tgl};
         u_st  <= {u_st[0], st_tgl};
-        if (u_rq[2] != u_rq[1]) begin
-            nxt <= 1'b1; run <= 1'b0;
-            n_addr <= la; n_n <= rq_n; n_slot <= rq_slot; n_tag <= rq_tag;
+        if (h_new) begin
+            h_pend <= 1'b1; h_addr <= la; h_n <= rq_n; h_slot <= rq_slot; h_tag <= rq_tag;
+        end
+        if (t_new) begin
+            t_pend <= 1'b1; t_addr <= tq_addr; t_addr2 <= tq_addr2; t_n <= tq_n; t_slot <= tq_slot; t_tag <= tq_tag;
         end
 
         out <= out + rd_go - v_rd_data_valid;
@@ -458,34 +511,67 @@ module pix_layer #(
             n_left <= n_left - 7'd1;
         end
         if (v_rd_data_valid) begin
-            lb[wa] <= v_rd_data;
-            wa     <= wa + 8'd1;
+            if (!cur_tv) lb[wa] <= v_rd_data;
+            else         tlb[{wa[7], t_half, wa[6:0]}] <= v_rd_data;
+            wa <= wa + 8'd1;
             if (run) begin
-                rcv_left <= rcv_left - 7'd1;
-                if (rcv_left == 7'd1) begin
+                rcv_left <= rcv_left - 8'd1;
+                if (rcv_left == 8'd1) begin
                     run <= 1'b0;
-                    done_tag <= cur_tag; done_slot <= cur_slot; done_tgl <= ~done_tgl;
+                    if (cur_tv && !t_half) t2_pend <= 1'b1;     // the pair's first line in: its second is the next A/V job
+                    else if (cur_tv) begin tdone_tag <= cur_tag[9:0]; tdone_slot <= cur_slot; tdone_tgl <= ~tdone_tgl; end
+                    else        begin done_tag  <= cur_tag;      done_slot  <= cur_slot; done_tgl  <= ~done_tgl;  end
                 end
             end
         end
+        // the output of the line in progress asks for its next one: this one is late
+        if ((h_new && !cur_tv) || (t_new && cur_tv)) run <= 1'b0;
+        if (t_new) t2_pend <= 1'b0;     // a new pair asked for: the old pair's second line is late
         // the next line once the last one's reads have landed
-        if (nxt && u_rq[2] == u_rq[1] && out == 5'd0 && !v_rd_data_valid) begin
-            nxt      <= 1'b0;
-            run      <= n_n != 7'd0;
-            rd_a     <= {1'b0, n_addr[26:4], 3'b000};
-            n_left   <= n_n;
-            rcv_left <= n_n;
-            wa       <= {n_slot, 7'd0};
-            cur_slot <= n_slot;
-            cur_tag  <= n_tag;
+        if (!run && out == 5'd0 && !v_rd_data_valid && !h_new && !t_new && (h_pend || t_pend || t2_pend)) begin
+            cur_tv <= !h_pend;
+            if (h_pend) begin
+                h_pend   <= 1'b0;
+                run      <= h_n != 7'd0;
+                rd_a     <= {1'b0, h_addr[26:4], 3'b000};
+                n_left   <= h_n;
+                rcv_left <= {1'b0, h_n};
+                wa       <= {h_slot, 7'd0};
+                cur_slot <= h_slot;
+                cur_tag  <= h_tag;
+            end else if (t2_pend) begin
+                t2_pend  <= 1'b0;
+                t_half   <= 1'b1;
+                run      <= t_ncur != 7'd0;
+                rd_a     <= t_b_addr;
+                n_left   <= t_ncur;
+                rcv_left <= {1'b0, t_ncur};
+                wa       <= {t2_slot, 7'd0};
+                cur_slot <= t2_slot;
+                cur_tag  <= {2'b00, t2_tag};
+            end else begin
+                t_pend   <= 1'b0;
+                t_half   <= 1'b0;
+                run      <= t_n != 7'd0;
+                rd_a     <= {1'b0, t_addr[26:4], 3'b000};
+                t_b_addr <= {1'b0, t_addr2[26:4], 3'b000};
+                n_left   <= t_n;
+                t_ncur   <= t_n;
+                rcv_left <= {1'b0, t_n};
+                wa       <= {t_slot, 7'd0};
+                cur_slot <= t_slot;
+                cur_tag  <= {2'b00, t_tag};
+                t2_slot  <= t_slot;
+                t2_tag   <= t_tag;
+            end
         end
         // a line not in after 400 clocks (5.3 us of the 17.7 us an output
-        // line takes at 1080p; longer in the other modes) goes before the RISC-V and the REU in mig_arb
+        // line takes at 1080p; longer in the other modes; 64 us on the A/V port) goes before the RISC-V and the REU in mig_arb
         if (!run) age <= 10'd0;
         else if (age != 10'h3FF) age <= age + 10'd1;
         v_urgent <= run && age >= 10'd400;
         if (ui_rst) begin
-            nxt <= 1'b0; run <= 1'b0; out <= 5'd0;
+            h_pend <= 1'b0; t_pend <= 1'b0; t2_pend <= 1'b0; run <= 1'b0; out <= 5'd0;
         end
     end
 
@@ -554,5 +640,167 @@ module pix_layer #(
                 end
             end
         end
+    end
+
+    // ======================= the A/V port's copy (vclk, U23) ===================
+    // settings: crossed as the still's (cfg_tgl), PX_FRONT / PX_BACK as on the pixel side; taken at the frame start of
+    // av_out's raster (tv_tl back to 0)
+    (* ASYNC_REG = "TRUE" *) reg [2:0] tv_fr_s = 3'd0, tv_bk_s = 3'd0, tv_fd_s = 3'd0;
+    reg [5:0]  t_ctrl = 6'h22;
+    reg [15:0] t_w = 16'd960, t_h = 16'd540, t_stride = 16'd1920;
+    reg [7:0]  t_gai = 8'd255;
+    reg [16:0] t_key = 17'd0;
+    reg [31:0] t_front = 32'd0, t_back = 32'd0;
+    reg        t_flip = 1'b0;
+    // the layer on the raster: H / 2 lines (at most TMAX), each the average of a pair of source lines, centred on line
+    // TCEN; 2 clocks a source pixel (at most THMAX clocks in all), centred on clock TXC
+    wire [8:0]  TMAX = tv_v60 ? 9'd240 : 9'd288;
+    wire [8:0]  TCEN = tv_v60 ? 9'd132 : 9'd157;
+    wire [11:0] TXC  = tv_v60 ? 12'd1200 : 12'd1168;
+    localparam [11:0] THMAX = 12'd1440;
+    wire [9:0]  w_c  = (t_w > 16'd960) ? 10'd960 : t_w[9:0];
+    wire [10:0] h_c  = (t_h > 16'd1080) ? 11'd1080 : t_h[10:0];
+    wire [8:0]  lv_c = (h_c[10:1] > {1'b0, TMAX}) ? TMAX : (h_c[10:1] == 10'd0 ? 9'd1 : h_c[9:1]);
+    wire [11:0] hs_c = ({1'b0, w_c, 1'b0} > THMAX) ? THMAX : {1'b0, w_c, 1'b0};
+    // per frame
+    reg  [8:0]  tl_d = 9'd0;
+    reg         tpar = 1'b0, tf_en = 1'b0, tf_ken = 1'b0;
+    reg  [9:0]  tf_w = 10'd960;
+    reg  [10:0] tf_h = 11'd540;
+    reg  [15:0] tf_stride = 16'd1920, tf_key = 16'd0;
+    reg  [8:0]  tf_lv = 9'd270, tf_t0 = 9'd22;
+    reg         tf_il = 1'b0, tf_fo = 1'b0;
+    reg  [11:0] tf_ths = 12'd1440, tf_xs = 12'd448;
+    // requests: layer line tq_k (its first source line tq_m at tq_a) is asked for when line tf_t0 - 1 + tq_k starts; tq_acc
+    // is tq_k H mod tf_lv, the step's remainder, brought below tf_lv one subtraction (and one source line) a clock
+    reg  [31:0] tq_a = 32'd0;
+    reg  [10:0] tq_m = 11'd0;
+    reg  [11:0] tq_acc = 12'd0;
+    reg  [8:0]  tq_k = 9'd0;
+    reg  [9:0]  ttag0 = 10'h3FF, ttag1 = 10'h3FF;
+    // the line on the raster
+    reg         trow = 1'b0, tok = 1'b0, tslot = 1'b0;
+    wire        tnl = tv_tl != tl_d;
+    wire [8:0]  tk  = tv_tl - tf_t0;
+    wire [31:0] tq_nx = (tq_m + 11'd1 < tf_h) ? tq_a + {16'd0, tf_stride} : tq_a;   // source line m + 1 (m at the end)
+    always @(posedge vclk) begin
+        tv_fr_s <= {tv_fr_s[1:0], front_tgl};
+        tv_bk_s <= {tv_bk_s[1:0], back_tgl};
+        tv_fd_s <= {tv_fd_s[1:0], ftd_tgl};
+        if (v_cfg[2] != v_cfg[1]) begin
+            t_ctrl <= r_ctrl; t_w <= r_w; t_h <= r_h; t_stride <= r_stride; t_gai <= r_ga; t_key <= r_key;
+        end
+        if (tv_fd_s[2] != tv_fd_s[1]) begin
+            if (ftd_slot) ttag1 <= ftd_tag; else ttag0 <= ftd_tag;
+        end
+        tl_d <= tv_tl;
+        if (tnl && tv_tl == 9'd0) begin
+            tpar      <= ~tpar;
+            tf_en     <= t_ctrl[0] && t_ctrl[3:1] == 3'd1 && t_w != 16'd0 && t_h != 16'd0;
+            tf_w      <= w_c;
+            tf_h      <= h_c;
+            tf_lv     <= lv_c;
+            tf_t0     <= TCEN - {1'b0, lv_c[8:1]};
+            tf_ths    <= hs_c;
+            tf_xs     <= TXC - {1'b0, hs_c[11:1]};
+            tf_stride <= t_stride;
+            tf_il     <= tv_il;
+            tf_fo     <= tv_fo;
+            tv_ga     <= {1'b0, t_gai} + t_gai[7];
+            tf_ken    <= t_key[16];
+            tf_key    <= t_key[15:0];
+            ttag0     <= 10'h3FF;
+            ttag1     <= 10'h3FF;
+            tq_k      <= 9'd0;
+            tq_m      <= 11'd0;
+            tq_acc    <= 12'd0;
+            if (t_flip) begin
+                t_front <= t_back; t_flip <= 1'b0; tq_a <= t_back;
+            end else
+                tq_a    <= t_front;
+        end else if (tnl && tf_en && tv_tl + 9'd1 >= tf_t0 && tq_k < tf_lv) begin
+            tq_addr  <= (tf_il && tf_fo) ? tq_nx : tq_a;
+            tq_addr2 <= (tf_il && !tf_fo) ? tq_a : tq_nx;
+            tq_n     <= tf_w[9:3] + (tf_w[2:0] != 3'd0);
+            tq_slot  <= tq_k[0];
+            tq_tag   <= {tpar, tq_k};
+            tq_tgl   <= ~tq_tgl;
+            tq_k     <= tq_k + 9'd1;
+            tq_acc   <= tq_acc + {1'b0, tf_h};
+        end else if (tq_acc >= {3'd0, tf_lv}) begin
+            tq_acc   <= tq_acc - {3'd0, tf_lv};
+            tq_m     <= tq_m + 11'd1;
+            tq_a     <= tq_a + {16'd0, tf_stride};
+        end
+        // after the frame start: a buffer written in its clock waits for the next one
+        if (tv_fr_s[2] != tv_fr_s[1]) t_front <= r_front;
+        if (tv_bk_s[2] != tv_bk_s[1]) begin t_back <= r_back; t_flip <= 1'b1; end
+        if (tnl) begin
+            trow  <= tf_en && tv_tl >= tf_t0 && tk < tf_lv;
+            tok   <= (tk[0] ? ttag1 : ttag0) == {tpar, tk};
+            tslot <= tk[0];
+        end
+    end
+
+    // pixels: the pair's two words of the current source word in tcur_a / tcur_b, of the next in tnx_a / tnx_b, read one a
+    // clock from the one buffer: before the line (from clock tf_xs - 12) words 0 and 1, then at each word change the
+    // word after the next. T1 position, T2 lane, T3 key and the pair's average (per channel, RGB565; a key pixel of the
+    // pair leaves the other, two keys are transparent), T4 out.
+    reg         th = 1'b0;
+    reg  [11:0] thc = 12'd0, thacc = 12'd0;     // clocks into the layer; thc W mod tf_ths
+    reg  [9:0]  tidx = 10'd0;                   // floor(thc W / tf_ths)
+    reg [127:0] tq, tnx_a, tnx_b, tcur_a, tcur_b;
+    reg  [6:0]  trw = 7'd0;                     // the word read; its half (B), meant
+    reg         trb = 1'b0, trv = 1'b0, trv1 = 1'b0, trb1 = 1'b0;
+    reg  [2:0]  tps = 3'd0;                     // preload steps
+    reg  [1:0]  tadv = 2'd0;                    // the next word's reads
+    reg  [15:0] fa2, fb2, tfg3;
+    reg         ton2 = 1'b0, ton3 = 1'b0;
+    wire [11:0] thacc_n = thacc + {2'd0, tf_w};
+    wire        tstep   = th && thc != tf_ths - 12'd1 && thacc_n >= tf_ths;    // tidx moves on at this clock
+    wire        ka = tf_ken && fa2 == tf_key, kb = tf_ken && fb2 == tf_key;
+    wire [5:0]  sr = {1'b0, fa2[15:11]} + {1'b0, fb2[15:11]};
+    wire [6:0]  sg = {1'b0, fa2[10:5]}  + {1'b0, fb2[10:5]};
+    wire [5:0]  sb = {1'b0, fa2[4:0]}   + {1'b0, fb2[4:0]};
+    always @(posedge vclk) begin
+        if (tv_hc == tf_xs) begin
+            th <= trow && tok; thc <= 12'd0; thacc <= 12'd0; tidx <= 10'd0;
+        end else if (th) begin
+            thc <= thc + 12'd1;
+            if (thc == tf_ths - 12'd1) th <= 1'b0;
+            if (thacc_n >= tf_ths) begin thacc <= thacc_n - tf_ths; tidx <= tidx + 10'd1; end
+            else thacc <= thacc_n;
+        end
+        // the buffer: a read a clock, its word into tnx_a / tnx_b a clock later
+        tq   <= tlb[{tslot, trb, trw}];
+        trv1 <= trv; trb1 <= trb;
+        if (trv1) begin if (trb1) tnx_b <= tq; else tnx_a <= tq; end
+        if (tv_hc == tf_xs - 12'd12) tps <= 3'd1;
+        else if (tps != 3'd0) tps <= tps + 3'd1;
+        case (tps)
+        3'd1: begin trw <= 7'd0; trb <= 1'b0; trv <= 1'b1; end
+        3'd2: trb <= 1'b1;
+        3'd3: trv <= 1'b0;
+        3'd5: begin tcur_a <= tnx_a; tcur_b <= tnx_b; trw <= 7'd1; trb <= 1'b0; trv <= 1'b1; end
+        3'd6: trb <= 1'b1;
+        3'd7: trv <= 1'b0;
+        default: ;
+        endcase
+        if (tstep && tidx[2:0] == 3'd7) begin
+            tcur_a <= tnx_a; tcur_b <= tnx_b;
+            trw <= tidx[9:3] + 7'd2; trb <= 1'b0; trv <= 1'b1; tadv <= 2'd1;
+        end else if (tadv == 2'd1) begin
+            trb <= 1'b1; tadv <= 2'd2;
+        end else if (tadv == 2'd2) begin
+            trv <= 1'b0; tadv <= 2'd0;
+        end
+        // T2, T3, T4
+        fa2  <= tcur_a[16*tidx[2:0] +: 16];
+        fb2  <= tcur_b[16*tidx[2:0] +: 16];
+        ton2 <= th;
+        tfg3 <= ka ? fb2 : kb ? fa2 : {sr[5:1], sg[6:1], sb[5:1]};
+        ton3 <= ton2 && !(ka && kb);
+        tv_fg <= tfg3;
+        tv_on <= ton3;
     end
 endmodule
