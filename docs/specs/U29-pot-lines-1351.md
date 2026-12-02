@@ -1,7 +1,8 @@
 # U29 — the joystick ports' POT lines: paddles, a 1351, and the USB mouse as a 1351
 
 **Status:** 🔨 built 2026-12-02 on branch `u29-pot` (from `integration` 44de322): RTL, registers, pins, the descriptor, a bench with six
-negative controls; CI run 46868693125 green (bitstream WNS +0.046 ns, §4). Not on `integration` (Alex merges). Board tests open (§5).
+negative controls; with D8 CI run 46885759598 green (461db43, bitstream WNS +0.024 ns, §4). Merged into `integration` 2026-12-02 (Alex). Board
+tests open (§5).
 **Repo:** TRX64-Ultimate: `cores/trx_sid/rtl/pot_port.v`, `trx_sid.v`, `c64_trx_sid.v`; `cores/icepi/c64_top.v`, `c64_redip_sid.v`;
 `designs/c64_basic/top.v`, `c64_core.v`, `trx_io.v`, `pins.xdc`, `build.tcl`, `sim/pot/`; `software/trx64u/gateware/c64_basic.toml`,
 `software/trx64u/base/desc.toml`.
@@ -97,6 +98,9 @@ pause stops the C64 clock and with it `pot_port`; `pot_pins` keeps the phase it 
   +0.046 ns**, 28,599 Slice LUTs (87.73 %). The last green build before (U27 run 46702376841): +0.050 ns, 28,605 LUTs. Both took the
   alternative pass (`AltSpreadLogic_high`); the first pass gave -0.120 ns here, there its placement failed: the same pattern, the POT logic
   costs no measurable LUTs.
+  With D8, run 46885759598 (461db43, key `c64u-a74648c25c25afc0`, release `fw-bit-c64u-a74648c25c25afc0`): every job green, c64_basic **WNS
+  +0.024 ns**, 28,517 Slice LUTs (87.48 %), in the third pass (`ExtraNetDelay_high`; pass 1 -1.202 ns, `AltSpreadLogic_high` -0.297 ns). D8
+  swaps two mux inputs: the spread is placement, and the margin is thin.
 
 ## 5. Open
 
@@ -113,3 +117,4 @@ pause stops the C64 clock and with it `pot_port`; `pot_pins` keeps the phase it 
 - **2026-12-02:** built on `u29-pot` (D1-D7), bench and negative controls green, TOML A and descriptor checked; run 46868693125 green, WNS
   +0.046 ns. Waits for Alex's merge and the board tests (§5).
 - **2026-12-02:** D8, port 1's comparators crossed (MultiCore's #146 photos); bench 56 checks PASS, six negative controls caught (new: `cross`).
+- **2026-12-02:** run 46885759598 (461db43, D8) green, WNS +0.024 ns in the third pass; merged into `integration` (Alex).
