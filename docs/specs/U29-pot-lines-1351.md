@@ -1,7 +1,7 @@
 # U29 — the joystick ports' POT lines: paddles, a 1351, and the USB mouse as a 1351
 
 **Status:** 🔨 built 2026-12-02 on branch `u29-pot` (from `integration` 44de322): RTL, registers, pins, the descriptor, a bench with five
-negative controls; the CI run of the bitstream in §4. Not on `integration` (Alex merges). Board tests open (§5).
+negative controls; CI run 46868693125 green (bitstream WNS +0.046 ns, §4). Not on `integration` (Alex merges). Board tests open (§5).
 **Repo:** TRX64-Ultimate: `cores/trx_sid/rtl/pot_port.v`, `trx_sid.v`, `c64_trx_sid.v`; `cores/icepi/c64_top.v`, `c64_redip_sid.v`;
 `designs/c64_basic/top.v`, `c64_core.v`, `trx_io.v`, `pins.xdc`, `build.tcl`, `sim/pot/`; `software/trx64u/gateware/c64_basic.toml`,
 `software/trx64u/base/desc.toml`.
@@ -83,7 +83,11 @@ pause stops the C64 clock and with it `pot_port`; `pot_pins` keeps the phase it 
   120 modules without an error in all three SID builds (`SID_MULTI`, `SID_REDIP`, the T25.1 engine), no warning on the POT path: the
   Verilator benches, which run on `integration`, get `pot_port.v` from their `trx_sid/rtl` glob and leave the new inputs at 0 (POT reads 0xFF as
   before).
-- **Bitstream:** see §6 (CI run, WNS).
+- **Bitstream:** GitHub run 46868693125 (cda5365, Vivado on Hetzner, key `c64u-8f449b9aa6ac484d`, release `fw-bit-c64u-8f449b9aa6ac484d`): every
+  job green (lint tree, bits:c64_basic, core:trx64u; build, publish, report; trx64u steps 3, 6, 11, 13; emulator tests). c64_basic **WNS
+  +0.046 ns**, 28,599 Slice LUTs (87.73 %). The last green build before (U27 run 46702376841): +0.050 ns, 28,605 LUTs. Both took the
+  alternative pass (`AltSpreadLogic_high`); the first pass gave -0.120 ns here, there its placement failed: the same pattern, the POT logic
+  costs no measurable LUTs.
 
 ## 5. Open
 
@@ -97,4 +101,5 @@ pause stops the C64 clock and with it `pot_port`; `pot_pins` keeps the phase it 
 
 ## 6. History
 
-- **2026-12-02:** built on `u29-pot` (D1-D7), bench and negative controls green, TOML A and descriptor checked; pushed for the bitstream run.
+- **2026-12-02:** built on `u29-pot` (D1-D7), bench and negative controls green, TOML A and descriptor checked; run 46868693125 green, WNS
+  +0.046 ns. Waits for Alex's merge and the board tests (§5).
