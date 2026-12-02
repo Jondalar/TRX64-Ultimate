@@ -35,6 +35,7 @@
 @ddr2 = designs/c64_basic/ddr2_lean.v designs/c64_basic/cal_seq.v designs/ddr2_test/sim/xilinx_models.v designs/ddr2_test/sim/ddr2_model.v designs/ddr2_test/sim/run.sh
 
 trx_io: designs/c64_basic/sim/trx_io designs/c64_basic/trx_io.v designs/c64_basic/trx_sys.v
+pot: designs/c64_basic/sim/pot designs/c64_basic/trx_io.v cores/trx_sid/rtl/trx_sid.v cores/trx_sid/rtl/pot_port.v
 cart_unit: designs/c64_basic/sim/cart_unit designs/c64_basic/cart_slot.v designs/c64_basic/cart_fill.v designs/c64_basic/trx_io.v
   tools/gen_cart_descriptors.py tools/cart_descriptors
   cores/icepi/c64_cartridge.v cores/icepi/c64_flash_amd.v cores/icepi/c64_eeprom_93c86.v cores/icepi/c64_action_replay

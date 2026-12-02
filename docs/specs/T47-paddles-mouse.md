@@ -186,10 +186,11 @@ The TODO.md table is an overview only; the row detail lives here (convention at 
 
 T47: Paddles/mouse, WASD-to-joystick, port swap, NMI sense
 
-No milestone, status ❌. Open (one line, as in the TODO table): – (won't do for now)
+No milestone, status ❌. Open (one line, as in the TODO table): Paddles and the 1351 mouse -> U29; the rest won't do for now
 
 Moved from the TODO.md row on 2026-10-07, wording unchanged. Dated entries, newest first; undated text stays attached to the entry before it.
 
+- **2026-12-02, Alex (U29 D1, D2): the paddles, a real 1351 and the USB mouse as a 1351 are built in U29** (`U29-pot-lines-1351.md`), on TRX64U-MultiCore's `pot_port.v` and the board's comparators and PADDLE_DIS / PADDLE_ADJ, not on this spec's `C64_PADDLE_*` / `C64_MOUSE_EN_*` registers (the generic core app drives its own registers, `trx_io` 0x050-0x053). WASD-to-joystick, the port swap and the NMI sense stay won't do.
 - **2026-10-09 night, Alex: won't do for now, moved to Extra ("T47 == won't do bis auf weiteres, ab nach Extras").** Paddles, mouse, WASD-to-joystick, port swap and NMI sense stay unwired; M1 does not wait for them.
 - **2026-10-08, measured on Gideon's core (C64U 3.15, core 1.50):** a USB mouse (Mouse Mode "Mouse") is emulated as a 1351: POTX/POTY ($D419/$D41A, REST readmem) change continuously within $00-$7F while the mouse moves (e.g. 51 2A, 65 6A, 0E 76, 7C 48); $DC00 = $7F. Our core (2026-10-07): $FF/$FF (not built).
 - Task text: Paddles/mouse (0x10180032-37, 1351 mouse from USB), MATRIX_WASD_TO_JOY and the U64II_KEYB_JOY port swap: latched in ultimate_sys.vhd, not wired (Gideon's behaviour is in his closed core: measure on his bitstream first); CLOCK_DETECT b5 NMI sense Spec: docs/specs/T47-paddles-mouse.md (POT generator, swap/KEYB_JOY, WASD, NMI sense; real paddles as phase 2 after measuring PADDLE_DIS/ADJ).

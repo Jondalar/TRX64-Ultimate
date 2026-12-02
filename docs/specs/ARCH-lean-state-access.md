@@ -792,7 +792,8 @@ marker, T20 §16.6; older bitstreams read 0; b1 `BUILD` is there); 008-00B `BUIL
 bitstream's USR_ACCESS build stamp (T15 §4.2); 010 `IRQ_EN`, 014 `IRQ_CAUSE` (W1C):
 b0 the machine stopped, b3 a capture loaded the shadows, b4 flash operation pending, b5
 EEPROM written, b6 video frame start (vsync, 45 lines before the first visible line), b7
-page flip done. Page 4: cartridge (T16.2 minimum, `trx_io.v` header).
+page flip done. 040-04D `RS8` (T25.5), 050-053 the POT lines (U29: `POT_PINS`, `POT_MODE`, `POT_X1`, `POT_Y1`). Page 4:
+cartridge (T16.2 minimum, `trx_io.v` header).
 
 Page 6 (app's clock, `pix_layer.v`; not reachable over JTAG, item 6): 32-bit registers,
 byte 3 commits, byte 0 latches. Only STILL_STATUS and PX_STATUS read; every other register is write-only
