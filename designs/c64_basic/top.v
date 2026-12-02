@@ -21,8 +21,10 @@
 //     pixel clock below 25 MHz x gear repeat each pixel (gear 2, 3 or 5:
 //     hdmi_timing's ce, tmds_rep.v).
 // Keyboard: the C64U's own, scanned over I2C (c64u_keyboard); joysticks and
-// RESTORE straight from their pins. Tied off: tape. The expansion port and the
-// SID sockets: docs/specs/T16-cartridge-port.md §13. The serial bus
+// RESTORE straight from their pins; the ports' POT lines (paddles, a 1351 mouse)
+// through the board's comparators and PADDLE_DIS / PADDLE_ADJ (U29). Tied off:
+// tape. The expansion port and the SID sockets:
+// docs/specs/T16-cartridge-port.md §13. The serial bus
 // joins the C64, the app's drive A and the board's IEC port (iec_bus.v).
 //
 // Next to the C64: Gideon's RISC-V (rvlite, 100 MHz) with the stubs the U64-II
@@ -72,6 +74,10 @@ module top #(
     input  wire [4:0] KBJOY_1_JOY, KBJOY_2_JOY, // up, down, left, right, fire; low = pressed
     input  wire       KBJOY_RESTORE,            // low = pressed
     input  wire       KBJOY_INT,                // keyboard controller interrupt (1.8 V)
+    // U29: the joystick ports' POT lines: four comparators X1 Y1 X2 Y2 (1.8 V, 1 = the line is above the threshold) and the
+    // two pins shared by both ports, driven per phase of the SID's POT counter as POT_PINS says (trx_io 0x050), else released
+    input  wire [3:0] PADDLE_CMP,
+    output wire       PADDLE_DIS, PADDLE_ADJ,
     input  wire       BLING_KEYB,               // serial line from the keyboard (Bling) board
     output wire       CIA_BUFFER_EN, CIA_PWR_EN, // C64-side port buffers and their supply
     output wire       AUDIO_MCLK, AUDIO_BCLK, AUDIO_LRCLK, AUDIO_SDI,  // I2S to the codec
@@ -456,6 +462,8 @@ module top #(
     wire  [1:0] sid_waves, sid_res;
     wire  [3:0] sid_digi;
     wire [49:0] sid_rs8;                 // trx_io page 0 0x040: the reSID8 filter control (T25.5)
+    wire  [7:0] pot_pins_r, pot_x1, pot_y1;  // trx_io page 0 0x050-0x053: the POT lines (U29)
+    wire        pot_mode;
     wire        sid_resid8;              // the engine is the 8-SID reDIP (CAPS3 b0)
     wire        sidcv_we;
     wire [11:0] sidcv_addr;
@@ -829,6 +837,7 @@ module top #(
         .p6_we(px_we), .p6_re(px_re), .p6_rdata(px_rdata), .ev_vsync(px_ev_vsync), .ev_flip(px_ev_flip),
         .build(usr_access), .ddr_cal(ddr_cal),
         .caps3({6'd0, 1'b1, sid_resid8}), .rs8_cfg(sid_rs8),   // b1: the lens unit's look covers the I/O page (U13)
+        .pot_pins(pot_pins_r), .pot_mode(pot_mode), .pot_x1(pot_x1), .pot_y1(pot_y1),
         .sm_tgl(smp_a_tgl), .sm_addr(smp_a_addr), .sm_we(smp_a_we), .sm_wdata(smp_a_wdata),
         .sm_rs_tgl(smp_a_rs_tgl), .sm_rdata(smp_a_rdata)
     );
@@ -926,6 +935,19 @@ module top #(
         pins_s1 <= ~{KBJOY_RESTORE, KBJOY_2_JOY, KBJOY_1_JOY};
         pins_s2 <= pins_s1;
     end
+    // U29: the POT comparators into the C64 clock (pot_port in c64_top takes them), and the two pins: pot_pins
+    // (cores/trx_sid/rtl/pot_port.v) drives them in the app's clock, from the SID's discharge phase and POT_PINS
+    (* ASYNC_REG = "TRUE" *) reg [3:0] pcmp_s1 = 4'd0, pcmp_s2 = 4'd0;
+    always @(posedge sys_clk) begin
+        pcmp_s1 <= PADDLE_CMP;
+        pcmp_s2 <= pcmp_s1;
+    end
+    wire        pot_dis;                // c64_core: the SID's POT discharge phase (its gated clock)
+    wire        pdis_o, pdis_en, padj_o, padj_en;
+    pot_pins potpins (.clk(cpu_clk), .dis(pot_dis), .pins(pot_pins_r),
+                      .dis_o(pdis_o), .dis_en(pdis_en), .adj_o(padj_o), .adj_en(padj_en));
+    OBUFT b_pdis (.O(PADDLE_DIS), .I(pdis_o), .T(~pdis_en));
+    OBUFT b_padj (.O(PADDLE_ADJ), .I(padj_o), .T(~padj_en));
     // the app's own scans (KEYB_ROW, KEYB_JOY, ultimate_sys.vhd) in the CPU's clock
     (* ASYNC_REG = "TRUE" *) reg [9:0] joys_cpu_s1, joys_cpu_s2;
     always @(posedge cpu_clk) begin
@@ -1426,6 +1448,7 @@ module top #(
         .dma_force(dma_cyc_force),
         .pix_color(pix_color), .pix_x(pix_x), .pix_y(pix_y), .leds(c64_leds),
         .keys(c64_keys), .joy1(c64_joy1), .joy2(c64_joy2), .restore(c64_restore), .freeze_btn(c64_freeze),
+        .pot_cmp(pcmp_s2), .pot_dis(pot_dis), .pot_mode(pot_mode), .pot_x1(pot_x1), .pot_y1(pot_y1),
         .iec_atn_o(c64_atn_o), .iec_clk_o(c64_clk_o), .iec_data_o(c64_data_o),
         .iec_atn_i(c64_atn_i), .iec_clk_i(c64_clk_i), .iec_data_i(c64_data_i),
         .sb_addr(sb_addr), .sb_rdata(sb_rdata), .sb_frozen(sb_frozen),

@@ -52,7 +52,8 @@ module c64_redip_sid (
   input wire sid_auto_mono,
 
   input wire pot_x,
-  input wire pot_y
+  input wire pot_y,
+  output wire pot_dis   // U29: sid_pot's discharge phase (cores/trx_sid/rtl/pot_port.v dis_i)
 );
 
 wire sid_mono;
@@ -255,6 +256,7 @@ sid_api sid_api_0 (
   .sid_mono(sid_mono),
   .sid_variants(1'b1),
   .pot_charged({pot_y, pot_x}),
+  .pot_discharge(pot_dis),
   .audio_i_left(24'b0),
   .audio_i_right(24'b0)
 );

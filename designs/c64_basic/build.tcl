@@ -128,6 +128,8 @@ read_verilog $core_stub top.v vic_scaler.v pal_ram.v av_out.v hdmi_timing.v mode
   con_ring.v udp_stream.v udp_audio.v stream_mux.v app_i2c.v overlay.v usb_phy.v iec_bus.v \
   cart_fill.v trx_io.v trx_sys.v dma_win.v pix_layer.v c64_text.v trx_engine.v drv_dbg.v app_input.v rv_dbg.v
 read_verilog bling_io.v case_leds.v reu_ddr_map.v
+# U29: pot_pins (PADDLE_DIS / PADDLE_ADJ) lives in the file whose pot_port the core reads ($trxsid/rtl, core_read)
+read_verilog $trxsid/rtl/pot_port.v
 # Gideon's RISC-V and the blocks around it (vendor/gideon), our boot ROM package
 # for his bootrom_8k, his 1541 drive (drive_unit.vhd, drive_mem.vhd), his
 # command interface (the UCI, uci_unit.vhd), and ultimate_sys.vhd that puts

@@ -9,6 +9,8 @@
 #  redip (equiv)     run_equiv2.sh / run_equiv8.sh / run_trx.sh of designs/c64_basic/sim/redip compare
 #                    with the original reDIP, taken with `git show` from a pinned commit (no shallow clone)
 1|trx_io|120|sh designs/c64_basic/sim/trx_io/run.sh
+# U29: the POT path (trx_io's registers, pot_pins, pot_port, trx_sid's counter) with a modelled 1351 per port; five mutants must fail
+1|pot|300|sh designs/c64_basic/sim/pot/run.sh
 1|cart_unit|300|sh designs/c64_basic/sim/cart_unit/run.sh
 1|dcache|900|sh designs/c64_basic/sim/dcache/run.sh
 1|ring_f4|300|sh designs/c64_basic/sim/ring/run_f4.sh

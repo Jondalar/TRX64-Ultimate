@@ -8,7 +8,11 @@
 # media_flush, media_pending and the [mount] slots' spec, mount and eject are the export "corehooks" (c64core.cc) of the library [core] hooks names. The
 # settings, tasks, media rows, file types, machine_info and the key table are menu.toml's. The register numbers of [freeze] and [[report_reg]] are offsets
 # in the TRX block (trx_io at 0x101A0000 in c64_basic's TOML A, ../gateware/c64_basic.toml: ident +0x004 caps, +0x005 caps2; trx_gate +0x100 ctrl).
-# The registers our libraries drive are not here: they are the TOML A's blocks, which the libraries are linked against (drvtab.h).
+# The registers our libraries drive are not here: they are the TOML A's blocks, which the libraries are linked against (drvtab.h). The registers the base
+# drives from this description (U29: [[reset_write]], [mouse]) are named from the TOML A as block.property (descrec.py resolve_toml_a_refs: the
+# address minus the identity block's, trx_io at 0x101A0000); toml_a names the file.
+
+toml_a = "../gateware/c64_basic.toml"
 
 [core]
 id = "TRX2"                            # the ID block of the TRX64 Ultimate bitstream
@@ -90,15 +94,25 @@ name = "GATE_STATUS (b0 halted)"
 reg = 0x101
 bytes = 1
 
-# the USB mouse as a 1351 on the POT lines (T104.1 5.6): the board's pots write the position; the 1351 backend uses none of the numbers
+# U29: the joystick ports' POT lines (TOML A block pot, docs/specs/U29-pot-lines-1351.md). POT_PINS at every start (the base's regset_apply writes
+# it after the settings at a start, a reset, a restart, a loaded config): PADDLE_DIS driven low while the SID discharges and driven high while it
+# counts, PADDLE_ADJ released (0x31, the setting TRX64U-MultiCore's diag core read a real 1351 with in both ports, T277, 2026-12-01). Another value
+# is a re-pack of trx64u.cor, no Vivado run.
+[[reset_write]]
+reg = "pot.pot_pins"
+value = 0x31
+
+# the USB mouse as a 1351 on port 1 (the base's mouse library, mousesink.cc pot_pace): the board paces the position and the library writes POT_X1 /
+# POT_Y1, then POT_MODE b0 while a USB mouse is plugged (0 when none is); the buttons go to the board's joystick lines (mousesink.cc: left fire,
+# right up, middle down). clamp and step are the counters' and unused; the lines are written at most every interval_ms.
 [mouse]
 kind = "pot1351"
-reg_dx = 0
-reg_dy = 0
-reg_btn = 0
+reg_dx = "pot.pot_x1"
+reg_dy = "pot.pot_y1"
+reg_btn = "pot.pot_mode"
 clamp = 0
 step = 0
-interval_ms = 0
+interval_ms = 1
 
 # ---- ROMs. The names in Gideon's /flash/roms (FTP listing of the board, 2026-10-28: basic-901226-01.bin, kernal-901227-03.bin, chargen-901225-01.bin)
 # first, then other common names and those of the MultiCore line's ROM set.

@@ -1,0 +1,100 @@
+# U29 — the joystick ports' POT lines: paddles, a 1351, and the USB mouse as a 1351
+
+**Status:** 🔨 built 2026-12-02 on branch `u29-pot` (from `integration` 44de322): RTL, registers, pins, the descriptor, a bench with five
+negative controls; the CI run of the bitstream in §4. Not on `integration` (Alex merges). Board tests open (§5).
+**Repo:** TRX64-Ultimate: `cores/trx_sid/rtl/pot_port.v`, `trx_sid.v`, `c64_trx_sid.v`; `cores/icepi/c64_top.v`, `c64_redip_sid.v`;
+`designs/c64_basic/top.v`, `c64_core.v`, `trx_io.v`, `pins.xdc`, `build.tcl`, `sim/pot/`; `software/trx64u/gateware/c64_basic.toml`,
+`software/trx64u/base/desc.toml`.
+**Number:** U29 (registry: the TODO table in `TODO.md`). **Takes over:** the paddle and mouse part of T47 (`T47-paddles-mouse.md`).
+**Shares with:** TRX64U-MultiCore T269 (the POT path of its C= cores), T277 (the diag core's POT measurement, issue #146 there).
+
+## 1. Origin
+
+Until U29 c64_basic had no PADDLE pins. The SID wrapper counted POT itself (`trx_sid.v`, 512-cycle periods: 256 discharging, then a count
+until the line is charged, latched at 511), and its two inputs came only from the USB pad's buttons (`c64_keyboard.v` `pot_x` / `pot_y`):
+a paddle or a 1351 in a port read 0xFF, and trx64u's `[mouse]` record named no register (`reg_dx = reg_dy = reg_btn = 0`, "the board's own pot
+lines"), which c64_basic did not have. TRX64U-MultiCore built the path for its C= cores (T269) and measured it with a real 1351 (T277).
+
+## 2. Decisions
+
+- **D1 (Alex, 2026-12-02): build it.**
+- **D2 (Alex, 2026-12-02): both.** The real port pins (1351 and paddles, ports 1 and 2) and the USB mouse as a 1351 on port 1.
+- **D3 (Alex with the MultiCore session, 2026-12-02): MultiCore's `pot_port.v` unchanged,** both modules (`pot_port`, `pot_pins`). This repository
+  owns the file from now on; MultiCore and the Kawari session take copies back (MultiCore `docs/specs/T277-diag-pot-measure.md`, 2026-12-02).
+  No second POT module.
+- **D4 (this build): which copy, and where.** The file is MultiCore's at 61364b83d (branch `t277-pot-c128`), byte for byte (git blob
+  b9ac745c). It differs from `integration`'s (blob 5816d0e5) only in its header comment: `integration`'s still says the only setting that pulled
+  the lines low was DIS low + ADJ high (T175), which T277's measurement and the 0x31 we write (D7) contradict. Path
+  `cores/trx_sid/rtl/pot_port.v`: the core's synthesis (`build.tcl` `glob $trxsid/rtl/*.v`, its cache key `trx_tree $trxsid/rtl`) and every
+  Verilator bench of the whole core (`ls $C/../trx_sid/rtl/*.v`) read that directory, so none of them needed a change; `build.tcl` reads the file
+  once more at the top for `pot_pins`.
+- **D5 (this build, from the code): the SID's POT counter steps one clock after `phi2_n`.** `pot_port`'s generator steps on `cyc` (the SID's
+  `phi2_n` strobe) and charges when `g > value`. `trx_sid.v` sampled `pot_x` on that same edge, so at count P it saw `g = P` and loaded
+  `value + 1`. MultiCore's SID (`sid_pot.sv`) samples two clocks after the strobe, sees `P + 1` and loads `value` (the comment of `pot_port`).
+  `trx_sid.v`'s POT block now runs on `pot_stb` (`phi2_n` one clock later): the generator gives `POT_X1` / `POT_Y1` exactly; a comparator or a
+  button is sampled one dot4x clock later than before, within the same C64 cycle. The bench's mutant `strobe` (the block on `phi2_n`) reads
+  every generator value one too high. The change stays inside the POT block and the new port, so the commit applies to the Kawari tree,
+  whose `trx_sid.v` lacks the U13 look ports.
+- **D6 (this build): the registers sit in `trx_io` page 0 at 0x050-0x053** (the app's clock, beside RS8). The descriptor's register numbers count
+  from the identity block (0x101A0000, `descrec.py` `toml_a_names`) and the base writes only below `REG_LIMIT` 0x1000 (`desc_check.cc`), so page 0
+  of `trx_io` is where the base can reach them; `ultimate_sys.vhd`'s page 3 (0x10180000) lies below the window. Names and fields are those of
+  MultiCore's C128 (block `pot`). Reset values as MultiCore's `c64u_io.v`: POT_PINS 0, POT_MODE 0, POT_X1 / POT_Y1 0xFF.
+- **D7 (this build): POT_PINS = 0x31 at every start by the descriptor, not by a reset value.** The pinned base (SDK 0.6.2, MultiCore
+  64bc8486) writes a `[[reset_write]]` for trx64u: `regset_apply` writes them after the settings (`regset.cc`), at a start, a reset, a restart and
+  a loaded config (`boot.cc` `boot_apply_settings`). So the register resets to 0 (both pins released, as MultiCore's), and another value is a
+  re-pack of `trx64u.cor`, no Vivado run. 0x31: DIS driven low in the discharge, driven high in the count, ADJ released, the setting with which
+  the diag core read a real 1351 in both ports (T277, board 2026-12-01) and which MultiCore's C128 uses (61364b83d).
+
+## 3. Design
+
+| Piece | Where | What |
+|---|---|---|
+| Pins | `top.v`, `pins.xdc` | `PADDLE_CMP[3:0]` E14 L6 N5 L4 (LVCMOS18; X1 Y1 X2 Y2, 1 = the line is above the threshold), `PADDLE_DIS` N22, `PADDLE_ADJ` AA20 (LVCMOS33, OBUFT); the balls of Gideon's XDC (`constraints/c64u.xdc`) and MultiCore's `host/pins.xdc`, unused in c64_basic before. False paths: the comparators are asynchronous, the two outputs follow a phase of 256 C64 cycles |
+| Comparators | `top.v` | two flip-flops in `sys_clk` (`pcmp_s1`, `pcmp_s2`), into `c64_core` `pot_cmp` |
+| Discharge phase | `trx_sid.v` | `pot_dis = !pc[8]` (the 256 discharging cycles), out through `c64_trx_sid` (and `c64_redip_sid`'s `sid_pot` `discharge` in the `SID_REDIP` build) |
+| SID inputs | `c64_top.v` | `pot_port #(.VC20(0))`: `cyc = vic_phi2_n && !vic_stall` (the SID's strobe), `dis_i` the discharge phase, `sel1 / sel2` CIA 1 PA6 / PA7 or the line is an input, `cmp` the synchronised comparators, `btn` the USB pad's `{joy_pot_y, joy_pot_x}` (already selected by port), `mode / x1 / y1` the registers; `charged` -> `sid_pot_x / sid_pot_y` |
+| Pins' drive | `top.v` | `pot_pins` in `cpu_clk`: the phase through two flip-flops, then POT_PINS' bits 3:0 (discharge) or 7:4 (count) as {ADJ level, ADJ driven, DIS level, DIS driven} |
+| Registers | `trx_io.v` page 0 | 050 POT_PINS, 051 POT_MODE (b0), 052 POT_X1, 053 POT_Y1, read back; TOML A block `pot` |
+| App | `desc.toml` | `toml_a` names the TOML A; `[[reset_write]] reg = "pot.pot_pins" value = 0x31`; `[mouse] kind = "pot1351"` with `reg_dx = "pot.pot_x1"`, `reg_dy = "pot.pot_y1"`, `reg_btn = "pot.pot_mode"`, `interval_ms = 1` (the base's `mousesink.cc` `pot_pace`: the values, then POT_MODE b0 while a USB mouse is plugged) |
+
+The generator takes POT_X1 / POT_Y1 only during the discharge phase (`pot_port`), so a value never changes while the SID counts. The machine's
+pause stops the C64 clock and with it `pot_port`; `pot_pins` keeps the phase it last saw. The SID's POT state is not part of the state bus
+(neither before nor now).
+
+## 4. Checks
+
+- **Bench** `designs/c64_basic/sim/pot/run.sh` (iverilog; `ci/sims.txt` tier 1 `pot`, `ci/sims.deps`): `trx_io` (the app's writes), `pot_pins` and
+  the two pins, a modelled 1351 per port (its lines held low while DIS is driven low, each line up N + 1/2 C64 cycles after DIS lets go), top.v's
+  synchroniser, c64_top's glue, `pot_port`, `trx_sid` (engine stubbed, `engine_stub.v`); `$D419` / `$D41A` read on `trx_sid`'s bus port.
+  2026-12-02 on the Mac: **56 checks PASS** (registers and reset values; the pins per phase for 0x31, 0x0D, 0, DIS within 4 app clocks of the
+  phase; the 1351 values of the port PA6 / PA7 selects, neither, both, 0 / 254 / 255, an empty port, the pad's button; the generator exactly for
+  0x00 0x01 0x80 0xFE 0xFF 0x7F 0x37 0xC8, port 2 unaffected, POT_MODE 0 gives the comparators back). **Negative controls, all caught:**
+  `strobe` (the counter on `phi2_n`, D5) 4 checks, `phase` (the count exported as discharge) 11, `ports` (port 2's comparator for port 1's X) 7,
+  `pins` (the phases' bits swapped) 11, `regs` (POT_X1 and POT_Y1 swapped in `trx_io`) 6. About 50 s for the six runs.
+- **Not covered by the bench:** the glue lines of `c64_top.v` and `top.v` are copies in the bench (c64_top needs the whole C64); the `SID_REDIP`
+  build (not the default, not built by CI) has the discharge export but no bench; the comparators' real levels are the board's (§5).
+- **TOML A:** `rtl_check.py check` of SDK 0.6.2: 41 blocks, 191 properties agree with the RTL; the block `pot` is checked as decoded (its four
+  properties are among the 191). A copy with a fifth property at 0x054, which nothing decodes, is not refused: the block drops to the core-window
+  rule (`check_block`, the bytes go to `trx_io`) and the count falls to 187. So rtl_check proves the four decodes, not the absence of others.
+- **Descriptor:** record 6 compiled with the TOML B's sizes and the ops check: `reset_write` reg 0x50 value 0x31, `mouse` reg_dx 0x52, reg_dy 0x53,
+  reg_btn 0x51.
+- **Lint:** `ci/lint.sh tree` and `bits:c64_basic` green on the Mac; yosys reports no implicit net in `c64_top.v`, `top.v`, `c64_core.v`, `trx_io.v`.
+  `verilator --lint-only` of the whole `c64_core` (the file list of the Verilator benches, the two GHDL-made modules as port stubs) elaborates
+  120 modules without an error in all three SID builds (`SID_MULTI`, `SID_REDIP`, the T25.1 engine), no warning on the POT path: the
+  Verilator benches, which run on `integration`, get `pot_port.v` from their `trx_sid/rtl` glob and leave the new inputs at 0 (POT reads 0xFF as
+  before).
+- **Bitstream:** see §6 (CI run, WNS).
+
+## 5. Open
+
+- **Board, real 1351 and paddles in both ports:** MultiCore's tester (Elrondo46, the reporter of MultiCore #146) through a MultiCore release that
+  carries `trx64u.cor` with U29. Alex has neither a 1351 nor paddles.
+- **Board, the USB mouse as a 1351 on port 1:** Alex.
+- **The C128's axis question** (MultiCore #146): GEOS 128 on their C128 core moved the pointer vertically on horizontal motion; photos pending. If
+  they show the comparators c0 / c1 swapped on the board, the fix goes into our `pot_port.v` (D3) and the copies follow.
+- **U26 (branch `u26-protopad`, not merged):** `c64_protopad.v`'s `pots` join `pot_port`'s `btn` when U26 lands.
+- Not in U29 (T47 keeps them, won't do for now): WASD-to-joystick, the port swap, `C64_PADDLE_SWAP`, the NMI sense.
+
+## 6. History
+
+- **2026-12-02:** built on `u29-pot` (D1-D7), bench and negative controls green, TOML A and descriptor checked; pushed for the bitstream run.

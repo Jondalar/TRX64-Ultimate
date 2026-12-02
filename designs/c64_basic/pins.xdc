@@ -124,6 +124,18 @@ set_property PACKAGE_PIN AA21 [get_ports {KBJOY_1_JOY[4]}]
 set_property PACKAGE_PIN M16  [get_ports KBJOY_RESTORE]
 set_property IOSTANDARD LVCMOS33 [get_ports {KBJOY_1_JOY[*] KBJOY_2_JOY[*] KBJOY_RESTORE}]
 set_property PULLTYPE PULLUP [get_ports {KBJOY_1_JOY[*] KBJOY_2_JOY[*] KBJOY_RESTORE}]
+# U29: the ports' POT lines (Gideon's XDC; the same balls in TRX64U-MultiCore's host/pins.xdc): the comparators X1 Y1 X2 Y2
+# (1.8 V, synchronised in top.v), PADDLE_DIS and PADDLE_ADJ (3.3 V, top.v OBUFT: released unless POT_PINS drives them)
+set_property PACKAGE_PIN E14 [get_ports {PADDLE_CMP[0]}]
+set_property PACKAGE_PIN L6  [get_ports {PADDLE_CMP[1]}]
+set_property PACKAGE_PIN N5  [get_ports {PADDLE_CMP[2]}]
+set_property PACKAGE_PIN L4  [get_ports {PADDLE_CMP[3]}]
+set_property IOSTANDARD LVCMOS18 [get_ports {PADDLE_CMP[*]}]
+set_false_path -from [get_ports {PADDLE_CMP[*]}]
+set_property PACKAGE_PIN N22  [get_ports PADDLE_DIS]
+set_property PACKAGE_PIN AA20 [get_ports PADDLE_ADJ]
+set_property IOSTANDARD LVCMOS33 [get_ports {PADDLE_DIS PADDLE_ADJ}]
+set_false_path -to [get_ports {PADDLE_DIS PADDLE_ADJ}]
 
 # I2S to the NAU88C22 (bank 34, 1.8 V)
 set_property PACKAGE_PIN AB2 [get_ports AUDIO_MCLK]
