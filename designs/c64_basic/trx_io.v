@@ -69,6 +69,13 @@
 //                              044/045 + 048/049 6581 curve base (9 bit), 046/047 + 04A/04B offset (11 bit signed).
 //                              04C/04D b0 filter bypass (reSID enable_filter(false)), engine 1 / 2.
 //                              Reset: 0, 3, 245, -780, no bypass = the original reDIP
+//     050      POT_PINS   RW   U29: PADDLE_DIS and PADDLE_ADJ per phase of the SID's POT counter (cores/trx_sid/rtl/pot_port.v
+//                              pot_pins, top.v): b0 DIS driven, b1 its level, b2 ADJ driven, b3 its level in the discharge
+//                              phase, b4-b7 the same in the count phase. Reset 0: both pins released; the app writes the
+//                              core's value at every start (software/trx64u/base/desc.toml reset_write)
+//     051      POT_MODE   RW   b0: port 1's POT lines come from POT_X1 / POT_Y1 (pot_port's generator: the USB mouse as a
+//                              1351), not from its comparators. Reset 0
+//     052-053  POT_X1/Y1  RW   the values the SID loads for port 1's POT X / POT Y while POT_MODE b0 is set. Reset 0xFF
 //     100-     (trx_sys.v)
 //   page 4  0x101A4000
 //     000      FL_ENABLE  W    b0 the flash responder answers (with the cartridge on)
@@ -170,7 +177,14 @@ module trx_io (
 
     // T25.5: CAPS3 (0x006) and the reSID8 filter control (0x040-0x04B), docs/specs/T25.5-resid8-menus.md
     input  wire  [7:0] caps3,
-    output wire [49:0] rs8_cfg          // {bypass 2, offset 2 x 11, base 2 x 9, auto 2 x 2, filter source 2 x 2}
+    output wire [49:0] rs8_cfg,         // {bypass 2, offset 2 x 11, base 2 x 9, auto 2 x 2, filter source 2 x 2}
+
+    // U29: the POT lines (0x050-0x053, docs/specs/U29-pot-lines-1351.md); POT_PINS goes to top.v's pot_pins in this clock,
+    // POT_MODE, POT_X1 and POT_Y1 to pot_port in the C64's clock, which takes them in as quasi-static values
+    output reg   [7:0] pot_pins = 8'd0,
+    output reg         pot_mode = 1'b0,
+    output reg   [7:0] pot_x1 = 8'hFF,
+    output reg   [7:0] pot_y1 = 8'hFF
 );
     // reset values = the original reDIP: filter by the chip model, resonance and digis Auto,
     // base 245, offset -780
@@ -288,6 +302,10 @@ module trx_io (
             12'h04B: rs8_off[1][10:8]  <= wdata[2:0];
             12'h04C: rs8_byp[0]        <= wdata[0];
             12'h04D: rs8_byp[1]        <= wdata[0];
+            12'h050: pot_pins          <= wdata;
+            12'h051: pot_mode          <= wdata[0];
+            12'h052: pot_x1            <= wdata;
+            12'h053: pot_y1            <= wdata;
             default: ;
             endcase
         if (w4)
@@ -362,6 +380,10 @@ module trx_io (
             12'h04B: q <= {5'd0, rs8_off[1][10:8]};
             12'h04C: q <= {7'd0, rs8_byp[0]};
             12'h04D: q <= {7'd0, rs8_byp[1]};
+            12'h050: q <= pot_pins;
+            12'h051: q <= {7'd0, pot_mode};
+            12'h052: q <= pot_x1;
+            12'h053: q <= pot_y1;
             default: ;
             endcase
         else if (page == 4'd4)

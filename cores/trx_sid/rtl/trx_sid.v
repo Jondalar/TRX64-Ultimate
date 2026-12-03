@@ -51,6 +51,7 @@ module trx_sid #(
     output wire        f_quiet,             // empty, and the last op has been in the engine for two C64 cycles: a read sees it
     input  wire        pot_x,               // POT lines charged (joystick/paddle side)
     input  wire        pot_y,
+    output wire        pot_dis,             // U29: the POT counter's discharge phase (cores/trx_sid/rtl/pot_port.v dis_i)
     // app configuration (any clock, quasi-static: synchronized here)
     input  wire [15:0] cfg_base,            // {UltiSID 2, UltiSID 1} A11..A4
     input  wire [15:0] cfg_mask,
@@ -140,11 +141,17 @@ wire [2:0] psid = fsel(ps_a, mask0, base0, split);
 wire       phit = ph0 || ph1;
 
 // ---- POT: 512-cycle periods, 256 discharging, then count until charged
+// U29: the counter steps one clock after phi2_n (pot_stb). pot_port's generator (the USB mouse as a 1351) steps on phi2_n itself,
+// so at count P it stands at P + 1 already and the count loads exactly the value it was given; a comparator or button is sampled
+// one clock later than before, within the same C64 cycle. pot_dis is the discharge phase, for pot_port and the PADDLE_DIS pin.
+reg        pot_stb = 1'b0;
 reg  [8:0] pc = 9'd0;
 reg  [7:0] px_acc = 8'hff, py_acc = 8'hff, potx = 8'hff, poty = 8'hff;
 reg        px_done = 1'b0, py_done = 1'b0;
+assign pot_dis = !pc[8];
 always @(posedge clk) begin
-    if (phi2_n) begin
+    pot_stb <= phi2_n;
+    if (pot_stb) begin
         pc <= pc + 9'd1;
         if (!pc[8]) begin
             px_acc <= 8'hff; px_done <= 1'b0;

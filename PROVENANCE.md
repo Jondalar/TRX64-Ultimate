@@ -44,13 +44,14 @@ context as `c64_core` (list in `designs/c64_basic/build.tcl`, `core_read`).
 
 ## Own SID engine, sampler and audio: `cores/trx_sid`
 
-Own code, every file `SPDX-License-Identifier: GPL-3.0-or-later`; read by every c64 build
+Own code, every file `SPDX-License-Identifier: GPL-3.0-or-later` except `rtl/pot_port.v` (below); read by every c64 build
 (`trx_tree $trxsid/rtl`, `$trxsid/mem` in `designs/c64_basic/build.tcl`).
 
 | Block | Path | Used in | Notes |
 |---|---|---|---|
 | SID decode, mixer, audio | `rtl/c64_trx_sid.v`, `trx_sid.v`, `trx_audio.v` | c64 (`c64_top.v` instantiates `c64_trx_sid`; `trx_sid.v` puts reDIP's `sid_multi` behind it in the default build) | |
 | T25.1 SID engine | `rtl/trx_sid_engine.v`, `mem/*.mem`, `model/*` | c64 only with `TRX_SID=1` | Per the headers of `rtl/trx_sid_engine.v`, `model/sidref.h` and `model/gen_tables.cpp`: the digital voice follows libresidfp/reSIDfp (Antti Lankila, Dag Lem, Leandro Nini; GPL-2.0-or-later), the filter reSID 1.0's linear 8580 path (GPL-2.0-or-later), for a 6581 the mixing node through the op-amp curve libresidfp measured (`model/gen_opamp.py`, U12), the combined-waveform tables are computed with libresidfp; "Written without UltiSID, reDIP or other HDL sources". The filter curve tables come from the app's `software/io/audio/sid_coeff.c` and `u64_config.cc` (GPL-3, header of `model/gen_curves.py`): software data, not UltiSID HDL |
+| POT lines | `rtl/pot_port.v` (`pot_port`, `pot_pins`) | c64 (`cores/icepi/c64_top.v` instantiates `pot_port`, `designs/c64_basic/top.v` `pot_pins`) | Written by TRX64U-MultiCore (T269, `cores/c64u/pot_port.v`, commit 61364b83d), taken byte for byte and ours since 2026-12-02 (U29 D3: MultiCore takes copies back); that repository is GPL-3 (its `LICENSE`); the file has no header; changed here since: port 1's comparators crossed (U29 D8) |
 | Ultimate Audio sampler | `rtl/trx_sampler.v` | c64 (`designs/c64_basic/c64_core.v`) | "Written from the app's side of the interface and the players that drive it (spec 1); no HDL of others" (header; T25.6) |
 
 ## Ultimate half: `vendor/gideon`
@@ -185,7 +186,7 @@ Licences that meet in the c64_basic bitstream:
   icepi's internal 1541 and the reDIP VIA.
 - Our own code: GPL-3.0-or-later (`LICENSE`), "Available Components" for the CERN-OHL-S parts.
 - `cores/trx_sid`: our GPL-3.0-or-later code; the T25.1 engine follows libresidfp/reSID
-  (GPL-2.0-or-later, so compatible).
+  (GPL-2.0-or-later, so compatible); `pot_port.v` from TRX64U-MultiCore (GPL-3, no header).
 - Commodore ROMs: not in the bitstream (the app loads them).
 
 ddr2_test and hdmi_test contain only our own code and AMD/Xilinx IP.

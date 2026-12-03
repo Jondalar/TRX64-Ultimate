@@ -37,6 +37,7 @@ module c64_trx_sid #(
     output wire signed [23:0] audio_sample_word_1,  // R
     input  wire        pot_x,
     input  wire        pot_y,
+    output wire        pot_dis,             // U29: the POT counter's discharge phase (trx_sid.v)
     input  wire [15:0] cfg_base,
     input  wire [15:0] cfg_mask,
     input  wire  [2:0] cfg_split,
@@ -66,7 +67,7 @@ trx_sid #(.MEMDIR(MEMDIR)) sid (
     .ps_v(ps_v), .ps_a(ps_a), .ps_d(ps_d), .ra(ra), .fhit(fhit), .frd(frd),
     .la(la), .lhit(lhit), .lrd(lrd),
     .f_full(f_full), .f_empty(f_empty), .f_quiet(f_quiet),
-    .pot_x(pot_x), .pot_y(pot_y),
+    .pot_x(pot_x), .pot_y(pot_y), .pot_dis(pot_dis),
     .cfg_base(cfg_base), .cfg_mask(cfg_mask), .cfg_split(cfg_split),
     .cfg_8580(cfg_8580), .cfg_res_high(cfg_res_high), .cfg_digi(cfg_digi), .cfg_rs8(cfg_rs8),
     .cv_clk(cv_clk), .cv_we(cv_we), .cv_addr(cv_addr), .cv_wdata(cv_wdata),

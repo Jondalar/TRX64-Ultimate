@@ -201,6 +201,16 @@ module c64_top #(
   input  wire  [4:0] ext_joy2,
   input  wire        ext_restore,
 
+  // U29: the joystick ports' POT lines (docs/specs/U29-pot-lines-1351.md, cores/trx_sid/rtl/pot_port.v). pot_cmp: the
+  // comparators Y1 X1 X2 Y2 (PADDLE_CMP, 1 = the line is above the threshold), synchronised to clk; pot_dis: the
+  // SID's discharge phase (the board drives PADDLE_DIS from it, pot_pins in top.v); pot_mode (POT_MODE b0) with
+  // pot_x1 / pot_y1: port 1 from the generator (the USB mouse as a 1351), any clock, quasi-static
+  input  wire  [3:0] pot_cmp,
+  output wire        pot_dis,
+  input  wire        pot_mode,
+  input  wire  [7:0] pot_x1,
+  input  wire  [7:0] pot_y1,
+
   // SID audio for an external HDMI encoder (tmds_clk domain): sample enable
   // in, the two sample words out
   input  wire        ext_audio_sample_en,
@@ -629,6 +639,7 @@ wire       sid_pan       = flags[3];
 wire       sid_auto_mono = flags[4];
 wire       sid_pot_x;
 wire       sid_pot_y;
+wire       sid_pot_dis;                 // U29: the SID's POT discharge phase
 // T29: the turbo CPU's fast SID path (c64_turbo.v, trx_sid.v)
 wire       sid_ps_v;
 wire [9:0] sid_ps_a;
@@ -676,7 +687,8 @@ c64_redip_sid c64_redip_sid_0 (
   .sid_pan             (sid_pan),
   .sid_auto_mono       (sid_auto_mono),
   .pot_x               (sid_pot_x),
-  .pot_y               (sid_pot_y)
+  .pot_y               (sid_pot_y),
+  .pot_dis             (sid_pot_dis)
 );
 `else
 wire       lk_sid_na = 1'b0;
@@ -713,6 +725,7 @@ c64_trx_sid c64_trx_sid_0 (
   .audio_sample_word_1 (sid_audio_sample_word_1),
   .pot_x               (sid_pot_x),
   .pot_y               (sid_pot_y),
+  .pot_dis             (sid_pot_dis),
   .cfg_base            (sid_cfg_base),
   .cfg_mask            (sid_cfg_mask),
   .cfg_split           (sid_cfg_split),
@@ -935,8 +948,18 @@ c64_keyboard #(
   .ps2_fifo_rd_valid    (ps2_fifo_rd_valid)
 );
 
-assign sid_pot_x = joy_pot_x;
-assign sid_pot_y = joy_pot_y;
+// U29: the SID's POT inputs (cores/trx_sid/rtl/pot_port.v). The port CIA 1 port A selects (PA6 port 1, PA7 port 2; a line that is an
+// input counts as selected, as the keyboard's POT lines do) gives its comparators; the USB pad's buttons (joy_pot_x / joy_pot_y,
+// already selected by port) pull the line as before; while POT_MODE b0 is set, port 1's two inputs come from the generator
+// (POT_X1 / POT_Y1), timed on the SID's own strobe and discharge phase. The unmerged U26 protopad's pots join btn when it lands.
+wire pot_sel1 = cia1_pa_out[6] || !cia1_ddra[6];
+wire pot_sel2 = cia1_pa_out[7] || !cia1_ddra[7];
+pot_port #(.VC20(0)) pot_port_0 (
+  .clk(clk), .cyc(vic_phi2_n && !vic_stall), .dis_i(sid_pot_dis),
+  .sel1(pot_sel1), .sel2(pot_sel2), .cmp(pot_cmp), .btn({joy_pot_y, joy_pot_x}),
+  .mode(pot_mode), .x1(pot_x1), .y1(pot_y1),
+  .charged({sid_pot_y, sid_pot_x}), .dis(pot_dis), .potx(), .poty()
+);
 
 // ---------------------------------------------------------------------------
 // c64_tape_0

@@ -88,6 +88,14 @@ module c64_core #(
     input  wire [4:0] joy1, joy2,           // up, down, left, right, fire (clk)
     input  wire       restore,
     input  wire       freeze_btn,           // a freezer cartridge's button, held (clk)
+    // U29: the joystick ports' POT lines (c64_top, cores/trx_sid/rtl/pot_port.v): the comparators Y1 X1 X2 Y2 synchronised to clk,
+    // the SID's discharge phase (gclk) for PADDLE_DIS / PADDLE_ADJ (top.v pot_pins), POT_MODE b0 and POT_X1 / POT_Y1 (trx_io,
+    // the app's clock, quasi-static: pot_port takes them in)
+    input  wire [3:0] pot_cmp,
+    output wire       pot_dis,
+    input  wire       pot_mode,
+    input  wire [7:0] pot_x1,
+    input  wire [7:0] pot_y1,
     input  wire [15:0] dbg_addr,            // debug port into the C64 RAM (clk)
     input  wire       dbg_we,
     input  wire [7:0] dbg_wdata,
@@ -603,6 +611,7 @@ module c64_core #(
         .vic_pix_color(pix_color), .vic_pix_x(pix_x), .vic_pix_y(pix_y),
 
         .ext_keys(keys), .ext_joy1(joy1), .ext_joy2(joy2), .ext_restore(restore),
+        .pot_cmp(pot_cmp), .pot_dis(pot_dis), .pot_mode(pot_mode), .pot_x1(pot_x1), .pot_y1(pot_y1),
         .ext_audio_sample_en(audio_sample_en), .audio_word_0(audio_l), .audio_word_1(audio_r),
         .clk2x(clk2x), .sid_cfg_base(sid_cfg_base), .sid_cfg_mask(sid_cfg_mask),
         .sid_cfg_split(sid_cfg_split), .sid_cfg_8580(sid_cfg_8580), .sid_cfg_res(sid_cfg_res),
