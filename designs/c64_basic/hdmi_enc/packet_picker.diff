@@ -51,7 +51,7 @@
  begin
      if (reset)
      begin
-@@ -117,7 +119,7 @@
+@@ -119,7 +121,7 @@
  auxiliary_video_information_info_frame #(
      .VIDEO_ID_CODE(7'(VIDEO_ID_CODE)),
      .IT_CONTENT(IT_CONTENT)
@@ -60,7 +60,7 @@
  
  source_product_description_info_frame #(.VENDOR_NAME(VENDOR_NAME), .PRODUCT_DESCRIPTION(PRODUCT_DESCRIPTION), .SOURCE_DEVICE_INFORMATION(SOURCE_DEVICE_INFORMATION)) source_product_description_info_frame(.header(headers[4]), .sub_0(subs[4][0]), .sub_1(subs[4][1]), .sub_2(subs[4][2]), .sub_3(subs[4][3]));
  
-@@ -128,7 +130,7 @@
+@@ -130,7 +132,7 @@
  logic auxiliary_video_information_info_frame_sent = 1'b0;
  logic source_product_description_info_frame_sent = 1'b0;
  logic last_clk_audio_counter_wrap = 1'b0;

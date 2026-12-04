@@ -106,9 +106,11 @@ begin
     end
     else if (packet_pixel_counter == 5'd31 && packet_type == 3'd2) // Keep track of current IEC 60958 frame
     begin
-        frame_counter <= frame_counter + 8'd4;
-        if (frame_counter >= 8'd192)
-            frame_counter <= frame_counter - 8'd192;
+        // Wrap on the new value: 0, 4, ..., 188, 0, so a channel-status block is 192 frames with one B flag (MultiCore T275, #189).
+        if (frame_counter >= 8'd188)
+            frame_counter <= frame_counter - 8'd188;
+        else
+            frame_counter <= frame_counter + 8'd4;
     end
 end
 
