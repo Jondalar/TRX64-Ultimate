@@ -59,4 +59,4 @@ own changes. Its hunk offsets moved by two lines.
 ## 5. History
 
 - **2026-12-04:** built on `hdmi-iec-block` after MultiCore's notice (T275/T283), bench and negative control green.
-- **2026-12-04:** run 47290488311 green, WNS +0.099 ns. Waits for Alex's merge and the sound on his screens.
+- **2026-12-04:** run 47290488311 green, WNS +0.099 ns. Waits for Alex's merge and the sound on Alex's screens.
