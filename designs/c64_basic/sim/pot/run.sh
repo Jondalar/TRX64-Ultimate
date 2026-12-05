@@ -5,7 +5,7 @@
 #   strobe   trx_sid's POT counter steps on phi2_n itself (as before U29): the generator's values arrive one too high
 #   phase    trx_sid exports the count phase as the discharge
 #   ports    pot_port takes port 2's comparator for port 1's POT X and the other way round
-#   cross    pot_port reads port 1 as X1 Y1 (as before 2026-12-02): the board's PADDLE_CMP[0] is port 1's Y
+#   cross    pot_port reads port 1 crossed as Y1 X1 (U29 D8, reversed by D9): the board's PADDLE_CMP[0] is port 1's X
 #   pins     pot_pins drives the count phase's bits in the discharge and the other way round
 #   regs     trx_io writes POT_X1 into POT_Y1 and the other way round
 set -e
@@ -29,8 +29,8 @@ echo "good: $r"
 
 sed 's/    if (pot_stb) begin/    if (phi2_n) begin/' "$sid" > "$out/mut_strobe.v"
 sed 's/^assign pot_dis = !pc\[8\];/assign pot_dis = pc[8];/' "$sid" > "$out/mut_phase.v"
-sed 's/(sel1 \&\& (mode_s ? gx : cmp\[1\])) || (sel2 \&\& cmp\[2\])/(sel1 \&\& (mode_s ? gx : cmp[2])) || (sel2 \&\& cmp[1])/' "$pot" > "$out/mut_ports.v"
-sed -e 's/mode_s ? gx : cmp\[1\]/mode_s ? gx : cmp[0]/' -e 's/mode_s ? gy : cmp\[0\]/mode_s ? gy : cmp[1]/' "$pot" > "$out/mut_cross.v"
+sed 's/(sel1 \&\& (mode_s ? gx : cmp\[0\])) || (sel2 \&\& cmp\[2\])/(sel1 \&\& (mode_s ? gx : cmp[2])) || (sel2 \&\& cmp[0])/' "$pot" > "$out/mut_ports.v"
+sed -e 's/mode_s ? gx : cmp\[0\]/mode_s ? gx : cmp[1]/' -e 's/mode_s ? gy : cmp\[1\]/mode_s ? gy : cmp[0]/' "$pot" > "$out/mut_cross.v"
 sed 's/<= d_s\[1\] ? pins\[3:0\] : pins\[7:4\]/<= d_s[1] ? pins[7:4] : pins[3:0]/' "$pot" > "$out/mut_pins.v"
 sed -e 's/12.h052: pot_x1 /12'"'"'h052: pot_y1 /' -e 's/12.h053: pot_y1 /12'"'"'h053: pot_x1 /' "$tio" > "$out/mut_regs.v"
 bad=0
