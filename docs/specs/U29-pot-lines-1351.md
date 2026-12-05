@@ -3,7 +3,7 @@
 **Status:** 🔨 built 2026-12-02 on branch `u29-pot` (from `integration` 44de322): RTL, registers, pins, the descriptor, a bench with six
 negative controls; with D8 CI run 46885759598 green (461db43, bitstream WNS +0.024 ns, §4). Merged into `integration` 2026-12-02 (Alex). D8 is
 wrong and reversed by D9 (2026-12-05, CI run 47503219197 green, WNS +0.033 ns, §4; merged into `integration`, PR #19, Alex). D10: the USB
-mouse's Mouse Sensitivity defaults to 1 (2026-12-05, branch `mouse-sens`). Board tests open (§5).
+mouse's Mouse Sensitivity defaults to 1 (2026-12-05, branch `mouse-sens`, CI run 47517815272 green). Board tests open (§5).
 **Repo:** TRX64-Ultimate: `cores/trx_sid/rtl/pot_port.v`, `trx_sid.v`, `c64_trx_sid.v`; `cores/icepi/c64_top.v`, `c64_redip_sid.v`;
 `designs/c64_basic/top.v`, `c64_core.v`, `trx_io.v`, `pins.xdc`, `build.tcl`, `sim/pot/`; `software/trx64u/gateware/c64_basic.toml`,
 `software/trx64u/base/desc.toml`, `menu.toml` (D10).
@@ -134,7 +134,8 @@ pause stops the C64 clock and with it `pot_port`; `pot_pins` keeps the phase it 
 - **D10, the menu:** the SDK's menu simulator (SDK 0.6.2, `bin/menusim`, headless, F5 tab 6) with `menu.toml` and `desc.toml`: Input shows
   USB controller as joystick (Port 2), Mouse sensitivity **1**, Mouse acceleration (Off), Map buttons, port 2: one sensitivity row, in the
   base row's place. Without the change: the same rows, Mouse sensitivity 8 (negative control). `descrec` compiles the record (62,227 bytes,
-  147 more) and `setlists.py` passes.
+  147 more) and `setlists.py` passes. CI run 47517815272 (2bbb954): every job green, among them the trx64u app build and the emulator tests
+  (ue2emu, the app's operations and states against `ops_trx64u.txt`); the bitstream is D9's (key `c64u-99e88288ab52aed9`, no Vivado run).
 
 ## 5. Open
 
@@ -157,4 +158,4 @@ pause stops the C64 clock and with it `pot_port`; `pot_pins` keeps the phase it 
 - **2026-12-05:** D9 reverses D8 (MultiCore T269's wrapper-bug finding and its tester's 1351 pass in both ports). Reported by the Kawari session
   and MultiCore. Built on `u29-d9`; bench 56 checks PASS, six negative controls caught.
 - **2026-12-05:** run 47503219197 (5a95974, D9) green, WNS +0.033 ns in the third pass; merged into `integration` (PR #19, Alex).
-- **2026-12-05:** D10, Mouse Sensitivity default 1 (MultiCore #146's tester, Alex), built on `mouse-sens`; menu simulator checked.
+- **2026-12-05:** D10, Mouse Sensitivity default 1 (MultiCore #146's tester, Alex), built on `mouse-sens`; menu simulator checked; run 47517815272 green.
