@@ -2,10 +2,11 @@
 
 **Status:** 🔨 built 2026-12-02 on branch `u29-pot` (from `integration` 44de322): RTL, registers, pins, the descriptor, a bench with six
 negative controls; with D8 CI run 46885759598 green (461db43, bitstream WNS +0.024 ns, §4). Merged into `integration` 2026-12-02 (Alex). D8 is
-wrong and reversed by D9 (2026-12-05, branch `u29-d9`, CI run 47503219197 green, WNS +0.033 ns, §4). Board tests open (§5).
+wrong and reversed by D9 (2026-12-05, CI run 47503219197 green, WNS +0.033 ns, §4; merged into `integration`, PR #19, Alex). D10: the USB
+mouse's Mouse Sensitivity defaults to 1 (2026-12-05, branch `mouse-sens`). Board tests open (§5).
 **Repo:** TRX64-Ultimate: `cores/trx_sid/rtl/pot_port.v`, `trx_sid.v`, `c64_trx_sid.v`; `cores/icepi/c64_top.v`, `c64_redip_sid.v`;
 `designs/c64_basic/top.v`, `c64_core.v`, `trx_io.v`, `pins.xdc`, `build.tcl`, `sim/pot/`; `software/trx64u/gateware/c64_basic.toml`,
-`software/trx64u/base/desc.toml`.
+`software/trx64u/base/desc.toml`, `menu.toml` (D10).
 **Number:** U29 (registry: the TODO table in `TODO.md`). **Takes over:** the paddle and mouse part of T47 (`T47-paddles-mouse.md`).
 **Shares with:** TRX64U-MultiCore T269 (the POT path of its C= cores), T277 (the diag core's POT measurement, issue #146 there).
 
@@ -49,6 +50,19 @@ lines"), which c64_basic did not have. TRX64U-MultiCore built the path for its C
   `cmp[0]` and POT Y from `cmp[1]` again (the VC-20 branch the same), the comparator lines of MultiCore's `cores/c64u/pot_port.v` and `cores/c128/pot_port.v`.
   The bench's port model is uncrossed again. Mutant `cross` now reads port 1 crossed (D8's order) and must be caught. The Kawari session takes
   this commit 1:1.
+- **D10 (Alex, 2026-12-05, through MultiCore; Alex asked here before the build): the USB mouse's "Mouse Sensitivity" defaults to 1, not 8.**
+  MultiCore #146's tester drove the USB mouse as a 1351 in the c128 and the c64scpu: "The sensitivity of USB mouse is too high, 1 is the ideal
+  (USB MODE ONLY)", and named 1 as the default. Alex: firmware and Kawari do it the same way as MultiCore (its T269 D13, branch
+  `t269-mouse-sens`). This one default leaves Gideon's (8).
+  - **How:** trx64u's `menu.toml` declares the row itself, as the Amiga cores and MultiCore's c128 and c64scpu do: key "Mouse Sensitivity",
+    1 ... 16, default 1, operation `mouse.sens`.
+  - **What the base does with it:** SDK 0.6.2's `desc_check` allows exactly this key with this operation (`desc_check.cc:341`), and the base
+    then adds no row of that key. `mouse.sens` sets the mouse library's sensitivity (`engines.cc`, `MouseApi::set_sensitivity`); trx64u links
+    that library (`app/toml_b.toml`, `mouse`).
+  - **Stored values:** the key and the 16 values are the base row's (`base_rows.inc`: 16 values from 1, default position 7), so a value
+    someone stored is kept; only a .cfg without the key starts at 1.
+  - **Menu:** the row stands where the base's stood (F5 Input: USB controller, Mouse sensitivity, Mouse acceleration, Map buttons).
+  - **Build:** app only, no Vivado run. The Kawari session takes the commit 1:1.
 - **D5 (this build, from the code): the SID's POT counter steps one clock after `phi2_n`.** `pot_port`'s generator steps on `cyc` (the SID's
   `phi2_n` strobe) and charges when `g > value`. `trx_sid.v` sampled `pot_x` on that same edge, so at count P it saw `g = P` and loaded
   `value + 1`. MultiCore's SID (`sid_pot.sv`) samples two clocks after the strobe, sees `P + 1` and loads `value` (the comment of `pot_port`).
@@ -76,6 +90,7 @@ lines"), which c64_basic did not have. TRX64U-MultiCore built the path for its C
 | SID inputs | `c64_top.v` | `pot_port #(.VC20(0))`: `cyc = vic_phi2_n && !vic_stall` (the SID's strobe), `dis_i` the discharge phase, `sel1 / sel2` CIA 1 PA6 / PA7 or the line is an input, `cmp` the synchronised comparators, `btn` the USB pad's `{joy_pot_y, joy_pot_x}` (already selected by port), `mode / x1 / y1` the registers; `charged` -> `sid_pot_x / sid_pot_y` |
 | Pins' drive | `top.v` | `pot_pins` in `cpu_clk`: the phase through two flip-flops, then POT_PINS' bits 3:0 (discharge) or 7:4 (count) as {ADJ level, ADJ driven, DIS level, DIS driven} |
 | Registers | `trx_io.v` page 0 | 050 POT_PINS, 051 POT_MODE (b0), 052 POT_X1, 053 POT_Y1, read back; TOML A block `pot` |
+| Menu | `menu.toml` | `[[core_setting]]` "Mouse Sensitivity", group `input`, `range = [1, 16]`, `default = 1`, `apply = "mouse.sens"` (D10) |
 | App | `desc.toml` | `toml_a` names the TOML A; `[[reset_write]] reg = "pot.pot_pins" value = 0x31`; `[mouse] kind = "pot1351"` with `reg_dx = "pot.pot_x1"`, `reg_dy = "pot.pot_y1"`, `reg_btn = "pot.pot_mode"`, `interval_ms = 1` (the base's `mousesink.cc` `pot_pace`: the values, then POT_MODE b0 while a USB mouse is plugged) |
 
 The generator takes POT_X1 / POT_Y1 only during the discharge phase (`pot_port`), so a value never changes while the SID counts. The machine's
@@ -116,16 +131,20 @@ pause stops the C64 clock and with it `pot_port`; `pot_pins` keeps the phase it 
   With D9, run 47503219197 (5a95974, key `c64u-99e88288ab52aed9`, release `fw-bit-c64u-99e88288ab52aed9`): every job green, c64_basic
   **WNS +0.033 ns**, 28,564 Slice LUTs (87.62 %), in the third pass (`ExtraNetDelay_high`; pass 1 -1.055 ns, `AltSpreadLogic_high`
   -0.056 ns). The same pattern as D8 and U30.
+- **D10, the menu:** the SDK's menu simulator (SDK 0.6.2, `bin/menusim`, headless, F5 tab 6) with `menu.toml` and `desc.toml`: Input shows
+  USB controller as joystick (Port 2), Mouse sensitivity **1**, Mouse acceleration (Off), Map buttons, port 2: one sensitivity row, in the
+  base row's place. Without the change: the same rows, Mouse sensitivity 8 (negative control). `descrec` compiles the record (62,227 bytes,
+  147 more) and `setlists.py` passes.
 
 ## 5. Open
 
 - **Board, real 1351 and paddles in both ports:** MultiCore's tester (Elrondo46, the reporter of MultiCore #146) through a MultiCore release that
   carries `trx64u.cor` with U29. Alex has neither a 1351 nor paddles.
-- **Board, the USB mouse as a 1351 on port 1:** Alex.
+- **Board, the USB mouse as a 1351 on port 1:** Alex (with D10's default 1).
 - **Port 1 on trx64u (D9):** the order is MultiCore's tester-proven one on the same balls. A real 1351 in port 1 on trx64u confirms it.
   MultiCore has it in c128 and c64scpu already; Kawari takes D9's commit.
-- **Pin:** `fw-main-cda34b53` carries D8. MultiCore never moved its pin to it (still `fw-main-fde82e26`); the next `fw-main` with D9 and U30
-  goes to MultiCore.
+- **Pin:** `fw-main-cda34b53` carries D8. MultiCore never moved its pin to it (still `fw-main-fde82e26`); the next `fw-main` with D9, D10
+  and U30 goes to MultiCore.
 - **U26 (branch `u26-protopad`, not merged):** `c64_protopad.v`'s `pots` join `pot_port`'s `btn` when U26 lands.
 - Not in U29 (T47 keeps them, won't do for now): WASD-to-joystick, the port swap, `C64_PADDLE_SWAP`, the NMI sense.
 
@@ -137,4 +156,5 @@ pause stops the C64 clock and with it `pot_port`; `pot_pins` keeps the phase it 
 - **2026-12-02:** run 46885759598 (461db43, D8) green, WNS +0.024 ns in the third pass; merged into `integration` (Alex).
 - **2026-12-05:** D9 reverses D8 (MultiCore T269's wrapper-bug finding and its tester's 1351 pass in both ports). Reported by the Kawari session
   and MultiCore. Built on `u29-d9`; bench 56 checks PASS, six negative controls caught.
-- **2026-12-05:** run 47503219197 (5a95974, D9) green, WNS +0.033 ns in the third pass. Waits for Alex's merge into `integration`.
+- **2026-12-05:** run 47503219197 (5a95974, D9) green, WNS +0.033 ns in the third pass; merged into `integration` (PR #19, Alex).
+- **2026-12-05:** D10, Mouse Sensitivity default 1 (MultiCore #146's tester, Alex), built on `mouse-sens`; menu simulator checked.
