@@ -16,19 +16,22 @@ fast and b) runs the fewest tests with the most effect. Comments and documentati
 | Stage | TRX64-Ultimate | Kawari |
 |---|---|---|
 | Dispatcher, lint (every push) | 0-1 min; core lint 4-7 min (TOML A `rtl_check`, reverse lint) | 1 min; core lint 4 min |
-| Vivado on Hetzner (new gateware key) | 71-122 min: up to three implementation passes **one after another** (`ExtraTimingOpt`, `AltSpreadLogic_high`, `ExtraNetDelay_high`); three of the last four builds needed the third pass, WNS +0.024 .. +0.099 ns at 87.6 % LUT | 14-16 min |
+| Vivado on Hetzner (new gateware key) | 71-122 min: up to three implementation passes **one after another** (`ExtraTimingOpt`, `AltSpreadLogic_high`, `ExtraNetDelay_high`); three of the last four builds needed the third pass, WNS +0.024 .. +0.099 ns at 87.6 % LUT | 14-16 min plus 1-2 min server start: **one pass** met timing in each of the last three builds at 88.2 % LUT, WNS +0.018, +0.072, +0.126 ns |
 | App, `.cor`, ops/heap checks, emulator | 1-2 min | 1 + 1 min |
-| Sims | branch: none; integration after every merge: 15-152 min (U29 152, U30 117) | `[sims]` and tags: 95-238 min; scaler 68 min alone |
+| Sims | branch: none; integration after every merge: 15-152 min (U29 152, U30 117) | `[sims]` in a main push and tags: 95-238 min; scaler 68 min alone |
+| Scheduled runs | none: the Nightly workflow is disabled | none (K1 D25, Alex 2026-12-01: no scheduled runs; only the Hetzner sweep's hourly cron, which deletes orphaned paid servers) |
 
 - **What the benches caught:** on TRX64-Ultimate's integration, nothing: every run since 2026-11-25 is green (12 runs). Benches caught
   things while a change was built, before the push (U29 `pot` and its six negative controls, U30 `hdmi_iec`). At Kawari: `kw_eeprom`
-  (a signal used before its declaration), `pixlayer` (a fix of ours not taken), `pot`'s negative controls. `scaler` and `avout` caught
-  nothing and timed out three times on runner speed.
+  (a signal used before its declaration) and `pixlayer` (a fix of ours not taken). `scaler` and `avout` caught nothing and timed out three
+  times on runner speed.
 - **What no bench caught:** the HDMI IEC 60958 block (a strict TV at MultiCore; MultiCore's `tb_hdmi_enc.v` shows it in one run, U30 now has
   `hdmi_iec`), Kawari's turbo answering $D02F-$D03F (the board, `ball.prg`), U29 D8's crossed ports (a wrong reading, settled on the board).
-- **What costs the time:** (1) Vivado's serial passes at a thin margin; (2) the benches after the merge, chosen by directory (`@vcore` = all of
-  `cores/icepi` and `cores/trx_sid`) or by the whole tree (`statebus`, `ultsys`, `ring_core` have no line in `ci/sims.deps`), on raw bytes;
-  (3) at Kawari, red benches rerun every time (only a PASS is cached) and runner speed turns long benches into timeouts.
+- **What costs the time:** (1) here, Vivado's serial passes at a thin margin (Kawari meets timing in one pass at the same density; why is
+  open, §6 step 3); (2) the benches after the merge, chosen by directory (`@vcore` = all of `cores/icepi` and `cores/trx_sid`) or by the
+  whole tree (`statebus`, `ultsys`, `ring_core` have no line in `ci/sims.deps`), on raw bytes; (3) at Kawari, whose bench keys are already
+  code-hashed (K3): red benches rerun every time (only a PASS is cached), directory dependencies rerun 10-11 benches for one real change
+  (`cores/icepi/hdmi/packet_picker.sv` on 2026-12-04, `cores/trx_sid` for D9), and runner speed turns long benches into timeouts.
 
 ## 3. The pipeline
 
@@ -43,7 +46,8 @@ follows from where the keys are cut and when the stages run.
 3. **In parallel, each only with a new key:**
    - **Vivado:** the implementation passes run **side by side** (one server with the cores for three, or three servers); the first pass that
      meets timing is taken, the others are stopped. A pass whose post-place WNS is clearly negative stops at once (fpga-gateware §4).
-     Wall time: synthesis plus one pass, about 35-45 min instead of 71-122 (estimate, to be measured, §6 step 3).
+     Wall time: synthesis plus one pass, about 35-45 min instead of 71-122 (estimate, to be measured, §6 step 3). The Hetzner server is held
+     to minute 55 of its paid hour: a second gateware run within that hour costs no start.
    - **Unit benches** whose dependencies the change hits, with their negative controls.
    - **App, `.cor`, emulator smoke** on the real artifact (2 min).
 4. **Machine benches** (the whole C64: `uci_core`, `steal`, `reu`, `statebus`, ...) only when their dependencies are hit, inside Vivado's
@@ -57,10 +61,16 @@ The merge commit has the tree of the green pull request head (the branch is up t
 known, nothing runs again. integration into main publishes the pre-release (under 1 min). Today the benches run here, after the merge: 15-152
 min that found nothing.
 
-### 3.3 Nightly and tags
+**Kawari** has no integration branch and no pull requests: the session pushes to main, every main push publishes a pre-release
+`uk-main-<sha8>`, and a release is a tag (`tools/release_trx64uk.sh`). There §3.1 is the main push, and "benches before the merge" means
+the benches before the tag.
 
-The long benches (`turbo`, `slot`, `ring_core`, `ddr2_*`, `still60`, `pixlayer`; Kawari's `scaler`, `avout`), every bench once (`-f`), and
-the bench ledger (§4.5). A failure opens a TODO line; it does not block a pull request that does not touch the bench's dependencies.
+### 3.3 Before a release, and when Alex starts it
+
+No schedule: neither repository runs benches on a timer (§2), and this spec does not bring one back. The long benches (`turbo`, `slot`,
+`ring_core`, `ddr2_*`, `still60`, `pixlayer`; Kawari's `scaler`, `avout`), every bench once (`-f`), and the bench ledger (§4.5) run before a
+release (here the integration -> main pull request, at Kawari the tag) and when Alex starts the Nightly workflow by hand. A failure opens a
+TODO line; it does not block a pull request that does not touch the bench's dependencies.
 
 ## 4. Fewest tests, most effect
 
@@ -71,19 +81,19 @@ the bench ledger (§4.5). A failure opens a TODO line; it does not block a pull 
 3. **A red result is cached by its key too.** A known-red bench is not run again until its dependencies change; it shows as known red and
    blocks only the changes that touch it.
 4. **Time budgets, not timeouts as tests.** A bench's timeout is twice its measured median; a bench over 20 min is split or goes to the
-   nightly. Runner speed varies by a third (Kawari): a timeout is a runner fact, not a verdict.
+   release run (§3.3). Runner speed varies by a third (Kawari): a timeout is a runner fact, not a verdict.
 5. **The ledger decides what runs per push.** Per bench: runtime, runs, real catches (a FAIL that led to a code fix). A bench without a catch
-   in 60 days whose dependencies another, cheaper bench covers moves to the nightly.
+   in 60 days whose dependencies another, cheaper bench covers moves to the release run (§3.3).
 6. **Gaps are closed where something escaped.** Every bug found on the board or by another session gets the cheapest bench that shows it,
-   with a negative control (U30 `hdmi_iec` for the IEC block; Kawari: MultiCore's `tb_hdmi_enc.v`; a register-read bench for the turbo's
-   $D02F-$D03F).
+   with a negative control (U30 `hdmi_iec` for the IEC block, which Kawari takes too: the same encoder fork; a register-read bench for
+   Kawari's turbo at $D02F-$D03F, which does not exist yet).
 7. **The emulator smoke on the real `.cor` is the one end-to-end test per push** (app, descriptor, operations, the bitstream's registers).
    Analogue facts (sound on a TV, a mouse's feel, a real 1351) stay board tests, listed in the spec of each change.
 
 ## 5. Decisions for Alex
 
 1. Benches before the merge (pull request) instead of after it (integration).
-2. Long benches only nightly and on tags.
+2. Long benches only before a release and when Alex starts them (no schedule, as today: Kawari K1 D25).
 3. Vivado passes in parallel: a larger Hetzner server (cost per hour) for a shorter wall time.
 4. Known-red benches cached and shown, not rerun.
 5. A LUT headroom target for `c64_basic` (today 87.6 %; at that density which pass meets timing is luck, and no pipeline fixes that).
@@ -96,9 +106,13 @@ the bench ledger (§4.5). A failure opens a TODO line; it does not block a pull 
    the benches that read it.
 3. **Parallel Vivado passes with early stop** (§3.1). Effect: wall time of one pass. Measure on three builds.
 4. **Benches on the pull request, none on integration** (§3.1, §3.2). Effect: a merge costs minutes.
-5. **Red-result cache, time budgets, ledger, nightly split** (§4.3-§4.5).
+5. **Red-result cache, time budgets, ledger, the release-run split** (§3.3, §4.3-§4.5).
 6. **The gap benches** (§4.6).
+
+At Kawari step 5 (the red-result cache) comes before step 2: its bench keys already follow `ci/sims.deps` and are code-hashed (K3).
 
 ## 7. History
 
 - **2026-12-05:** draft after Alex's request; figures of both pipelines (Kawari's of runs 2026-12-03 .. 05). Waits for Alex's decisions (§5).
+- **2026-12-05:** the Kawari session's review: no scheduled runs in either repository (§3.3), Kawari's one-pass Vivado, its main-push and tag
+  flow (§3.2), its catches and reruns corrected (§2), `hdmi_iec` as its gap bench (§4.6), its step order (§6).
