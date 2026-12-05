@@ -3,7 +3,7 @@
 # U27: the Vivado build of job hz_vivado (.github/workflows/matrix.yml) on the repository's Hetzner server (ci/ephemeral/user-data-runner.sh), the
 # same build the builder runs: `ci/bitstream.sh c64u` (every designs/*/build.tcl for the XC7A50T) in the image vivado-env:2024.1, with the build
 # options of the tree's ci/vivado.env exported, into an empty bitstream cache, so the cache entry c64u-<key> it leaves is the one the builder would
-# publish.
+# publish. The entry's name (ci/keys.sh) is made in the same image, with the code-hash libraries of ci/ephemeral/codehash.sh (U31).
 #
 #   ci/ephemeral/vivado_build.sh OUT_DIR
 #       this checkout; OUT_DIR/<entry>/ gets the entry (bitstreams, key, from, wns.txt, reports, *.vivado.log.gz, *.steps.txt), the job's
@@ -48,12 +48,18 @@ id_got=$(docker image inspect --format '{{.Id}}' "$image")
 [ "$id_got" = "$id_want" ] || die "image $image is $id_got, the snapshot's record says $id_want"
 cache=${EPH_VIVADO_CACHE:-/var/lib/gh-vivado/cache}
 [ -d "$cache" ] && [ -w "$cache" ] || die "no writable Vivado cache $cache"
+# U31: the keys (ci/keys.sh below, ci/bitstream.sh in the build) are made in the image, with the code-hash libraries of the pipeline's build
+# image mounted (ci/ephemeral/codehash.sh): the image has none of its own, and the server's Python is not the image's
+ch_dir=$(mktemp -d "${RUNNER_TEMP:-/tmp}/codehash.XXXXXX")
+trap 'rm -rf "$ch_dir"' EXIT
+"$HERE/codehash.sh" "$ch_dir" "$image"
+ch=(-v "$ch_dir:/opt/codehash" -e CODE_HASH_LIBS=/opt/codehash -e TREE_SITTER_LANGUAGE_PACK_CACHE_DIR=/opt/codehash/grammars)
 
 # build TREE DEST: ci/bitstream.sh c64u of TREE (a git checkout), the entry into DEST/<entry> and its seconds into DEST/<entry>.seconds;
 # prints the entry's name on stdout, everything else on stderr (the step log)
 build() {
   local tree=$1 dest=$2 entry line n=0 opts=() logs=() w dpid fpid rc=0 t t0 t1 d threads=${EPH_VIVADO_THREADS:-8}
-  entry=$("$tree/ci/keys.sh")
+  entry=$(docker run --rm --user "$(id -u):$(id -g)" -v "$tree:/w" -w /w "${ch[@]}" "$image" ci/keys.sh)
   [[ "$entry" =~ ^c64u-[0-9a-f]{16}$ ]] || die "ci/keys.sh printed '$entry', not one entry c64u-<key>"
   # the build options of the tree's ci/vivado.env, taken as ci/keys.sh takes them (TRX_*, T79_*, T16_* with a plain value only)
   while IFS= read -r line || [ -n "$line" ]; do
@@ -68,7 +74,7 @@ build() {
   for t in "$tree"/designs/*/build.tcl; do logs+=("$(dirname "$t")/build/vivado.log"); done
   echo "=== $entry: Vivado in $image, $threads threads on $(nproc) cores, TRX_CACHE $cache ($(find "$cache" -mindepth 1 -maxdepth 1 | wc -l) entries)" >&2
   t0=$(date -u +%s)
-  docker run --rm --user "$(id -u):$(id -g)" -v "$tree:/w" -v "$cache:/trx-cache" -v "$w:/hz" -w /w ${opts[@]+"${opts[@]}"} \
+  docker run --rm --user "$(id -u):$(id -g)" -v "$tree:/w" -v "$cache:/trx-cache" -v "$w:/hz" -w /w ${opts[@]+"${opts[@]}"} "${ch[@]}" \
     -e TRX_VIVADO_THREADS="$threads" -e TRX_CACHE=/trx-cache -e CI_BIT_CACHE=/hz/bit -e CI_HANDOFF=/hz/handoff -e CI_RUN_ID=hz \
     "$image" ci/bitstream.sh c64u >&2 &
   dpid=$!

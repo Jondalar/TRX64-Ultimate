@@ -13,6 +13,8 @@
 #    (pinned actions and images, no self-hosted runner, permissions, the pre-release job's guard, the jobs' outputs)
 #  - ci/select.sh: its answers for the cases the workflows rely on
 #  - ci/vivado.env against the Gitea bitstream stage (tools/check_vivado_env.py); ci/keys.sh against gateware_key of ci/lib.sh
+#  - U31: ci/code_hash.py's self-test (ci/test_code_hash.py); one trx64u-build digest in the workflows and ci/ephemeral/codehash.sh (the Hetzner
+#    builds take their code-hash libraries from that image, so their keys come from the libraries of the dispatcher's)
 #  - the scripts that read and write the builds repository, against a fake API on 127.0.0.1 (ci/test_builds.py)
 #  - ci/roms.py: its unit test (no network) and the pins of ci/roms.txt
 #  - the public tree (tools/check_public_tree.py, U20 A8): its selftest, the tree, its unit tests (ci/private.txt against ci/roms.txt, the hook)
@@ -93,6 +95,10 @@ PY
 check "workflow lint (.github, U20 B)" bash -c 'python3 tools/check_workflows.py --selftest && python3 tools/check_workflows.py'
 check "vivado env (U20 A7)" bash -c 'python3 tools/check_vivado_env.py --selftest && python3 tools/check_vivado_env.py'
 check "keys (U20 A7)" keys_agree
+check "code hash self-test (U31)" python3 -I ci/test_code_hash.py
+check "code-hash image (U31)" bash -c '
+  d="$(grep -h -o -E "trx64u-build@sha256:[0-9a-f]{64}" .github/workflows/*.yml ci/ephemeral/codehash.sh | sort -u)"
+  [ "$(printf "%s\n" "$d" | wc -l)" -eq 1 ] && grep -q -F "$d" ci/ephemeral/codehash.sh || { printf "%s\n" "$d"; exit 1; }'
 check "builds repository scripts (U20 B)" python3 -I ci/test_builds.py
 check "bench ROMs fetch test (U20 A6)" python3 -I ci/test_roms.py
 # The same check runs in .github/workflows/public-tree.yml on every push and in .githooks/pre-push before a push to GitHub (U20 A8)

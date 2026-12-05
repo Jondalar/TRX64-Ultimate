@@ -342,6 +342,12 @@ jobs:
         with:
           name: hetzner-bits
           path: ${{ runner.temp }}/hetzner-bits
+      # U31: the key of ci/keys.sh (ci/publish_bits.py checks the entries against it) needs the pinned code-hash libraries (ci/code_hash.py);
+      # this GitHub-hosted job has no image that carries them
+      - name: Code-hash libraries (ci/install_codehash.sh, the pins of ci/codehash-requirements.txt)
+        run: |
+          ci/install_codehash.sh "$RUNNER_TEMP/codehash"
+          echo "CODE_HASH_LIBS=$RUNNER_TEMP/codehash" >> "$GITHUB_ENV"
       - name: App token (the builds repository's releases; ci/ephemeral/apptoken.sh)
         id: app
         env:
