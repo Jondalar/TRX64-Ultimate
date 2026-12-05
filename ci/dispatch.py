@@ -2,13 +2,14 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # PROVENANCE: TRX64U-MultiCore ci/dispatch.py (t239.3 d9ddadeb1; Alex Damhuis' code in both repositories), U20 B.
 # Changed here: our three lanes (tree, bits:c64_basic, core:trx64u; no SDK lane, no host lane), and the plan is made here (MultiCore's ci/plan.sh
-# decides per core what changed; we have one bitstream and one core, so the plan is the base commit and the count of changed files).
+# decides per core what changed; we have one bitstream and one core, so the plan is the base commit and the count of files whose code changed:
+# U31, ci/code_hash.py changed, the normaliser of the keys; a comment-only or documentation-only edit is no change).
 """U20 B (MultiCore T239.5 D9): the dispatcher of the matrix - what this push has to do. It runs in the first job of .github/workflows/matrix.yml and
 decides the lanes and their steps (T239.5 D8). Every lane starts on every push; a lane whose inputs did not change is served from its content-keyed
 caches (the bitstream release of its key, the bench markers). The benches of the bitstream lane run on demand only (tier > 0, ci/select.sh sims-demand).
 
   ci/dispatch.py --plan-out FILE --tier N
-      writes plan.json (version 1: sha, branch, base commit, changed files) to FILE; prints `key=value` lines for $GITHUB_OUTPUT: lint_groups, bits,
+      writes plan.json (version 1: sha, branch, base commit, the count of files whose code changed) to FILE; prints `key=value` lines for $GITHUB_OUTPUT: lint_groups, bits,
       cores, sims (JSON lists) and sims_tier; appends the matrix of this run (lanes from top to bottom, the steps from left to right) to
       $GITHUB_STEP_SUMMARY when that is set.
     env  BASE_SHA    the commit this push is compared with (the push's `before`, the pull request's base); not a commit of the checkout = no base
@@ -21,6 +22,8 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
+sys.path.insert(0, HERE)
+import code_hash  # noqa: E402  (U31: the normaliser of the keys decides "changed" too)
 STEPS = ["Lint", "Unit tests", "What has changed?", "Comparison", "What must be in it", "Build", "Complete and fits", "Tests: mock bitstream -> service",
          "Tests: service -> UI", "Tests: service -> API", "Package", "Emulator tests", "Deliver"]
 BITS = ["c64_basic"]      # one bitstream lane: the entry c64u-<key> of ci/keys.sh (every designs/*/build.tcl; c64_basic is the one the core packs)
@@ -36,10 +39,8 @@ def plan(base_env, branch):
     base = base_env if base_env and set(base_env) != {"0"} and git("cat-file", "-e", base_env + "^{commit}").returncode == 0 else None
     changed = None
     if base:
-        r = git("diff", "--name-only", base, "HEAD")
-        if r.returncode != 0:
-            raise SystemExit("dispatch: git diff %s..HEAD failed: %s" % (base[:8], r.stderr.strip()[-200:]))
-        changed = len([ln for ln in r.stdout.splitlines() if ln.strip()])
+        # U31: files whose code changed (ci/code_hash.py changed; a failing git diff or a missing install ends the dispatcher, never "0")
+        changed = len(code_hash.changed(base, "HEAD", cwd=ROOT))
     return {"version": 1, "sha": sha, "branch": branch, "base": {"commit": base}, "changed": changed}
 
 
@@ -72,7 +73,7 @@ def main(argv):
     summary = os.environ.get("GITHUB_STEP_SUMMARY")
     if summary:
         lines = ["### The matrix of this push (U20 B, MultiCore T239.5)", "",
-                 "Changed: %s files, branch %s, base %s" % (p["changed"] if p["changed"] is not None else "?", branch, (p["base"]["commit"] or "none")[:12]), "",
+                 "Changed: %s files (code, U31), branch %s, base %s" % (p["changed"] if p["changed"] is not None else "?", branch, (p["base"]["commit"] or "none")[:12]), "",
                  "| lane | " + " | ".join("%d %s" % (i + 1, s) for i, s in enumerate(STEPS)) + " |", "|---" * (len(STEPS) + 1) + "|"]
         for lane, cells in matrix(sims):
             lines.append("| %s | " % lane + " | ".join(cells.get(i + 1, "") for i in range(len(STEPS))) + " |")

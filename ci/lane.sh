@@ -27,9 +27,11 @@ done
 lane="${1:?usage: ci/lane.sh <lane> <step>}" step="${2:?usage: ci/lane.sh <lane> <step>}"
 die() { echo "LANE RED: $lane $step: $*" >&2; exit 1; }
 say() { echo "=== $lane $step: $*"; }
-differs() {   # differs <base> <pathspec>... : yes or no; a failing git diff (exit > 1) is red, not "yes"
-  local rc=0; git -C "$ROOT" diff --quiet "$1" HEAD -- "${@:2}" || rc=$?
-  case $rc in 0) echo no ;; 1) echo yes ;; *) die "git diff $1..HEAD failed (exit $rc)" ;; esac
+differs() {   # differs <base> <pathspec>... : yes or no, by code (U31: ci/code_hash.py changed, the normaliser of the keys: a comment-only or
+              # documentation-only edit is "no"); a failing git diff or a missing install is red, not an answer
+  local out
+  out="$(cd "$ROOT" && python3 -I "$CI_CODE/ci/code_hash.py" changed "$1" HEAD -- "${@:2}")" || die "ci/code_hash.py changed $1 HEAD failed"
+  if [ -n "$out" ]; then echo yes; else echo no; fi
 }
 entry() {   # the one entry of ci/keys.sh (an assignment in the caller: a failure ends the step)
   local e; e="$("$CI_CODE/ci/fetch_bits.sh" --names)"
@@ -72,8 +74,8 @@ core:trx64u)
   T="$ROOT/software/trx64u"; out="$HANDOFF/core-trx64u"; d="$HANDOFF/deliver-trx64u"
   mkdir -p "$out"
   case "$step" in
-    # 3: what this push changed for the core against the dispatcher's base: the gateware (the pathspecs of gateware_key in ci/lib.sh; the key hashes
-    # blob ids, so "yes" here means a new key), its TOML A, the app (software/trx64u)
+    # 3: what this push changed for the core against the dispatcher's base, by code (differs): the gateware (the pathspecs of gateware_key in
+    # ci/lib.sh; the key hashes the same normalised content, so "yes" here means a new key), its TOML A, the app (software/trx64u)
     changed)
       [ -f "$HANDOFF/plan.json" ] || die "no plan.json from the dispatcher"
       base="$(python3 -I -c 'import json,sys; print((json.load(open(sys.argv[1])).get("base") or {}).get("commit") or "")' "$HANDOFF/plan.json")"

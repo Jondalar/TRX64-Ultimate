@@ -31,6 +31,8 @@ mkdir -p "$out"
 { cat "$rec"; echo "threads $threads"; echo "nproc $(nproc)"; } > "$out/info.txt"
 w="$ROOT/.eph"
 rm -rf "$w"
+# U31: ci/bitstream.sh makes its key in the image, with the code-hash libraries of the pipeline's build image (ci/ephemeral/codehash.sh)
+"$ROOT/ci/ephemeral/codehash.sh" "$w/codehash" "$image"
 rc=0
 for b in warm cold; do
   mkdir -p "$w/$b/cache" "$w/$b/bits" "$w/$b/handoff" "$out/$b"
@@ -40,6 +42,7 @@ for b in warm cold; do
   echo "${b}_start $(date -u +%s)" >> "$out/times.txt"
   echo "=== $b build: TRX_CACHE with $(find "$w/$b/cache" -mindepth 1 -maxdepth 1 | wc -l) entries, $threads threads"
   if docker run --rm --user "$(id -u):$(id -g)" -v "$ROOT:/w" -w /w \
+       -v "$w/codehash:/opt/codehash" -e CODE_HASH_LIBS=/opt/codehash -e TREE_SITTER_LANGUAGE_PACK_CACHE_DIR=/opt/codehash/grammars \
        -e TRX_VIVADO_THREADS="$threads" -e TRX_CACHE="/w/.eph/$b/cache" -e CI_BIT_CACHE="/w/.eph/$b/bits" \
        -e CI_HANDOFF="/w/.eph/$b/handoff" -e CI_RUN_ID=eph \
        "$image" ci/bitstream.sh c64u 2>&1 | tee "$out/$b/log.txt"; then
