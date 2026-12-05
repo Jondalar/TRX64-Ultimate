@@ -9,10 +9,11 @@
 # every -s STATE is a file (relative to it) that the boot command writes. The wrapper
 #
 #   - computes a key over: the BINARY's bytes (the model with the boot code in it, so a
-#     state is only ever restored into the build that wrote it), the content of the
+#     state is only ever restored into the build that wrote it), the code of the
 #     tracked files under every -k PATHSPEC (what the boot READS at run time: ROM
-#     images, .mem files, the scripts that make them), -e TEXT, the boot command
-#     line, the state file names and the simulator versions;
+#     images, .mem files, the scripts that make them; files_key of lib.sh, U31: a
+#     comment in a script moves nothing, a ROM or .mem file counts byte for byte),
+#     -e TEXT, the boot command line, the state file names and the simulator versions;
 #   - if /cache/boot-state/NAME-KEY holds every STATE, copies them here and does not boot;
 #   - otherwise runs the boot command, and keeps its STATE files under that key (the
 #     newest 3 of a NAME stay). A boot that fails stores nothing and fails the call.

@@ -5,7 +5,9 @@
 #
 # A spec is a git pathspec from the repository root: a file, a directory (every
 # tracked file below it), a :(glob) or an :(exclude). Only tracked files count, so
-# build/ directories and generated files never do. The key also holds the
+# build/ directories and generated files never do. Their code counts, not their bytes
+# (U31, files_key of ci/lib.sh: comments are cut out, documentation files such as
+# README* and *.md left out), so a comment-only edit reruns no bench. The key also holds the
 # bench's line of ci/sims.txt, the versions of iverilog/ghdl/verilator and KEY_EPOCH of
 # ci/sims.sh. The runner's own content is NOT in it: a comment there used to throw away
 # all 40 markers at once, and then the stage ran every bench.

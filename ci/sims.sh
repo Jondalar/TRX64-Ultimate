@@ -14,9 +14,10 @@
 # within its timeout. A failing bench does not stop the others: the summary
 # at the end lists all of them, and the stage fails if one did.
 #
-# Per-bench cache (T31): a bench has a key over the content of exactly the files
-# ci/sims.deps lists for it (no line there: the whole tree), its line in ci/sims.txt
-# and the simulator versions. A PASS leaves a marker $CI_SIMS_OK/bench/<name>.<key>;
+# Per-bench cache (T31): a bench has a key over the code of exactly the files
+# ci/sims.deps lists for it (no line there: the whole tree; U31: files_key of
+# ci/lib.sh hashes the normalised content, so a comment-only edit or a documentation
+# file reruns no bench), its line in ci/sims.txt and the simulator versions. A PASS leaves a marker $CI_SIMS_OK/bench/<name>.<key>;
 # a bench whose key has a marker is not run again ("cached PASS"). -f ignores the
 # markers. Only a PASS writes one, and only when everything the bench reported
 # reading (ci/sim_iv.sh does, through SIM_DEPS_LOG) is covered by its deps.
