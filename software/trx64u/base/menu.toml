@@ -11,10 +11,10 @@
 # three rows open the pages Network settings, Streams and FTP hosts. R7: the Ultimate's device settings (power, wake on Wi-Fi, LEDs) are in no tab
 # (group "hidden": the stored values still apply); R8: no diagnostics rows (the generic Bug report).
 # Drive A and the cartridge port are media slots whose rows open the drive list (T212 D5); the generic items (Persist mounts, Enter home, Menu opens at, Home
-# directory, hotkeys, Picture, Scale; no Tone: the core sets no_tone) are the base's rows and not declared here, and so is the USB mouse (U18: the five
-# Mouse settings are the base's, svc_settings.h; "Joystick Input" is not offered: the core names no "kbd_joystick" cap). The base has no rows of a
-# group "look" since SDK 0.5.0 (below). A settings tab with `ui = { sections = true }` shows each of its groups under a heading made of the
-# group's id ('_' is a space; not drawn when it repeats the tab's title). Nothing is saved to flash: every setting is written to the core's .cfg at once (D9-D11).
+# directory, hotkeys, Picture, Scale; no Tone: the core sets no_tone) are the base's rows and not declared here, and so is the USB mouse (U18: the
+# Mouse settings are the base's, svc_settings.h, except Mouse Sensitivity, U29 D10 below; "Joystick Input" is not offered: the core names no
+# "kbd_joystick" cap). The base has no rows of a group "look" since SDK 0.5.0 (below). A settings tab with `ui = { sections = true }` shows each of
+# its groups under a heading made of the group's id ('_' is a space; not drawn when it repeats the tab's title). Nothing is saved to flash: every setting is written to the core's .cfg at once (D9-D11).
 # The base's rows take their tab, heading and order from the SDK's base UI TOML (MultiCore T239.3 P2-4, D32; api.md 6.15): its seven routes name F5 "video",
 # F5 "audio" and F7 "settings", tabs this file has, so every base row lands where this menu wants it and the file places none. A `[[place]]` (or a
 # `[[group_route]]`) here moves one (api.md 6.15.5, 6.15.6).
@@ -2335,7 +2335,7 @@ apply = "u64.fx_sid"
 # T228 R10 (Alex 2026-11-17): a USB pad or controller as a joystick in port 1 or 2, through the generic pad service (coreapp/src/pad.h) as the Amiga's port 2
 # (T225): one port, fed by the first pad plugged, its button map kept per pad (VID:PID) in the .cfg. The pad's lines are the host's own (C64_JOY1/2_SWOUT),
 # OR-ed with the physical ports, so the joysticks keep working. R20: no "Joystick input" row and no J hotkey - the bitstream has only the normal port mapping (no swap, no WASD). [pad] and [poll] declare it; the task opens the dialog
-# (a task of a settings tab stands after its settings: this setting is the group's last, so that the two rows stay together).
+# (a task of a settings tab stands after all of its settings, the Mouse Sensitivity row below and the base's Mouse Acceleration included).
 [[core_setting]]
 group = "input"
 key = "USB Controller Port"
@@ -2344,6 +2344,19 @@ values = ["Port 1", "Port 2"]
 default = 1
 when = "live"
 apply = "pad.port"
+
+# U29 D10 (Alex, 2026-12-05, from MultiCore #146's tester: "1 is the ideal"): the USB mouse as a 1351 moves too fast at the base row's default 8, so the core
+# declares "Mouse Sensitivity" itself with default 1, as MultiCore's c128 and c64scpu (T269 D13) and the Amiga cores do: the same key (the .cfg's), the same
+# 1 ... 16 and the base's operation mouse.sens, so a value someone stored is kept; the base then adds no row of that key (SDK desc_check.cc, baseset_extend).
+# This one default leaves Gideon's (8).
+[[core_setting]]
+group = "input"
+key = "Mouse Sensitivity"
+label = "Mouse sensitivity"
+range = [1, 16]
+default = 1
+when = "live"
+apply = "mouse.sens"
 
 [[core_setting]]
 group = "Application"
