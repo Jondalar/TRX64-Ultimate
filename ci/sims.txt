@@ -9,7 +9,7 @@
 #  redip (equiv)     run_equiv2.sh / run_equiv8.sh / run_trx.sh of designs/c64_basic/sim/redip compare
 #                    with the original reDIP, taken with `git show` from a pinned commit (no shallow clone)
 1|trx_io|120|sh designs/c64_basic/sim/trx_io/run.sh
-# U29: the POT path (trx_io's registers, pot_pins, pot_port, trx_sid's counter) with a modelled 1351 per port; five mutants must fail
+# U29: the POT path (trx_io's registers, pot_pins, pot_port, trx_sid's counter) with a modelled 1351 per port; six mutants must fail
 1|pot|300|sh designs/c64_basic/sim/pot/run.sh
 1|cart_unit|300|sh designs/c64_basic/sim/cart_unit/run.sh
 1|dcache|900|sh designs/c64_basic/sim/dcache/run.sh
@@ -44,6 +44,8 @@
 1|hdmi_timing|900|ci/sim_iv.sh tb_hdmi_timing.v
 1|mode_req|1800|ci/sim_iv.sh tb_mode_req.v && ci/sim_iv.sh tb_mode_req.v -DPHASE_I2C && ci/sim_iv.sh tb_mode_req.v -DPHASE_SCALE
 1|tmds_rep|300|ci/sim_iv.sh tb_tmds_rep.v
+# U30: hdmi_enc's audio sample packets, the IEC 60958 channel-status block exactly 192 frames (one B flag); the old wrap must fail
+1|hdmi_iec|120|sh designs/c64_basic/sim/hdmi_iec/run.sh
 # text_geom runs three simulations itself: 1661 s four-up, then over 1800 s (run 46520344448); alone from now (2400 s, ci/sims.sh SOLO_TIMEOUT)
 1|text_geom|2400|JOBS=3 sh designs/c64_basic/sim/text/run.sh
 1|sock_audio|600|ci/sim_iv.sh tb_sock_audio.v
