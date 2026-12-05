@@ -2,7 +2,7 @@
 
 **Status:** 🔨 built 2026-12-02 on branch `u29-pot` (from `integration` 44de322): RTL, registers, pins, the descriptor, a bench with six
 negative controls; with D8 CI run 46885759598 green (461db43, bitstream WNS +0.024 ns, §4). Merged into `integration` 2026-12-02 (Alex). D8 is
-wrong and reversed by D9 (2026-12-05, branch `u29-d9`). Board tests open (§5).
+wrong and reversed by D9 (2026-12-05, branch `u29-d9`, CI run 47503219197 green, WNS +0.033 ns, §4). Board tests open (§5).
 **Repo:** TRX64-Ultimate: `cores/trx_sid/rtl/pot_port.v`, `trx_sid.v`, `c64_trx_sid.v`; `cores/icepi/c64_top.v`, `c64_redip_sid.v`;
 `designs/c64_basic/top.v`, `c64_core.v`, `trx_io.v`, `pins.xdc`, `build.tcl`, `sim/pot/`; `software/trx64u/gateware/c64_basic.toml`,
 `software/trx64u/base/desc.toml`.
@@ -113,6 +113,9 @@ pause stops the C64 clock and with it `pot_port`; `pot_pins` keeps the phase it 
   With D8, run 46885759598 (461db43, key `c64u-a74648c25c25afc0`, release `fw-bit-c64u-a74648c25c25afc0`): every job green, c64_basic **WNS
   +0.024 ns**, 28,517 Slice LUTs (87.48 %), in the third pass (`ExtraNetDelay_high`; pass 1 -1.202 ns, `AltSpreadLogic_high` -0.297 ns). D8
   swaps two mux inputs: the spread is placement, and the margin is thin.
+  With D9, run 47503219197 (5a95974, key `c64u-99e88288ab52aed9`, release `fw-bit-c64u-99e88288ab52aed9`): every job green, c64_basic
+  **WNS +0.033 ns**, 28,564 Slice LUTs (87.62 %), in the third pass (`ExtraNetDelay_high`; pass 1 -1.055 ns, `AltSpreadLogic_high`
+  -0.056 ns). The same pattern as D8 and U30.
 
 ## 5. Open
 
@@ -134,3 +137,4 @@ pause stops the C64 clock and with it `pot_port`; `pot_pins` keeps the phase it 
 - **2026-12-02:** run 46885759598 (461db43, D8) green, WNS +0.024 ns in the third pass; merged into `integration` (Alex).
 - **2026-12-05:** D9 reverses D8 (MultiCore T269's wrapper-bug finding and its tester's 1351 pass in both ports). Reported by the Kawari session
   and MultiCore. Built on `u29-d9`; bench 56 checks PASS, six negative controls caught.
+- **2026-12-05:** run 47503219197 (5a95974, D9) green, WNS +0.033 ns in the third pass. Waits for Alex's merge into `integration`.
