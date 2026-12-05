@@ -1,7 +1,8 @@
 # U31 — CI keys hash code only: a comment never starts a build, a simulation or a bench
 
 **Status:** 🔨 built 2026-12-05 on branch `ci-codehash` (from `integration` 5616359): MultiCore's T215 normaliser, the keys and the
-"changed" decisions on it, the libraries on every machine that makes a key; proofs 1-3 green (§4); CI run: §4. Merge: Alex.
+"changed" decisions on it, the libraries on every machine that makes a key; proofs 1-3 green (§4); CI run 47523772526 green (0c96563,
+new key `c64u-4460a69eb7947d00` built once on Hetzner, WNS +0.033 ns, §4). Merge: Alex.
 **Repo:** TRX64-Ultimate: `ci/code_hash.py`, `ci/test_code_hash.py`, `ci/install_codehash.sh`, `ci/codehash-requirements.txt` (new, from
 MultiCore); `ci/lib.sh` (`tree_key`, `files_key`), `ci/lane.sh` (`differs`), `ci/dispatch.py`; `ci/ephemeral/codehash.sh` (new),
 `ci/ephemeral/vivado_build.sh`, `ci/ephemeral/vivado.sh`; `.github/workflows/matrix.yml` (`hz_publish`), `ephemeral-b.yml` (`report`);
@@ -120,7 +121,13 @@ Local checks on a Mac (Python 3.12, the pins installed by `ci/install_codehash.s
   re-parse to the same tokens or Tcl errors: `tools/vivado_lib.tcl`, `designs/c64_basic/build.tcl`, `hdmi_enc/packet_picker.sv`,
   `vicii-kawari` `sprites.v`, `registers_scaled.v`, `common.vh`, `c64_redip_sid/sid_multi.sv`, `reDIP-CIA` `cia_control.sv`): a comment
   there still moves the key. Time: `ci/keys.sh` 2 s, all 49 bench keys 30 s (Mac).
-- **CI:** the branch's first push makes the new key `c64u-4460a69eb7947d00` once (Vivado on Hetzner, with the libraries of D7); result in §6.
+- **CI:** GitHub run 47523772526 (0c96563, branch push: no sims): every job green. The dispatcher (trx64u-build, Python 3.10) named
+  `c64u-4460a69eb7947d00`, the key of the Mac (Python 3.12, arm64): the key does not depend on the platform. Lint tree (trx64u-sim, 3.12):
+  the self-test and the digest check green. Hetzner: `codehash.sh` copied `/opt/codehash` and checked it in vivado-env:2024.1, `ci/keys.sh`
+  in the image and `ci/bitstream.sh` both gave `4460a69eb7947d00` (the same 8 raw-hashed files logged); Vivado ran once for the new key
+  (110 min, third pass `ExtraNetDelay_high`): c64_basic **WNS +0.033 ns** (the WNS of the same RTL under the old key, U29 D9), ddr2_test
+  +2.995 ns, 28,564 Slice LUTs (87.62 %). `hz_publish` installed the pins on the hosted runner (`ci/install_codehash.sh`) and published
+  `fw-bit-c64u-4460a69eb7947d00`; the bitstream lane fetched it, the core lane and the emulator test green.
 
 ## 5. Open
 
@@ -138,3 +145,5 @@ Local checks on a Mac (Python 3.12, the pins installed by `ci/install_codehash.s
 ## 6. History
 
 - **2026-12-05:** built on `ci-codehash` after Alex's decision; proofs 1-3 and h on a Mac.
+- **2026-12-05:** CI run 47523772526 green; the new key built once on Hetzner (WNS +0.033 ns). Waits for Alex's merge; the builder's
+  key-code list (§5) before `main`.
