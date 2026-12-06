@@ -113,8 +113,8 @@ calibration, test_access). Then:
 Loading (flash or DDR2 source, same code): read the header, validate (§4.1), copy
 `ceil(length / 4)` words to `dest`, computing on the way `sum` (32-bit add of the words) and
 `xrot` (`x = rotl(x, 1) ^ word`); flash: CTRL <- 00 afterwards as Gideon. A staged image
-must not overlap its destination. Then Gideon's Lock check (ITU button 2, the rocker's
-freeze within 200 ms of an ESP32 event) and the jump.
+must not overlap its destination. Then Gideon's Lock check (ITU button 2: since U33 the right board button held, as on Gideon's
+board; before U33 it was the rocker's freeze within 200 ms of an ESP32 event) and the jump.
 
 The ROM leaves a result block in DDR2 for trxdbg and the bench (32-bit words):
 

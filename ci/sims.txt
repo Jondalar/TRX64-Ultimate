@@ -21,6 +21,8 @@
 1|bling|600|ci/sim_iv.sh tb_bling.v
 1|bling_io|600|ci/sim_iv.sh tb_bling_io.v
 1|case_leds|600|ci/sim_iv.sh tb_case_leds.v
+# U33 (MultiCore T195): the board buttons' debounce (20 ms both ways) and their wiring in top.v, ultimate_sys.vhd, pins.xdc
+1|ui_buttons|300|sh designs/c64_basic/sim/ui_buttons/run.sh
 1|mig_arb|600|ci/sim_iv.sh tb_mig_arb.v designs/c64_basic/ddr2_port.v designs/c64_basic/sim/mig_ui_model.v
 1|reu_map|600|ci/sim_iv.sh tb_reu_map.v designs/c64_basic/reu_ddr_map.v designs/c64_basic/ddr2_port.v designs/c64_basic/sim/mig_ui_model.v
 1|udp_audio|300|ci/sim_iv.sh tb_udp_audio.v

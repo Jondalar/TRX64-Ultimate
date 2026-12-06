@@ -2,7 +2,8 @@
 
 **Status:** 🔨 built 2026-12-05 on branch `ci-codehash` (from `integration` 5616359): MultiCore's T215 normaliser, the keys and the
 "changed" decisions on it, the libraries on every machine that makes a key; proofs 1-3 green (§4); CI run 47523772526 green (0c96563,
-new key `c64u-4460a69eb7947d00` built once on Hetzner, WNS +0.033 ns, §4). Merge: Alex.
+new key `c64u-4460a69eb7947d00` built once on Hetzner, WNS +0.033 ns, §4). Merged into `integration` 2026-12-05 (PR #23, Alex); its first
+integration run 47535706668 ran every bench once, green. `main` waits for the builder's key-code list (§5).
 **Repo:** TRX64-Ultimate: `ci/code_hash.py`, `ci/test_code_hash.py`, `ci/install_codehash.sh`, `ci/codehash-requirements.txt` (new, from
 MultiCore); `ci/lib.sh` (`tree_key`, `files_key`), `ci/lane.sh` (`differs`), `ci/dispatch.py`; `ci/ephemeral/codehash.sh` (new),
 `ci/ephemeral/vivado_build.sh`, `ci/ephemeral/vivado.sh`; `.github/workflows/matrix.yml` (`hz_publish`), `ephemeral-b.yml` (`report`);
@@ -147,3 +148,4 @@ Local checks on a Mac (Python 3.12, the pins installed by `ci/install_codehash.s
 - **2026-12-05:** built on `ci-codehash` after Alex's decision; proofs 1-3 and h on a Mac.
 - **2026-12-05:** CI run 47523772526 green; the new key built once on Hetzner (WNS +0.033 ns). Waits for Alex's merge; the builder's
   key-code list (§5) before `main`.
+- **2026-12-05:** merged into `integration` (PR #23, Alex); run 47535706668 green (every bench once, the new keys).

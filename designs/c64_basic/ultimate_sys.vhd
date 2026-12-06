@@ -164,6 +164,10 @@ port (
     -- T39: the C64 is in reset (level, any clock): ITU irq_in(7) on its rising
     -- edge, C64_CLOCK_DETECT bit 4
     c64_reset_sense : in  std_logic;
+    -- U33 (MultiCore T195): the board's buttons UI_BUTTON[2:0], debounced (ui_buttons.v in top.v), high = pressed: left, middle = Menu, right = Reset
+    ui_btn          : in  std_logic_vector(2 downto 0) := "000";
+    -- U33 (MultiCore T195): the 1 ms tick (tick_1kHz below) out for ui_buttons.v's debounce in top.v
+    tick_1kHz_o     : out std_logic;
 
     -- HDMI: hot plug detect (pin, not synchronized) and the DDC enable the app
     -- sets around its EDID read (U64_HDMI_REG)
@@ -842,7 +846,10 @@ begin
     -- (software/u64ctrl: EVENT_FREEZE 0x81, EVENT_MENU 0x82, EVENT_RESET 0x83);
     -- uart_dma hands them out here instead of to the app. Menu is held as
     -- ITU button 1 for 200 ms (the app looks for its rising edge), freeze as
-    -- button 2, reset resets the C64 for 200 ms.
+    -- button 0 (bit 5; bit 7 is the right board button, the boot Lock), reset
+    -- resets the C64 for 200 ms. U33 (MultiCore T195): the board buttons (ui_btn)
+    -- join the same paths: left and middle = Menu (button 1, as long as held),
+    -- right = button 2 and the C64 reset for as long as it is held.
     process(clock)
     begin
         if rising_edge(clock) then
@@ -861,9 +868,9 @@ begin
             end if;
         end if;
     end process;
-    buttons(0) <= '0';
-    buttons(1) <= '1' when btn_menu /= 0 else '0';
-    buttons(2) <= '1' when btn_freeze /= 0 else '0';
+    buttons(0) <= '1' when btn_freeze /= 0 else '0';
+    buttons(1) <= '1' when btn_menu /= 0 or ui_btn(0) = '1' or ui_btn(1) = '1' else '0';
+    buttons(2) <= ui_btn(2);
 
     -- ---- decode (io_req.address = CPU address - 0x10000000) ----------------
     process(io_req)
@@ -1474,9 +1481,10 @@ begin
     end process;
 
     dma_req_tgl   <= dma_req_i;
-    c64_reset_n   <= '0' when c64_reset_i = '1' or esp_reset /= 0 else '1';
+    c64_reset_n   <= '0' when c64_reset_i = '1' or esp_reset /= 0 or ui_btn(2) = '1' else '1';
     c64_reset_req <= not c64_reset_n;
     hdmi_ddc_en   <= ddc_en_i;
+    tick_1kHz_o   <= tick_1kHz;
 
     -- drive A, as in ultimate_logic_32 (registers, parameter RAM, 64 K image
     -- at 0x0EE0000, sounds at 0x0EC0000); it stops with the C64 when the app
