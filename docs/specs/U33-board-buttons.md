@@ -66,12 +66,15 @@ Kawari's seven mutants: Alex, 2026-12-06 (relayed by Kawari): mutation testing o
   (`bus_we`, `bus_re`, `bus_addr`, `bus_wdata`, the ports' new names) into registers and decodes the registered copy one clock later,
   so the app CPU's address -> ultimate_sys's region decode -> `trx_io`'s page/offset decode -> `cart_desc` is cut in two. The module's
   body reads the registered copy under the old names, so no access can miss the stage. `ack` comes two clocks after the address
-  instead of one (ultimate_sys waits for `cw_ack`; the pages in the C64's clock always took ~10). Page 6 (`pix_layer`, `c64_text`)
-  gets the registered address and data as new outputs `p6_addr`/`p6_wdata`, since its `p6_we`/`p6_re` are one clock later too
-  (`top.v`'s `px_addr`/`px_wdata` instead of `cw_addr[11:0]`/`cw_wdata`). Cost: 28 FFs, 10 ns per access.
+  instead of one (ultimate_sys waits for `cw_ack`; Gideon's `bus_converter` sends one byte request at a time, holds its address
+  until the ack and takes the read data with it; the pages in the C64's clock always took ~10). Cost: 28 FFs, 10 ns per access.
+- **Page 6 stays on the bus as it comes** (`p6_we`/`p6_re` from `bus_*`, `pix_layer` and `c64_text` on `cw_addr`/`cw_wdata` as
+  before): their `rdata` follows the address every clock, so it is still valid at the later ack. Run 47702536616 (#79, d4319f4) had
+  given page 6 the registered request (`p6_addr`/`p6_wdata` outputs): its lint failed, because the SDK's `rtl_check` does not follow
+  a request that a first-level module hands on from its registers (10 findings, every `trx_pixel` property "has no write in the RTL").
 - **Benches after the fix:** `trx_io` (the ID now reads in 2 clocks, its check says so), `pot`, `cart_unit` (its `sys_rd` reads the data
-  one clock later), `pixlayer` (its `rd8` likewise; `pix_layer` from `p6_addr`/`p6_wdata`), `sampler` (`tb_sm_io`): PASS. yosys on
-  `top.v` + `trx_io.v`: no implicit nets.
+  one clock later), `pixlayer` (its `rd8` likewise), `sampler` (`tb_sm_io`): PASS. yosys on `top.v` + `trx_io.v`: no implicit nets.
+  `rtl_check` (SDK 0.6.2) on `designs/c64_basic`: 41 blocks, 139 properties agree.
 - **Bitstream:** pending (CI, the run after the fix).
 
 ## 5. Open
@@ -86,4 +89,5 @@ Kawari's seven mutants: Alex, 2026-12-06 (relayed by Kawari): mutation testing o
 - **2026-12-06:** Kawari's question (MultiCore issue 265), the gap confirmed here; Alex: Kawari first, then 1:1. Built on
   `u33-board-buttons` from Kawari's K6 and MultiCore's files, bench green.
 - **2026-12-06:** run 47688229193 red, WNS -0.023 ns on an untouched path; post-route `phys_opt` retries in `build.tcl` (run
-  47700671995: no gain, removed again). Alex: fix the path; `trx_io` registers the bus request (run 47702536616).
+  47700671995: no gain, removed again). Alex: fix the path; `trx_io` registers the bus request (run 47702536616: lint red,
+  `rtl_check` does not follow page 6's registered request; page 6 back on the bus).

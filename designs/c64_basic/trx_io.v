@@ -13,7 +13,10 @@
 // the address: the bus request goes into registers first and is decoded the
 // clock after (U33: the app CPU's address came through ultimate_sys's region
 // decode into the page and offset decode here in one clock, 10 LUT levels into
-// cart_desc, run 47688229193).
+// cart_desc, run 47688229193). Page 6's strobes stay on the bus as it comes:
+// pix_layer and c64_text take the bus's address and data (top.v), and their
+// read data follows the address every clock, which bus_converter holds until
+// the ack.
 //
 // Cartridge write-back, minimum hardware: cart_slot's flash responder stops
 // at a program or erase and reports it here; the app applies it to the image
@@ -150,12 +153,10 @@ module trx_io (
     input  wire        sm_rs_tgl,
     input  wire  [7:0] sm_rdata,
 
-    // page 6: pix_layer's registers (its read data one clock after the address); the address and
-    // data are the registered request's
+    // page 6: pix_layer's registers (its read data one clock after the address); strobes of the
+    // bus as it comes (not the registered request), with the bus's address and data in top.v
     output wire        p6_we,
     output wire        p6_re,
-    output wire [11:0] p6_addr,
-    output wire  [7:0] p6_wdata,
     input  wire  [7:0] p6_rdata,
     input  wire        ev_vsync,        // one-clock pulses
     input  wire        ev_flip,
@@ -250,10 +251,8 @@ module trx_io (
     wire        smp  = !win && page == 4'd8;
     reg         smp_busy = 1'b0, q_sm = 1'b0;
     reg   [7:0] sm_q = 8'd0;
-    assign p6_we = we && !win && page == 4'd6;
-    assign p6_re = re && !win && page == 4'd6;
-    assign p6_addr  = off;
-    assign p6_wdata = wdata;
+    assign p6_we = bus_we && !bus_addr[16] && bus_addr[15:12] == 4'd6;
+    assign p6_re = bus_re && !bus_addr[16] && bus_addr[15:12] == 4'd6;
 
     reg  [33:0] evt = 34'd0, evt_q = 34'd0;
     reg  [15:0] wr_count = 16'd0;
