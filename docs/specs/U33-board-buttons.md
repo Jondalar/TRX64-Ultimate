@@ -2,10 +2,12 @@
 
 **Status:** 🔨 built 2026-12-06 on branch `u33-board-buttons` (from `integration` b63f500e): MultiCore's T195 host change 1:1, as Kawari's K6;
 bench `ui_buttons` green here; the first CI run missed timing by 0.023 ns on the app CPU's path into `trx_io`, which now registers
-the bus request (§4); CI run pending. The board test needs a button cable on the header (§5).
+the bus request (§4): bitstream WNS +0.056 ns (run 47710621333); the emulator test's version limit fixed in `ci/lane.sh` (§4), CI run
+pending. The board test needs a button cable on the header (§5).
 **Repo:** TRX64-Ultimate: `designs/c64_basic/{ui_buttons.v,top.v,ultimate_sys.vhd,pins.xdc,build.tcl}`, `designs/c64_basic/sim/tb_ui_buttons.v`,
 `designs/c64_basic/sim/ui_buttons/run.sh`; `ci/sims.txt`, `ci/sims.deps`; the timing fix (§4):
-`designs/c64_basic/trx_io.v`, `top.v`, the `trx_io` instances of the benches `trx_io`, `pot`, `cart_unit`, `pixlayer` and `sampler/sm_io_top.v`.
+`designs/c64_basic/trx_io.v`, `top.v`, the `trx_io` instances of the benches `trx_io`, `pot`, `cart_unit`, `pixlayer` and `sampler/sm_io_top.v`;
+`ci/lane.sh` (the `.cor` version, §4).
 
 ## 1. Origin
 
@@ -75,7 +77,17 @@ Kawari's seven mutants: Alex, 2026-12-06 (relayed by Kawari): mutation testing o
 - **Benches after the fix:** `trx_io` (the ID now reads in 2 clocks, its check says so), `pot`, `cart_unit` (its `sys_rd` reads the data
   one clock later), `pixlayer` (its `rd8` likewise), `sampler` (`tb_sm_io`): PASS. yosys on `top.v` + `trx_io.v`: no implicit nets.
   `rtl_check` (SDK 0.6.2) on `designs/c64_basic`: 41 blocks, 139 properties agree.
-- **Bitstream:** pending (CI, the run after the fix).
+- **Bitstream after the fix:** run 47702536616 (#79, d4319f4, key `c64u-a01d9cafae724f80`): pass 1 `ExtraTimingOpt` placed, WNS
+  +0.034 ns, 28,559 Slice LUTs (87.60 %); red only in the lint (above). Run 47710621333 (#80, 68ae824, key `c64u-4ec93e108cba9bd4`, release
+  `fw-bit-c64u-4ec93e108cba9bd4`): lint green; pass 1 failed placement again, `AltSpreadLogic_high` **WNS +0.056 ns** (kept), 28,529 Slice
+  LUTs (87.51 %); ddr2_test +2.995 ns.
+- **Emulator test, run 47710621333:** red at start, `--handover version: 26 bytes, the field holds 23`. The `.cor`'s version is
+  `<branch>-<sha8>` (`ci/lane.sh` `cor_version`), here `u33-board-buttons-68ae824f`; the core app keeps it in `char core_version[24]`
+  (SDK 0.6.2 `menusim/coreapp/src/ctx.h:48`). Not U33's code: any branch name over 14 characters hit it. `cor_version` now cuts the
+  branch to 14 characters (`u33-board-butt-68ae824f`, 23); a tag's `x.y.z` and `integration`/`main` are unchanged. The pre-release tag
+  keeps the whole branch name (`ci/prerelease.sh`, no limit there); `tools/release_trx64u.sh` compares the `.cor`'s version with
+  `manifest.json`'s, which both come from `cor_version`.
+- **CI after the version fix:** pending.
 
 ## 5. Open
 
@@ -91,3 +103,5 @@ Kawari's seven mutants: Alex, 2026-12-06 (relayed by Kawari): mutation testing o
 - **2026-12-06:** run 47688229193 red, WNS -0.023 ns on an untouched path; post-route `phys_opt` retries in `build.tcl` (run
   47700671995: no gain, removed again). Alex: fix the path; `trx_io` registers the bus request (run 47702536616: lint red,
   `rtl_check` does not follow page 6's registered request; page 6 back on the bus).
+- **2026-12-07:** run 47710621333: lint and bitstream green (WNS +0.056 ns), the emulator test red on the `.cor` version's length
+  (branch name); `ci/lane.sh` cuts the branch to 14 characters.
