@@ -1,9 +1,10 @@
 # U33 — The board's three buttons UI_BUTTON[2:0] work in c64_basic (MultiCore T195)
 
 **Status:** 🔨 built 2026-12-06 on branch `u33-board-buttons` (from `integration` b63f500e): MultiCore's T195 host change 1:1, as Kawari's K6;
-bench `ui_buttons` green here; CI run pending (§4). The board test needs a button cable on the header (§5).
+bench `ui_buttons` green here; the first CI run missed timing by 0.023 ns on an untouched path, `build.tcl` now retries post-route
+`phys_opt` (§4); CI run pending. The board test needs a button cable on the header (§5).
 **Repo:** TRX64-Ultimate: `designs/c64_basic/{ui_buttons.v,top.v,ultimate_sys.vhd,pins.xdc,build.tcl}`, `designs/c64_basic/sim/tb_ui_buttons.v`,
-`designs/c64_basic/sim/ui_buttons/run.sh`; `ci/sims.txt`, `ci/sims.deps`.
+`designs/c64_basic/sim/ui_buttons/run.sh`; `ci/sims.txt`, `ci/sims.deps`, `ci/bitstream.sh`.
 
 ## 1. Origin
 
@@ -52,7 +53,14 @@ Kawari's seven mutants: Alex, 2026-12-06 (relayed by Kawari): mutation testing o
     `buttons` lines, the reset line, the tick), `pins.xdc` (pins, IOSTANDARD, PULLUP). It proves the lines, not the routing.
   - `ci/sims.sh --check-deps ui_buttons` passes (the `ci/sims.deps` line is complete).
 - **Lint** (`ci/lint.sh`, this Mac): every check ok except the two code-hash checks, which need tree-sitter (not on this Mac; CI has it).
-- **Bitstream:** pending (CI).
+- **Bitstream, run 47688229193** (4db2511, key `c64u-6a7fae6c1c3dad1b`): red. Pass 1 `ExtraTimingOpt` failed placement (as since U23),
+  `AltSpreadLogic_high` -0.023 ns (kept), `ExtraNetDelay_high` -0.273 ns; 28,566 Slice LUTs (87.63 %; U30: 28,548). Worst path: the app
+  CPU's `ult/i_cpu/i_dmem/addr_i_reg[8]` -> `tio/cart_desc_reg[336..338]/R` (cpu_mmcm, 10 ns, 10 LUT levels, 79 % route): untouched by
+  U33, placement noise at this density (U30's passes: -0.272 / -0.054 / +0.099).
+- **Fix:** `build.tcl` runs further post-route `phys_opt_design` directives (`AggressiveFanoutOpt`, `AlternateReplication`, `Explore`,
+  `AggressiveExplore`) on the kept pass when it misses by less than 0.2 ns, until timing is met; no retiming directive (they move
+  registers). `ci/bitstream.sh` prints their `=== post-route phys_opt` lines with the passes.
+- **Bitstream:** pending (CI, the run after the fix).
 
 ## 5. Open
 
@@ -65,3 +73,4 @@ Kawari's seven mutants: Alex, 2026-12-06 (relayed by Kawari): mutation testing o
 
 - **2026-12-06:** Kawari's question (MultiCore issue 265), the gap confirmed here; Alex: Kawari first, then 1:1. Built on
   `u33-board-buttons` from Kawari's K6 and MultiCore's files, bench green.
+- **2026-12-06:** run 47688229193 red, WNS -0.023 ns on an untouched path; post-route `phys_opt` retries in `build.tcl`.

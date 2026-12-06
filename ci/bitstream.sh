@@ -66,7 +66,7 @@ else
     grep -m1 -E "^Slack" "$b/timing.rpt" || true
     wns="$({ grep -A2 'WNS(ns)' "$b/timing.rpt" || true; } | sed -n 3p | awk '{print $1}')"
     echo "WNS $n$suffix: ${wns:-none} ns"
-    grep -E "^=== (impl pass|kept:)" "$b/vivado.log" 2>/dev/null || true
+    grep -E "^=== (impl pass|kept:|post-route phys_opt)" "$b/vivado.log" 2>/dev/null || true
     echo "$n$suffix ${wns:-none}" >> "$out/wns.txt"
     # the reports go out whether timing passed or not
     cp "$b/timing.rpt" "$out/$n$suffix.timing.rpt"
