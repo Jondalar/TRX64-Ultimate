@@ -291,19 +291,6 @@ if {$wns < 0} {
   if {$best_dcp eq ""} { error "no implementation pass placed the design" }
   open_checkpoint $best_dcp
   puts "=== kept: $best_dcp (WNS $best ns)"
-  # A small miss left on the kept pass (U33 run 47688229193: -0.023 ns, the app CPU's dmem
-  # address -> trx_io's cart_desc, 10 LUT levels; trx_io registers the request since):
-  # further post-route phys_opt directives on the routed design, a few minutes each, until it
-  # meets timing. No retiming directive: they move registers.
-  if {$best < 0 && $best > -0.2} {
-    foreach pd {AggressiveFanoutOpt AlternateReplication Explore AggressiveExplore} {
-      phys_opt_design -directive $pd
-      set p [get_timing_paths -setup -max_paths 1]
-      set w [expr {[llength $p] == 0 ? 1000.0 : [get_property SLACK $p]}]
-      puts "=== post-route phys_opt ($pd): WNS $w ns"
-      if {$w >= 0} { break }
-    }
-  }
 }
 write_checkpoint -force $bdir/routed.dcp
 write_bitstream -force $bdir/c64_basic.bit
