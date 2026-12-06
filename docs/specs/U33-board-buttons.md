@@ -1,10 +1,11 @@
 # U33 — The board's three buttons UI_BUTTON[2:0] work in c64_basic (MultiCore T195)
 
 **Status:** 🔨 built 2026-12-06 on branch `u33-board-buttons` (from `integration` b63f500e): MultiCore's T195 host change 1:1, as Kawari's K6;
-bench `ui_buttons` green here; the first CI run missed timing by 0.023 ns on an untouched path, `build.tcl` now retries post-route
-`phys_opt` (§4); CI run pending. The board test needs a button cable on the header (§5).
+bench `ui_buttons` green here; the first CI run missed timing by 0.023 ns on the app CPU's path into `trx_io`, which now registers
+the bus request (and `build.tcl` retries post-route `phys_opt`, §4); CI run pending. The board test needs a button cable on the header (§5).
 **Repo:** TRX64-Ultimate: `designs/c64_basic/{ui_buttons.v,top.v,ultimate_sys.vhd,pins.xdc,build.tcl}`, `designs/c64_basic/sim/tb_ui_buttons.v`,
-`designs/c64_basic/sim/ui_buttons/run.sh`; `ci/sims.txt`, `ci/sims.deps`, `ci/bitstream.sh`.
+`designs/c64_basic/sim/ui_buttons/run.sh`; `ci/sims.txt`, `ci/sims.deps`, `ci/bitstream.sh`; the timing fix (§4):
+`designs/c64_basic/trx_io.v`, `top.v`, the `trx_io` instances of the benches `trx_io`, `pot`, `cart_unit`, `pixlayer` and `sampler/sm_io_top.v`.
 
 ## 1. Origin
 
@@ -56,10 +57,20 @@ Kawari's seven mutants: Alex, 2026-12-06 (relayed by Kawari): mutation testing o
 - **Bitstream, run 47688229193** (4db2511, key `c64u-6a7fae6c1c3dad1b`): red. Pass 1 `ExtraTimingOpt` failed placement (as since U23),
   `AltSpreadLogic_high` -0.023 ns (kept), `ExtraNetDelay_high` -0.273 ns; 28,566 Slice LUTs (87.63 %; U30: 28,548). Worst path: the app
   CPU's `ult/i_cpu/i_dmem/addr_i_reg[8]` -> `tio/cart_desc_reg[336..338]/R` (cpu_mmcm, 10 ns, 10 LUT levels, 79 % route): untouched by
-  U33, placement noise at this density (U30's passes: -0.272 / -0.054 / +0.099).
-- **Fix:** `build.tcl` runs further post-route `phys_opt_design` directives (`AggressiveFanoutOpt`, `AlternateReplication`, `Explore`,
+  U33; its placement moved (U30's passes: -0.272 / -0.054 / +0.099).
+- **First fix (run 47700671995):** `build.tcl` runs further post-route `phys_opt_design` directives (`AggressiveFanoutOpt`, `AlternateReplication`, `Explore`,
   `AggressiveExplore`) on the kept pass when it misses by less than 0.2 ns, until timing is met; no retiming directive (they move
   registers). `ci/bitstream.sh` prints their `=== post-route phys_opt` lines with the passes.
+- **Design fix (Alex, 2026-12-06: the path, not the density; other cores route at 90 %):** `trx_io` takes the bus request
+  (`bus_we`, `bus_re`, `bus_addr`, `bus_wdata`, the ports' new names) into registers and decodes the registered copy one clock later,
+  so the app CPU's address -> ultimate_sys's region decode -> `trx_io`'s page/offset decode -> `cart_desc` is cut in two. The module's
+  body reads the registered copy under the old names, so no access can miss the stage. `ack` comes two clocks after the address
+  instead of one (ultimate_sys waits for `cw_ack`; the pages in the C64's clock always took ~10). Page 6 (`pix_layer`, `c64_text`)
+  gets the registered address and data as new outputs `p6_addr`/`p6_wdata`, since its `p6_we`/`p6_re` are one clock later too
+  (`top.v`'s `px_addr`/`px_wdata` instead of `cw_addr[11:0]`/`cw_wdata`). Cost: 28 FFs, 10 ns per access.
+- **Benches after the fix:** `trx_io` (the ID now reads in 2 clocks, its check says so), `pot`, `cart_unit` (its `sys_rd` reads the data
+  one clock later), `pixlayer` (its `rd8` likewise; `pix_layer` from `p6_addr`/`p6_wdata`), `sampler` (`tb_sm_io`): PASS. yosys on
+  `top.v` + `trx_io.v`: no implicit nets.
 - **Bitstream:** pending (CI, the run after the fix).
 
 ## 5. Open
@@ -73,4 +84,5 @@ Kawari's seven mutants: Alex, 2026-12-06 (relayed by Kawari): mutation testing o
 
 - **2026-12-06:** Kawari's question (MultiCore issue 265), the gap confirmed here; Alex: Kawari first, then 1:1. Built on
   `u33-board-buttons` from Kawari's K6 and MultiCore's files, bench green.
-- **2026-12-06:** run 47688229193 red, WNS -0.023 ns on an untouched path; post-route `phys_opt` retries in `build.tcl`.
+- **2026-12-06:** run 47688229193 red, WNS -0.023 ns on an untouched path; post-route `phys_opt` retries in `build.tcl` (run
+  47700671995). Alex: fix the path; `trx_io` registers the bus request.

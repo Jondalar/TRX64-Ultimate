@@ -291,10 +291,10 @@ if {$wns < 0} {
   if {$best_dcp eq ""} { error "no implementation pass placed the design" }
   open_checkpoint $best_dcp
   puts "=== kept: $best_dcp (WNS $best ns)"
-  # A small miss left on the kept pass is placement noise on a path the change did not touch
-  # (U33 run 47688229193: -0.023 ns, the app CPU's dmem address -> trx_io's cart_desc, 10 LUT
-  # levels, at 87.6 % LUTs): further post-route phys_opt directives on the routed design, a few
-  # minutes each, until it meets timing. No retiming directive: they move registers.
+  # A small miss left on the kept pass (U33 run 47688229193: -0.023 ns, the app CPU's dmem
+  # address -> trx_io's cart_desc, 10 LUT levels; trx_io registers the request since):
+  # further post-route phys_opt directives on the routed design, a few minutes each, until it
+  # meets timing. No retiming directive: they move registers.
   if {$best < 0 && $best > -0.2} {
     foreach pd {AggressiveFanoutOpt AlternateReplication Explore AggressiveExplore} {
       phys_opt_design -directive $pd

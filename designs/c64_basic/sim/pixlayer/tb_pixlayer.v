@@ -109,13 +109,13 @@ module tb;
 
     // ---- the app's IO block -------------------------------------------------------
     reg         s_we = 0, s_re = 0; reg [16:0] s_addr = 0; reg [7:0] s_wdata = 0;
-    wire [7:0]  s_rdata, p6_rdata; wire irq, p6_we, p6_re, ev_vsync, ev_flip;
-    trx_io tio (.clk(cpu_clk), .we(s_we), .re(s_re), .addr(s_addr), .wdata(s_wdata), .rdata(s_rdata), .irq(irq),
+    wire [7:0]  s_rdata, p6_rdata, p6_wdata; wire [11:0] p6_addr; wire irq, p6_we, p6_re, ev_vsync, ev_flip;
+    trx_io tio (.clk(cpu_clk), .bus_we(s_we), .bus_re(s_re), .bus_addr(s_addr), .bus_wdata(s_wdata), .rdata(s_rdata), .irq(irq),
         .ack(), .rq_tgl(), .rq_addr(), .rq_we(), .rq_wdata(), .rs_tgl(1'b0), .rs_rdata(8'd0),
         .stop_tgl(1'b0), .cap_tgl(1'b0), .eng_tgl(1'b0), .gap_tgl(1'b0),
         .fl_enable(), .fl_magic1(), .fl_magic2(), .fl_mask(), .fl_id(), .evt_tgl(1'b0), .evt_word(32'd0),
         .fl_ack_tgl(), .inval_tgl(), .ee_tgl(1'b0), .ee_addr(), .ee_we(), .ee_wdata(), .ee_rdata(8'd0),
-        .p6_we(p6_we), .p6_re(p6_re), .p6_rdata(p6_rdata), .ev_vsync(ev_vsync), .ev_flip(ev_flip), .build(32'd0), .ddr_cal(64'd0));
+        .p6_we(p6_we), .p6_re(p6_re), .p6_addr(p6_addr), .p6_wdata(p6_wdata), .p6_rdata(p6_rdata), .ev_vsync(ev_vsync), .ev_flip(ev_flip), .build(32'd0), .ddr_cal(64'd0));
 
     // ---- picture below and VIC ----------------------------------------------------
     reg [11:0] h = 0; reg [10:0] vv = 0;
@@ -141,7 +141,7 @@ module tb;
     wire [15:0] tv_fg; wire tv_on; wire [8:0] tv_ga;
 
     wire [23:0] o_rgb; wire o_de, o_hs, o_vs; wire [11:0] o_cx; wire [10:0] o_cy;
-    pix_layer dut (.clk_sys(cpu_clk), .we(p6_we), .re(p6_re), .addr(s_addr[11:0]), .wdata(s_wdata),
+    pix_layer dut (.clk_sys(cpu_clk), .we(p6_we), .re(p6_re), .addr(p6_addr), .wdata(p6_wdata),
         .rdata(p6_rdata), .ev_vsync(ev_vsync), .ev_flip(ev_flip),
         .ui_clk(ui_clk), .ui_rst(ui_rst), .v_addr(v_addr), .v_cmd(v_cmd), .v_en(v_en), .v_rdy(v_rdy),
         .v_wdf_data(v_wdf_data), .v_wdf_mask(v_wdf_mask), .v_wdf_wren(v_wdf_wren),
@@ -364,7 +364,7 @@ module tb;
         begin @(negedge cpu_clk); s_addr = a; s_wdata = d; s_we = 1; @(negedge cpu_clk); s_we = 0; end
     endtask
     task rd8(input [16:0] a, output [7:0] d);
-        begin @(negedge cpu_clk); s_addr = a; s_re = 1; @(negedge cpu_clk); s_re = 0; d = s_rdata; end
+        begin @(negedge cpu_clk); s_addr = a; s_re = 1; @(negedge cpu_clk); s_re = 0; @(negedge cpu_clk); d = s_rdata; end  // two clocks (U33)
     endtask
     task wr32(input [16:0] a, input [31:0] d);
         begin wr8(a, d[7:0]); wr8(a + 1, d[15:8]); wr8(a + 2, d[23:16]); wr8(a + 3, d[31:24]); end

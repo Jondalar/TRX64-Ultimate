@@ -2,7 +2,8 @@
 // The app's side of our IO block (iverilog, run.sh): trx_io.v in the app's
 // 100 MHz clock with trx_sys.v in the C64's 31.5 MHz clock, as top.v joins
 // them, driven as ultimate_sys drives it (one byte access at a time, the
-// next after the ack). Checks: page 0 below 0x100 answers in one clock, the
+// next after the ack). Checks: page 0 below 0x100 answers in two clocks (the request
+// is registered first, U33), the
 // pages in the C64 clock over the handshake; 32-bit registers commit on byte
 // 3 and latch on byte 0; SB_DATA reads the state bus word and increments
 // SB_ADDR; the stop and capture toggles set IRQ_CAUSE b0/b3 and the line.
@@ -26,7 +27,7 @@ module tb_trx_io;
     reg  [33:0] evt_word = 34'd0;
 
     trx_io tio (
-        .clk(cpu_clk), .we(we), .re(re), .addr(addr), .wdata(wdata), .rdata(rdata), .ack(ack), .irq(irq),
+        .clk(cpu_clk), .bus_we(we), .bus_re(re), .bus_addr(addr), .bus_wdata(wdata), .rdata(rdata), .ack(ack), .irq(irq),
         .rq_tgl(rq_tgl), .rq_addr(rq_addr), .rq_we(rq_we), .rq_wdata(rq_wdata),
         .rs_tgl(rs_tgl), .rs_rdata(rs_rdata), .stop_tgl(stop_tgl), .cap_tgl(cap_tgl), .eng_tgl(1'b0), .gap_tgl(1'b0),
         .fl_enable(), .fl_magic1(), .fl_magic2(), .fl_mask(), .fl_id(),
@@ -137,7 +138,7 @@ module tb_trx_io;
         #200;
         rd32(17'h00000, v);
         $display("ID %08X (%0d clocks for its last byte)", v, clocks);
-        check(v == 32'h32585254 && clocks == 1, "ID, one clock");
+        check(v == 32'h32585254 && clocks == 2, "ID, two clocks");
         access(0, 17'h00004, 0, q);
         check(q == 8'hFF, "CAPS");
         access(0, 17'h00005, 0, q);
@@ -147,7 +148,7 @@ module tb_trx_io;
         check(v == 32'h6A1B2C3D, "BUILD: the USR_ACCESS stamp");
         rd32(17'h00020, v); rd32(17'h00024, w);
         $display("DDR_CAL %08X %08X", w, v);
-        check(v == 32'hC0FFEE45 && w == 32'hCAFE0123 && clocks == 1, "DDR_CAL0/1: the calibration result words, one clock");
+        check(v == 32'hC0FFEE45 && w == 32'hCAFE0123 && clocks == 2, "DDR_CAL0/1: the calibration result words, two clocks");
         rd32(17'h00100, v);
         $display("GATE_CTRL %08X (%0d clocks for its last byte)", v, clocks);
         check(v == 32'h00000300 && gate_frz == 0, "GATE_CTRL reset value");

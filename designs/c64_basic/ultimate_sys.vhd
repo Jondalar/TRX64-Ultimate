@@ -246,8 +246,9 @@ port (
     bl_irq          : in  std_logic;
     -- our IO block 0x101A0000-0x101AFFFF and the EEPROM window
     -- 0x1004C000-0x1004CFFF (cw_addr b16 = 1), trx_io.v: read data with
-    -- cw_ack (one clock after the address, later for the pages in the C64's
-    -- clock); cw_irq is ITU high interrupt 2
+    -- cw_ack (two clocks after the address: trx_io takes the request into
+    -- registers first, U33; later for the pages in the C64's clock); cw_irq is
+    -- ITU high interrupt 2
     cw_we           : out std_logic;
     cw_re           : out std_logic;
     cw_addr         : out std_logic_vector(16 downto 0);

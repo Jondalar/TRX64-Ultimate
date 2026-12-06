@@ -540,6 +540,8 @@ module top #(
     wire [343:0] cart_desc;                     // the cartridge's descriptor (trx_io page 4)
     wire [33:0] cart_evt_word;
     wire        px_we, px_re, px_ev_vsync, px_ev_flip;  // trx_io page 6: pix_layer, c64_text
+    wire [11:0] px_addr;                                // trx_io's registered request (U33)
+    wire [7:0]  px_wdata;
     wire [7:0]  px_rdata, pxl_rdata, tx_rdata;
     assign px_rdata = pxl_rdata | tx_rdata;
     wire        ulpi_clk, ulpi_nxt, ulpi_dir, ulpi_stp, ulpi_data_t, ulpi_reset_req, hub_reset_n;
@@ -828,7 +830,7 @@ module top #(
     // goes into the C64 clock as it is: the app writes it before the cartridge
     // starts and leaves it alone while it runs.
     trx_io tio (
-        .clk(cpu_clk), .we(cw_we), .re(cw_re), .addr(cw_addr), .wdata(cw_wdata), .rdata(cw_rdata),
+        .clk(cpu_clk), .bus_we(cw_we), .bus_re(cw_re), .bus_addr(cw_addr), .bus_wdata(cw_wdata), .rdata(cw_rdata),
         .ack(cw_ack), .irq(cw_irq),
         .rq_tgl(trx_rq_tgl), .rq_addr(trx_rq_addr), .rq_we(trx_rq_we), .rq_wdata(trx_rq_wdata),
         .rs_tgl(trx_rs_tgl), .rs_rdata(trx_rs_rdata), .stop_tgl(stop_tgl), .cap_tgl(cap_tgl),
@@ -837,7 +839,7 @@ module top #(
         .fl_mask(cart_fl_mask), .fl_id(cart_fl_id), .cart_desc(cart_desc), .evt_tgl(cart_evt_tgl), .evt_word(cart_evt_word),
         .fl_ack_tgl(cart_fl_ack_tgl), .inval_tgl(cart_inval_tgl), .rom_sel(cart_rom_sel), .ee_tgl(cart_ee_tgl),
         .ee_addr(cart_ee_addr), .ee_we(cart_ee_we), .ee_wdata(cart_ee_wdata), .ee_rdata(cart_ee_rdata),
-        .p6_we(px_we), .p6_re(px_re), .p6_rdata(px_rdata), .ev_vsync(px_ev_vsync), .ev_flip(px_ev_flip),
+        .p6_we(px_we), .p6_re(px_re), .p6_addr(px_addr), .p6_wdata(px_wdata), .p6_rdata(px_rdata), .ev_vsync(px_ev_vsync), .ev_flip(px_ev_flip),
         .build(usr_access), .ddr_cal(ddr_cal),
         .caps3({6'd0, 1'b1, sid_resid8}), .rs8_cfg(sid_rs8),   // b1: the lens unit's look covers the I/O page (U13)
         .pot_pins(pot_pins_r), .pot_mode(pot_mode), .pot_x1(pot_x1), .pot_y1(pot_y1),
@@ -1637,7 +1639,7 @@ module top #(
     wire [11:0] p_cx;
     wire [10:0] p_cy;
     pix_layer pxl (
-        .clk_sys(cpu_clk), .we(px_we), .re(px_re), .addr(cw_addr[11:0]), .wdata(cw_wdata),
+        .clk_sys(cpu_clk), .we(px_we), .re(px_re), .addr(px_addr), .wdata(px_wdata),
         .rdata(pxl_rdata), .ev_vsync(px_ev_vsync), .ev_flip(px_ev_flip),
         .ui_clk(ui_clk), .ui_rst(ui_rst || !ddr_calib), .v_addr(v_addr), .v_cmd(v_cmd), .v_en(v_en),
         .v_rdy(v_rdy), .v_wdf_data(v_wdf_data), .v_wdf_mask(v_wdf_mask), .v_wdf_wren(v_wdf_wren),
@@ -1652,7 +1654,7 @@ module top #(
     // the freeze menu's C64 text on top: the still the app drew on the pixel
     // layer stays below it (trx_io page 6 from 0x0C0); its area and steps are the scale's (hm_geom)
     c64_text txt (
-        .clk_sys(cpu_clk), .we(px_we), .re(px_re), .addr(cw_addr[11:0]), .wdata(cw_wdata),
+        .clk_sys(cpu_clk), .we(px_we), .re(px_re), .addr(px_addr), .wdata(px_wdata),
         .rdata(tx_rdata),
         .cclk(sys_clk), .halted(c64_halted), .vic_view(tx_view),
         .pal_clk(cpu_clk), .pal_we(pal_we), .pal_addr(pal_addr), .pal_wdata(pal_wdata),
