@@ -137,6 +137,9 @@ op	u64.set_palette	name:path:0:0:519:
 op	u64.power_off
 op	u64.power_cycle
 op	machine.power_off
+op	c64.pad_mode	value:int:0:1:0:
+op	c64.pad_port	value:int:0:1:0:
+op	c64.pad_pace
 op	tw.step	value:int:-100000:100000:0:
 op	tw.seconds	value:int:-100000:100000:0:
 op	tw.live

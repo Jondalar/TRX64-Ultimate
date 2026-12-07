@@ -128,7 +128,7 @@ module tb_slot_top (
     wire  [7:0] s_d_i;
     wire        c_game, c_exrom, c_rst_i;
 
-    c64_core c64 (
+    c64_core c64 ( .pad_cfg(28'd0),
         .dbg_req(1'b1),            // T29: the outside port is wanted in every clock here
         .vmode(2'd0),                   // T40: PAL
         .clk(clk), .gclk(gclk), .gate_ce(gate_ce), .rst(rst), .halt_req(halt_req), .halted(halted),

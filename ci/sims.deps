@@ -38,6 +38,7 @@
 
 trx_io: designs/c64_basic/sim/trx_io designs/c64_basic/trx_io.v designs/c64_basic/trx_sys.v
 pot: designs/c64_basic/sim/pot designs/c64_basic/trx_io.v cores/trx_sid/rtl/trx_sid.v cores/trx_sid/rtl/pot_port.v
+protopad: designs/c64_basic/sim/protopad cores/icepi/c64_protopad.v
 cart_unit: designs/c64_basic/sim/cart_unit designs/c64_basic/cart_slot.v designs/c64_basic/cart_fill.v designs/c64_basic/trx_io.v
   tools/gen_cart_descriptors.py tools/cart_descriptors
   cores/icepi/c64_cartridge.v cores/icepi/c64_flash_amd.v cores/icepi/c64_eeprom_93c86.v cores/icepi/c64_action_replay
