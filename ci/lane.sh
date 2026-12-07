@@ -38,11 +38,13 @@ entry() {   # the one entry of ci/keys.sh (an assignment in the caller: a failur
   [[ "$e" =~ ^c64u-[0-9a-f]{16}$ ]] || die "ci/keys.sh printed '$e', not one entry c64u-<key>"
   printf '%s\n' "$e"
 }
-# the version the .cor carries: a v<x.y.z> tag's x.y.z, else <branch>-<sha8> (as the Gitea stage cor names it)
+# the version the .cor carries: a v<x.y.z> tag's x.y.z, else <branch>-<sha8> with the branch cut to 14 characters: the core app keeps the
+# version in char core_version[24] (SDK menusim/coreapp/src/ctx.h), and ue2emu's --handover refuses more than 23 bytes (U33: run 47710621333,
+# u33-board-buttons-68ae824f is 26)
 cor_version() {
-  local ref; ref="${CI_BRANCH:-${GITHUB_REF_NAME:-}}"
+  local ref s; ref="${CI_BRANCH:-${GITHUB_REF_NAME:-}}"
   if [ "${CI_REF_TYPE:-${GITHUB_REF_TYPE:-}}" = tag ] && [[ "$ref" =~ ^v([0-9]+\.[0-9]+\.[0-9]+)$ ]]; then echo "${BASH_REMATCH[1]}"
-  else echo "$(branch_slug)-$(git -C "$ROOT" rev-parse --short=8 HEAD)"; fi
+  else s="$(branch_slug)"; echo "${s:0:14}-$(git -C "$ROOT" rev-parse --short=8 HEAD)"; fi
 }
 
 case "$lane" in

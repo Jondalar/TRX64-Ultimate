@@ -9,8 +9,14 @@
 // the app's clock; pages 1, 2, 3, 5 and 7 and
 // page 0 from 0x100 live in the C64's clock (trx_sys.v, which has their map):
 // their byte accesses go there over a toggle handshake and ack when the
-// answer is back (some 10 clocks of this one), the others ack one clock after
-// the address.
+// answer is back (some 10 clocks of this one), the others ack two clocks after
+// the address: the bus request goes into registers first and is decoded the
+// clock after (U33: the app CPU's address came through ultimate_sys's region
+// decode into the page and offset decode here in one clock, 10 LUT levels into
+// cart_desc, run 47688229193). Page 6's strobes stay on the bus as it comes:
+// pix_layer and c64_text take the bus's address and data (top.v), and their
+// read data follows the address every clock, which bus_converter holds until
+// the ack.
 //
 // Cartridge write-back, minimum hardware: cart_slot's flash responder stops
 // at a program or erase and reports it here; the app applies it to the image
@@ -118,10 +124,10 @@
 // we have no drive B). irq_in(4) is the UCI's (T28, uci_unit.vhd).
 module trx_io (
     input  wire        clk,
-    input  wire        we,
-    input  wire        re,
-    input  wire [16:0] addr,            // b16: the EEPROM window, else 0x101A0000 + addr
-    input  wire  [7:0] wdata,
+    input  wire        bus_we,          // one-clock pulses
+    input  wire        bus_re,
+    input  wire [16:0] bus_addr,        // b16: the EEPROM window, else 0x101A0000 + addr
+    input  wire  [7:0] bus_wdata,
     output wire  [7:0] rdata,
     output reg         ack = 1'b0,      // rdata valid / write done
     output wire        irq,
@@ -147,7 +153,8 @@ module trx_io (
     input  wire        sm_rs_tgl,
     input  wire  [7:0] sm_rdata,
 
-    // page 6: pix_layer's registers (its read data one clock after the address)
+    // page 6: pix_layer's registers (its read data one clock after the address); strobes of the
+    // bus as it comes (not the registered request), with the bus's address and data in top.v
     output wire        p6_we,
     output wire        p6_re,
     input  wire  [7:0] p6_rdata,
@@ -223,6 +230,16 @@ module trx_io (
     (* ASYNC_REG = "TRUE" *) reg [2:0] sm_s = 3'b000;
     always @(posedge clk) sm_s <= {sm_s[1:0], sm_rs_tgl};
     wire sm_ev = sm_s[2] != sm_s[1];
+    // the bus request, one clock later; everything below decodes these
+    reg         we = 1'b0, re = 1'b0;
+    reg  [16:0] addr = 17'd0;
+    reg   [7:0] wdata = 8'd0;
+    always @(posedge clk) begin
+        we    <= bus_we;
+        re    <= bus_re;
+        addr  <= bus_addr;
+        wdata <= bus_wdata;
+    end
     wire        win  = addr[16];
     wire  [3:0] page = addr[15:12];
     wire [11:0] off  = addr[11:0];
@@ -234,8 +251,8 @@ module trx_io (
     wire        smp  = !win && page == 4'd8;
     reg         smp_busy = 1'b0, q_sm = 1'b0;
     reg   [7:0] sm_q = 8'd0;
-    assign p6_we = we && !win && page == 4'd6;
-    assign p6_re = re && !win && page == 4'd6;
+    assign p6_we = bus_we && !bus_addr[16] && bus_addr[15:12] == 4'd6;
+    assign p6_re = bus_re && !bus_addr[16] && bus_addr[15:12] == 4'd6;
 
     reg  [33:0] evt = 34'd0, evt_q = 34'd0;
     reg  [15:0] wr_count = 16'd0;
@@ -259,7 +276,7 @@ module trx_io (
         if (w0 && off == 12'h014)
             cause <= (cause & ~wdata) | ev;
 
-        // ack: one clock after the address here, when trx_sys answers there
+        // ack: one clock after the registered request here, when trx_sys answers there
         ack <= 1'b0;
         if ((re || we) && far) begin
             rq_addr  <= addr[15:0];

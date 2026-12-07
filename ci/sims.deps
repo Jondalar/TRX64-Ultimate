@@ -51,6 +51,8 @@ app_i2c: ci/sim_iv.sh designs/c64_basic/sim/tb_app_i2c.v designs/c64_basic/app_i
 bling: ci/sim_iv.sh designs/c64_basic/sim/tb_bling.v designs/c64_basic/bling_keyboard.v
 bling_io: ci/sim_iv.sh designs/c64_basic/sim/tb_bling_io.v designs/c64_basic/bling_io.v designs/c64_basic/bling_keyboard.v
 case_leds: ci/sim_iv.sh designs/c64_basic/sim/tb_case_leds.v designs/c64_basic/case_leds.v
+ui_buttons: ci/sim_iv.sh designs/c64_basic/sim/ui_buttons designs/c64_basic/sim/tb_ui_buttons.v designs/c64_basic/ui_buttons.v
+  designs/c64_basic/top.v designs/c64_basic/ultimate_sys.vhd designs/c64_basic/pins.xdc
 mig_arb: ci/sim_iv.sh designs/c64_basic/sim/tb_mig_arb.v @mig
 reu_map: ci/sim_iv.sh designs/c64_basic/sim/tb_reu_map.v designs/c64_basic/reu_ddr_map.v @mig
 udp_audio: ci/sim_iv.sh designs/c64_basic/sim/tb_udp_audio.v designs/c64_basic/udp_stream.v designs/c64_basic/udp_audio.v designs/c64_basic/stream_mux.v

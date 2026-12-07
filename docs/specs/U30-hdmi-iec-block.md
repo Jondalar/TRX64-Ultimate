@@ -1,8 +1,8 @@
 # U30 — HDMI audio: the IEC 60958 channel-status block is 192 frames
 
 **Status:** 🔨 built 2026-12-04 on branch `hdmi-iec-block` (from `integration` f9ea10a4): the fix in both copies of `packet_picker.sv`, a
-bench with a negative control; CI run 47290488311 green (bitstream WNS +0.099 ns, §4). Merged into `integration` 2026-12-04 (PR #18, Alex). The sound on
-Alex's screens is open (§4).
+bench with a negative control; CI run 47290488311 green (bitstream WNS +0.099 ns, §4). Merged into `integration` 2026-12-04 (PR #18, Alex), on `main` c82cc631
+(PR #22); MultiCore's pin `fw-main-c82cc631` (2026-12-06). The sound on Alex's screens is open (§4).
 **Repo:** TRX64-Ultimate: `designs/c64_basic/hdmi_enc/packet_picker.sv` (the encoder c64_basic builds), `packet_picker.diff`,
 `cores/icepi/hdmi/packet_picker.sv`; `designs/c64_basic/sim/hdmi_iec/`; `ci/sims.txt`, `ci/sims.deps`.
 
@@ -53,10 +53,11 @@ own changes. Its hunk offsets moved by two lines.
 - **Open:**
   - The sound on Alex's screens with the new `trx64u.cor` (no regression on the lenient sinks).
   - The strict sink is proven only on MultiCore's cores.
-  - The fix reaches the MultiCore package only with a new trx64u pin.
+  - The fix reaches the MultiCore package with the pin `fw-main-c82cc631` (their PR #263, Alex merges).
 
 ## 5. History
 
 - **2026-12-04:** built on `hdmi-iec-block` after MultiCore's notice (T275/T283), bench and negative control green.
 - **2026-12-04:** run 47290488311 green, WNS +0.099 ns. Waits for Alex's merge and the sound on Alex's screens.
 - **2026-12-04:** merged into `integration` (PR #18, Alex).
+- **2026-12-06:** on `main` c82cc631 (PR #22, Alex); MultiCore's pin `fw-main-c82cc631` (their PR #263).
