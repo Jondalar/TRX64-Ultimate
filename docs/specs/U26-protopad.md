@@ -1,7 +1,7 @@
 # U26 — The USB pad as a Protopad (optional, beside the 1351 mouse)
 
 **Status:** BUILT 2026-11-30 (P1-P3, P5); rebased onto `integration` 2026-12-07 (branch `u26-protopad2`, after U29 and U33: the registers
-moved to 0x054-0x058), CI run 47900817068 green; P4 board test open (Alex). Spec 2026-11-29; Q1 answered from Steel Ranger 2's code, Q2-Q5
+moved to 0x054-0x058), CI run 47900817068 green; on `integration` (PR #25), its tier 2 benches green in run 47926598823; P4 board test open (Alex). Spec 2026-11-29; Q1 answered from Steel Ranger 2's code, Q2-Q5
 decided (D1-D4); no question open (§6). There is no Protopad (Alex 2026-11-29: only the design); games support it (Steel Ranger 2,
 §2.1), so the guide and their code are the reference.
 **Repo:** TRX64-Ultimate (RTL: `designs/c64_basic`, `cores/icepi`; trx64u: `base/menu.toml`, the TOML A, our library). MultiCore: no change
@@ -222,3 +222,5 @@ One instance per port in `c64_top.v` (`c64_protopad_1`: word [11:0], `drive` = C
   - CI: run 47900817068 (#83, 20db528) green: c64_basic WNS 0.000 ns (all constraints met), emulator test version
     `u26-protopad2-20db528f`, 206 ops, 0 missing from the app, 0 not in the golden. Public tree run 47900865843 ended in GitHub's
     startup_failure ("An unexpected error has occurred") during the Actions outage, again on its re-run; the next push runs it anew.
+  - Merged by Alex (PR #25, 21:03). The `integration` run after it (47918405229, tier 2 on one runner) was cancelled on Alex's word;
+    the next one, after U34's merge, ran tier 2 spread over runners: run 47926598823 green, the nine `c64_core` benches among them.

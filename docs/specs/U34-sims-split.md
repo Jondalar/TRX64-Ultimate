@@ -1,7 +1,7 @@
 # U34 — The benches beside Vivado, spread over runners
 
-**Status:** 🔨 built 2026-12-07 on branch `u34-sims-split` (from `integration` after PR #25). The split itself runs first on a run with
-benches (`integration` after the merge, or `[sims]`); branch run 47924625966 green (dispatcher, workflow, `bits` without waiting; PR #26).
+**Status:** ✅ done 2026-12-07: on `integration` (PR #26); run 47926598823 green in 41 min, the benches spread over 12 runners beside
+the bitstream (§4). Kawari took it as K7 (Kawari main d91be34): a change here goes to Kawari too.
 **Repo:** TRX64-Ultimate: `.github/workflows/matrix.yml` (jobs `dispatch`, `sims`, `bits`), `ci/dispatch.py`, `ci/sims.sh` (`--shards`);
 comments in `ci/select.sh`, `.github/workflows/pipeline.yml`, `docs/specs/U20-github-home.md`.
 
@@ -47,3 +47,7 @@ Alex, 2026-12-07: the long benches run on every merge and before Vivado; a run t
   dauert STUNDEN so .. No Go !" Options a (beside Vivado, spread over runners) and b (benches on `integration` only with `[sims]`);
   Alex: a. Built on `u34-sims-split`; branch run 47924625966 green (sims skipped, no `[sims]`), PR #26. `integration` run 47918405229
   (tier 2 on one runner, after PR #25) cancelled on Alex's word; the first split run after the merge runs U26's benches.
+- **2026-12-07:** merged (PR #26, 21:46). `integration` run 47926598823, the first with the split: green in 41 min (21:46-22:27). The
+  bitstream (key released, no Vivado), the core and the emulator test were done at 21:53. Benches: the three groups 5-9 min, `pixlayer`
+  17, `ring_core` 11, `slot` 33, `turbo` 40; `scaler`, `still60`, `text_geom`, `ddr2_test`, `ddr2_traffic` cached PASS (the old
+  single-runner cache entry restored, §2). Kawari took U34 as K7 (d91be34, its own `ci/sims.sh` from MultiCore with the `--shards` block).
