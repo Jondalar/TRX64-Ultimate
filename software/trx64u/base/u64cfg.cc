@@ -1473,7 +1473,7 @@ int op_power_cycle(CoreCtx *, const OpArgs &, OpOut &o)
 // ---- U26: the USB pad as a Protopad (docs/specs/U26-protopad.md) ---------------------------------------------------------------------------------------
 // The base's pad service writes the pad's 12 buttons into trx_pad.port1 / port2 (menu.toml [pad] regs). This keeps trx_pad.mode: the Protopad bit only
 // on the port the pad feeds (a game that probes the other port for a Protopad finds none there; a real joystick in it stays a joystick), and
-// pot_off1 while a USB mouse is plugged (D3: the 1351 is the driver's port-1 output, mouse_board.cc, and has POTX/POTY of port 1). mode is read back
+// pot_off1 while a USB mouse is plugged (D3: the mouse is a 1351 on port 1, desc.toml [mouse]: the base writes pot.pot_x1 / pot_y1 / pot_mode, U29). mode is read back
 // and written when it differs, so a fresh bitstream (all zero) gets it again at the next pace.
 static int g_pad_port = 1;          // 0 port 1, 1 port 2: "USB Controller Port" (default Port 2)
 static int g_pad_proto = 0;         // "USB Controller Mode": 0 Joystick, 1 Protopad

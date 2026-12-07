@@ -1,6 +1,7 @@
 # U26 — The USB pad as a Protopad (optional, beside the 1351 mouse)
 
-**Status:** BUILT 2026-11-30 (P1-P3, P5); P4 board test open (Alex). Spec 2026-11-29; Q1 answered from Steel Ranger 2's code, Q2-Q5
+**Status:** BUILT 2026-11-30 (P1-P3, P5); rebased onto `integration` 2026-12-07 (branch `u26-protopad2`, after U29 and U33: the registers
+moved to 0x054-0x058), CI run pending; P4 board test open (Alex). Spec 2026-11-29; Q1 answered from Steel Ranger 2's code, Q2-Q5
 decided (D1-D4); no question open (§6). There is no Protopad (Alex 2026-11-29: only the design); games support it (Steel Ranger 2,
 §2.1), so the guide and their code are the reference.
 **Repo:** TRX64-Ultimate (RTL: `designs/c64_basic`, `cores/icepi`; trx64u: `base/menu.toml`, the TOML A, our library). MultiCore: no change
@@ -94,10 +95,10 @@ Read with C64RE (scratch project `sr2`, finding "Steel Ranger 2 EF file 0 reads 
   - names: `A, B, X, Y, L, R, Select, Start, Up, Down, Left, Right` (bit n = button n)
   - default: `face_right, face_bottom, face_top, face_left, l, r, select, start, up, down, left, right` (the SNES positions the Protopad copies)
   - `regs = ["trx_pad.port1", "trx_pad.port2"]`, resolved by descrec.py through `toml_a = "../gateware/c64_basic.toml"` at the file's top.
-- TOML A block `trx_pad`, 0x101A0050, size 5, owner core: trx_io.v page 0 (byte registers on the app clock). trx_sys.v was not taken: its
+- TOML A block `trx_pad`, 0x101A0054, size 5, owner core: trx_io.v page 0 (byte registers on the app clock; 0x050-0x053 are U29's `pot`). trx_sys.v was not taken: its
   32-bit registers commit only on byte 3, and the base writes the word as two bytes.
-  - `port1` (0x050-0x051), `port2` (0x052-0x053): the word, 1 = pressed.
-  - `mode` (0x054): b0 port 1 is a Protopad, b1 port 2 (0 = joystick); b2 port 1's POT pulls off, b3 port 2's (D3).
+  - `port1` (0x054-0x055), `port2` (0x056-0x057): the word, 1 = pressed.
+  - `mode` (0x058): b0 port 1 is a Protopad, b1 port 2 (0 = joystick); b2 port 1's POT pulls off, b3 port 2's (D3).
   - `ident.caps3` b2 = 1: the bitstream has trx_pad. Our library writes nothing without it.
 - `trx_io.v` hands `pad_cfg[27:0] = {mode, port2, port1}` to `top.v` → `c64_core.v` (`pad_cfg`) → `c64_top.v` (`ext_pad_cfg`).
   rtl_check covers the block.
@@ -122,6 +123,9 @@ One instance per port in `c64_top.v` (`c64_protopad_1`: word [11:0], `drive` = C
   reacts the same way: it pulls only bits 0-2, which the CIA already drives low, and the next column ($FE ...) raises Keep and ends it.
 - **POT:** the POT pulls go into `c64_keyboard.v` on their own inputs (`pot_a`, `pot_b`), ORed with joystick bits 5/6 under the same
   PA6/PA7 select. They do not go through `joy` bit 5, which also presses SPACE (C64_FLAGS bit 8, joy_button_space).
+  - Since U29, `c64_keyboard.v`'s `pot_x` / `pot_y` are `pot_port`'s `btn` (`cores/icepi/c64_top.v`, `cores/trx_sid/rtl/pot_port.v`): ORed
+    with the comparators of the selected port, or on port 1 with the mouse's generator (POT_MODE b0). So D3's POT-off bit is still
+    needed: without it A / Y would pull port 1's lines under the mouse's values.
   - The code selects `joy_a` (port 1) with PA6 and `joy_b` (port 2) with PA7. The guide's table says the opposite. The test PRG shows
     both selects (§5 P4) and the board answers which one is right.
 - **Joystick mode** is the behaviour before U26: Fire = B, the default map (`face_bottom`).
@@ -147,7 +151,7 @@ One instance per port in `c64_top.v` (`c64_protopad_1`: word [11:0], `drive` = C
    - `cores/icepi/c64_protopad.v`.
    - `c64_top.v`: the CIA drives, the two instances, `ext_pad_cfg`.
    - `c64_keyboard.v`: `pot_a` / `pot_b`.
-   - `trx_io.v`: the three registers, `pad_cfg`; `ident.caps3` b2 in `top.v`. The nine benches that instance `c64_core` tie `pad_cfg`
+   - `trx_io.v`: the three registers (0x054-0x058 since the rebase), `pad_cfg`; `ident.caps3` b2 in `top.v`. The nine benches that instance `c64_core` tie `pad_cfg`
      to 0.
    - Bench `designs/c64_basic/sim/protopad` (`run.sh`, CI tier 1). It runs the guide's naive and fast routines as CIA writes and reads:
      every button alone, none, all and a mixed set; latching; the KERNAL scan; COMPAT POT and pot_off; JOY mode; the return to Protopad.
@@ -204,3 +208,14 @@ One instance per port in `c64_top.v` (`c64_protopad_1`: word [11:0], `drive` = C
 - **2026-12-01:** GitHub run 46559735972 green (sims tier 2 with `protopad`, bitstream, emulator test): c64_basic WNS +0.040 ns,
   28,644 LUT (87.9 %; +140 against `u24-c64re`'s run 46559760817). On the way: the bench's mutant lines read as FAIL by `ci/sims.sh`
   (fixed), `pixlayer` red since U23 `e1976fc` (fixed there, U23 spec), sims timeouts on the hosted runner (`CI_SIMS_TMO_PCT` 150).
+- **2026-12-07:** never merged (no PR); Alex: rebase and on to `integration`. `u26-protopad` rebased onto `integration` 591d0fb4 as
+  `u26-protopad2` (no force push). Its U23 fix and two CI commits were already there and dropped. Conflicts:
+  - `trx_io.v` page 0 0x050-0x053 is U29's `pot` block: `trx_pad` moved to 0x054-0x058 (RTL, header, TOML A, comments).
+  - `top.v`, `c64_core.v`: U29's POT ports and U33's `bus_*` ports beside `pad_cfg`; `caps3` b2 kept (U29 took no caps bit).
+  - `cores/icepi/c64_top.v`: U29's note "the unmerged U26 protopad's pots join btn when it lands" now says they do (through
+    `c64_keyboard.v`'s `pot_x` / `pot_y`); `menu.toml`: U29's Mouse Sensitivity row stays after the two pad rows.
+  - TOML A's line references (`trx_io.v:`, `top.v:`): stale since U33's register stage, recomputed from the commit each line was
+    written in; `u64cfg.cc`'s D3 comment names U29's mouse registers.
+  - Checks: benches `protopad`, `pot`, `trx_io`, `ui_buttons` PASS; yosys on `top.v`, `trx_io.v`, `c64_core.v`, `c64_top.v`,
+    `c64_protopad.v`, `c64_keyboard.v`: no implicit nets; `rtl_check` (SDK 0.6.2): 42 blocks, 142 properties agree. The nine benches
+    that instance `c64_core` (tier 2) change only by `.pad_cfg(28'd0)` and were not run here; `integration` runs them after the merge.
