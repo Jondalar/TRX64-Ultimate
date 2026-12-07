@@ -2,8 +2,8 @@
 
 **Status:** 🔨 built 2026-12-06 on branch `u33-board-buttons` (from `integration` b63f500e): MultiCore's T195 host change 1:1, as Kawari's K6;
 bench `ui_buttons` green here; the first CI run missed timing by 0.023 ns on the app CPU's path into `trx_io`, which now registers
-the bus request (§4): bitstream WNS +0.056 ns (run 47710621333); the emulator test's version limit fixed in `ci/lane.sh` (§4), CI run
-pending. The board test needs a button cable on the header (§5).
+the bus request (§4): bitstream WNS +0.056 ns (run 47710621333); the emulator test's version limit fixed in `ci/lane.sh` (§4); CI run
+47719347262 green. Waits for Alex's merge; the board test needs a button cable on the header (§5).
 **Repo:** TRX64-Ultimate: `designs/c64_basic/{ui_buttons.v,top.v,ultimate_sys.vhd,pins.xdc,build.tcl}`, `designs/c64_basic/sim/tb_ui_buttons.v`,
 `designs/c64_basic/sim/ui_buttons/run.sh`; `ci/sims.txt`, `ci/sims.deps`; the timing fix (§4):
 `designs/c64_basic/trx_io.v`, `top.v`, the `trx_io` instances of the benches `trx_io`, `pot`, `cart_unit`, `pixlayer` and `sampler/sm_io_top.v`;
@@ -87,7 +87,9 @@ Kawari's seven mutants: Alex, 2026-12-06 (relayed by Kawari): mutation testing o
   branch to 14 characters (`u33-board-butt-68ae824f`, 23); a tag's `x.y.z` and `integration`/`main` are unchanged. The pre-release tag
   keeps the whole branch name (`ci/prerelease.sh`, no limit there); `tools/release_trx64u.sh` compares the `.cor`'s version with
   `manifest.json`'s, which both come from `cor_version`.
-- **CI after the version fix:** pending.
+- **CI after the version fix:** run 47719347262 (#81, 8ea4db0) green. The bitstream came from the release of key
+  `c64u-4ec93e108cba9bd4` (run #80's, WNS +0.056 ns, 28,529 LUTs; no new Vivado run); emulator test: ue2emu started with version
+  `u33-board-butt-8ea4db0a`, 203 ops, 0 missing from the app, 0 not in the golden.
 
 ## 5. Open
 
@@ -104,4 +106,4 @@ Kawari's seven mutants: Alex, 2026-12-06 (relayed by Kawari): mutation testing o
   47700671995: no gain, removed again). Alex: fix the path; `trx_io` registers the bus request (run 47702536616: lint red,
   `rtl_check` does not follow page 6's registered request; page 6 back on the bus).
 - **2026-12-07:** run 47710621333: lint and bitstream green (WNS +0.056 ns), the emulator test red on the `.cor` version's length
-  (branch name); `ci/lane.sh` cuts the branch to 14 characters.
+  (branch name); `ci/lane.sh` cuts the branch to 14 characters. Run 47719347262 green.
