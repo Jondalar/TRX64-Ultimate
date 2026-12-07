@@ -31,7 +31,7 @@ on:
   workflow_dispatch:
     inputs:
       extra:
-        description: 'Extra parts of this run: sims = the benches of the bitstream lane, before Vivado'
+        description: 'Extra parts of this run: sims = the benches of the bitstream lane, beside Vivado'
         type: choice
         options:
           - none

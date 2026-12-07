@@ -6,8 +6,8 @@
 #                            workflow_dispatch; else 1 (Alex, 2026-10-06: tier 2 before main, not after)
 #   ci/select.sh sims-demand 2 on integration, integ-*, release/* and tags, with SIMS_INPUT=true (the GitHub dispatch
 #                            input `extra` with sims) or "[sims]" in HEAD's message; else 0, no benches. The GitHub
-#                            matrix's rule (U20 B; MultiCore's sims-tier since 2026-11-08: sims on demand, before
-#                            Vivado). The Gitea pipeline keeps sims-tier until the switch (U20 E).
+#                            matrix's rule (U20 B; MultiCore's sims-tier since 2026-11-08: sims on demand; U34: beside
+#                            Vivado, spread over runners). The Gitea pipeline keeps sims-tier until the switch (U20 E).
 #   ci/select.sh ue2         yes for a workflow_dispatch with the input ue2 = true (of the
 #                            pipeline, or of bitstream.yml/package.yml alone), a tag, and a
 #                            release/* branch; else no. Alex, 2026-10-03:
