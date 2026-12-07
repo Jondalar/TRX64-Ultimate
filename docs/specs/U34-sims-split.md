@@ -1,7 +1,7 @@
 # U34 — The benches beside Vivado, spread over runners
 
 **Status:** 🔨 built 2026-12-07 on branch `u34-sims-split` (from `integration` after PR #25). The split itself runs first on a run with
-benches (`integration` after the merge, or `[sims]`); the branch run checks the dispatcher and the workflow.
+benches (`integration` after the merge, or `[sims]`); branch run 47924625966 green (dispatcher, workflow, `bits` without waiting; PR #26).
 **Repo:** TRX64-Ultimate: `.github/workflows/matrix.yml` (jobs `dispatch`, `sims`, `bits`), `ci/dispatch.py`, `ci/sims.sh` (`--shards`);
 comments in `ci/select.sh`, `.github/workflows/pipeline.yml`, `docs/specs/U20-github-home.md`.
 
@@ -45,4 +45,5 @@ Alex, 2026-12-07: the long benches run on every merge and before Vivado; a run t
 
 - **2026-12-07:** Alex: "Und warum laufen diese vielen, lange benches jedes mal immer noch, und immer VOR dem build von vivado .. das
   dauert STUNDEN so .. No Go !" Options a (beside Vivado, spread over runners) and b (benches on `integration` only with `[sims]`);
-  Alex: a. Built on `u34-sims-split`.
+  Alex: a. Built on `u34-sims-split`; branch run 47924625966 green (sims skipped, no `[sims]`), PR #26. `integration` run 47918405229
+  (tier 2 on one runner, after PR #25) cancelled on Alex's word; the first split run after the merge runs U26's benches.
