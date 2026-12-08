@@ -3,7 +3,7 @@
 **Status:** 🔨 built 2026-12-06 on branch `u33-board-buttons` (from `integration` b63f500e): MultiCore's T195 host change 1:1, as Kawari's K6;
 bench `ui_buttons` green here; the first CI run missed timing by 0.023 ns on the app CPU's path into `trx_io`, which now registers
 the bus request (§4): bitstream WNS +0.056 ns (run 47710621333); the emulator test's version limit fixed in `ci/lane.sh` (§4); CI run
-47719347262 green. Waits for Alex's merge; the board test needs a button cable on the header (§5).
+47719347262 green. On `integration` (PR #24, 2026-12-07); the board test needs a button cable on the header (§5).
 **Repo:** TRX64-Ultimate: `designs/c64_basic/{ui_buttons.v,top.v,ultimate_sys.vhd,pins.xdc,build.tcl}`, `designs/c64_basic/sim/tb_ui_buttons.v`,
 `designs/c64_basic/sim/ui_buttons/run.sh`; `ci/sims.txt`, `ci/sims.deps`; the timing fix (§4):
 `designs/c64_basic/trx_io.v`, `top.v`, the `trx_io` instances of the benches `trx_io`, `pot`, `cart_unit`, `pixlayer` and `sampler/sm_io_top.v`;
