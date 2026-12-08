@@ -4,10 +4,12 @@
 #
 #   ci/select.sh sims-tier   2 on main, integration branches (integ-*), release/* and tags,
 #                            workflow_dispatch; else 1 (Alex, 2026-10-06: tier 2 before main, not after)
-#   ci/select.sh sims-demand 2 on integration, integ-*, release/* and tags, with SIMS_INPUT=true (the GitHub dispatch
-#                            input `extra` with sims) or "[sims]" in HEAD's message; else 0, no benches. The GitHub
-#                            matrix's rule (U20 B; MultiCore's sims-tier since 2026-11-08: sims on demand; U34: beside
-#                            Vivado, spread over runners). The Gitea pipeline keeps sims-tier until the switch (U20 E).
+#   ci/select.sh sims-demand 2 with SIMS_INPUT=true (the GitHub dispatch input `extra` with sims); else 0 on a tag
+#                            (U35: Alex tags main's merge of `integration`, whose push ran tier 2, and a tag run cannot
+#                            restore integration's PASS markers); else 2 on integration, integ-*, release/* or with
+#                            "[sims]" in HEAD's message; else 0, no benches. The GitHub matrix's rule (U20 B; MultiCore's
+#                            sims-tier since 2026-11-08: sims on demand; U34: beside Vivado, spread over runners). The
+#                            Gitea pipeline keeps sims-tier until the switch (U20 E).
 #   ci/select.sh ue2         yes for a workflow_dispatch with the input ue2 = true (of the
 #                            pipeline, or of bitstream.yml/package.yml alone), a tag, and a
 #                            release/* branch; else no. Alex, 2026-10-03:
@@ -30,7 +32,10 @@ case "${1:?sims-tier, sims-demand or ue2}" in
   sims-tier)
     if [ "$ref" = main ] || [[ "$ref" == integ-* ]] || [ "$release" = yes ] || [ "$event" = workflow_dispatch ] || [[ "$msg" == *"[sims]"* ]]; then echo 2; else echo 1; fi ;;
   sims-demand)
-    if [ "$ref" = integration ] || [[ "$ref" == integ-* ]] || [ "$release" = yes ] || [ "${SIMS_INPUT:-}" = true ] || [[ "$msg" == *"[sims]"* ]]; then echo 2; else echo 0; fi ;;
+    if [ "${SIMS_INPUT:-}" = true ]; then echo 2
+    elif [ "${GITHUB_REF_TYPE:-}" = tag ]; then echo 0
+    elif [ "$ref" = integration ] || [[ "$ref" == integ-* ]] || [ "$release" = yes ] || [[ "$msg" == *"[sims]"* ]]; then echo 2
+    else echo 0; fi ;;
   ue2)
     # UE2_INPUT is only ever true from a dispatch (a push has no such input); the event
     # name cannot be checked, a called workflow sees "workflow_call" there
