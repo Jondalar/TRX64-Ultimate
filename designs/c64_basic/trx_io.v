@@ -9,8 +9,14 @@
 // the app's clock; pages 1, 2, 3, 5 and 7 and
 // page 0 from 0x100 live in the C64's clock (trx_sys.v, which has their map):
 // their byte accesses go there over a toggle handshake and ack when the
-// answer is back (some 10 clocks of this one), the others ack one clock after
-// the address.
+// answer is back (some 10 clocks of this one), the others ack two clocks after
+// the address: the bus request goes into registers first and is decoded the
+// clock after (U33: the app CPU's address came through ultimate_sys's region
+// decode into the page and offset decode here in one clock, 10 LUT levels into
+// cart_desc, run 47688229193). Page 6's strobes stay on the bus as it comes:
+// pix_layer and c64_text take the bus's address and data (top.v), and their
+// read data follows the address every clock, which bus_converter holds until
+// the ack.
 //
 // Cartridge write-back, minimum hardware: cart_slot's flash responder stops
 // at a program or erase and reports it here; the app applies it to the image
@@ -44,7 +50,8 @@
 //                              b7 the trace former (page 2 LOG_CTRL b4/b9, LOG_CNT[3], T21 §4.11.1)
 //     006      CAPS3      R    b0 the SID is the 8-SID reDIP with the reSID8 filter control below
 //                              (T25.5; bitstreams without it read 0, Gideon's too), b1 the lens unit's
-//                              look classes 2/3 cover the whole I/O page by address (U13)
+//                              look classes 2/3 cover the whole I/O page by address (U13), b2 the Protopad responder
+//                              and PAD_P1/P2/MODE (U26)
 //     008-00B  BUILD      R    the bitstream's build stamp (USR_ACCESSE2, Vivado
 //                              BITSTREAM.CONFIG.USR_ACCESS TIMESTAMP); the boot
 //                              ROM compares it with the AXSS write of the
@@ -76,6 +83,11 @@
 //     051      POT_MODE   RW   b0: port 1's POT lines come from POT_X1 / POT_Y1 (pot_port's generator: the USB mouse as a
 //                              1351), not from its comparators. Reset 0
 //     052-053  POT_X1/Y1  RW   the values the SID loads for port 1's POT X / POT Y while POT_MODE b0 is set. Reset 0xFF
+//     054-055  PAD_P1     RW   U26: port 1's USB pad, bit n = button n (menu.toml [pad]: A B X Y L R Select Start Up Down
+//                              Left Right), 1 = pressed; the base's pad service writes it (low byte first)
+//     056-057  PAD_P2     RW   the same for port 2
+//     058      PAD_MODE   RW   b0 / b1: port 1 / 2 is a Protopad (0: a joystick, Up Down Left Right and B); b2 / b3: port 1's /
+//                              2's POT lines are the mouse's (no A / Y on POTX / POTY); c64_protopad.v
 //     100-     (trx_sys.v)
 //   page 4  0x101A4000
 //     000      FL_ENABLE  W    b0 the flash responder answers (with the cartridge on)
@@ -118,10 +130,10 @@
 // we have no drive B). irq_in(4) is the UCI's (T28, uci_unit.vhd).
 module trx_io (
     input  wire        clk,
-    input  wire        we,
-    input  wire        re,
-    input  wire [16:0] addr,            // b16: the EEPROM window, else 0x101A0000 + addr
-    input  wire  [7:0] wdata,
+    input  wire        bus_we,          // one-clock pulses
+    input  wire        bus_re,
+    input  wire [16:0] bus_addr,        // b16: the EEPROM window, else 0x101A0000 + addr
+    input  wire  [7:0] bus_wdata,
     output wire  [7:0] rdata,
     output reg         ack = 1'b0,      // rdata valid / write done
     output wire        irq,
@@ -147,7 +159,8 @@ module trx_io (
     input  wire        sm_rs_tgl,
     input  wire  [7:0] sm_rdata,
 
-    // page 6: pix_layer's registers (its read data one clock after the address)
+    // page 6: pix_layer's registers (its read data one clock after the address); strobes of the
+    // bus as it comes (not the registered request), with the bus's address and data in top.v
     output wire        p6_we,
     output wire        p6_re,
     input  wire  [7:0] p6_rdata,
@@ -184,7 +197,9 @@ module trx_io (
     output reg   [7:0] pot_pins = 8'd0,
     output reg         pot_mode = 1'b0,
     output reg   [7:0] pot_x1 = 8'hFF,
-    output reg   [7:0] pot_y1 = 8'hFF
+    output reg   [7:0] pot_y1 = 8'hFF,
+    // U26: the USB pad as a Protopad or a joystick (0x054-0x058), c64_protopad.v synchronizes it
+    output wire [27:0] pad_cfg          // {POT off port 2, port 1, Protopad port 2, port 1, buttons port 2, port 1}
 );
     // reset values = the original reDIP: filter by the chip model, resonance and digis Auto,
     // base 245, offset -780
@@ -201,6 +216,11 @@ module trx_io (
     end
     assign rs8_cfg = {rs8_byp, rs8_off[1], rs8_off[0], rs8_base[1], rs8_base[0],
                       rs8_auto[1], rs8_auto[0], rs8_fcsel[1], rs8_fcsel[0]};
+
+    // U26: the pad words (bit n = button n of menu.toml's [pad], 1 = pressed) and the mode; 0 after configuration: joysticks
+    reg [11:0] pad_p1 = 12'd0, pad_p2 = 12'd0;
+    reg  [3:0] pad_mode = 4'd0;         // b0 / b1 port 1 / 2 is a Protopad, b2 / b3 port 1's / 2's POT lines are the mouse's
+    assign pad_cfg = {pad_mode, pad_p2, pad_p1};
 
     (* ASYNC_REG = "TRUE" *) reg [2:0] evt_s = 3'b000, ee_s = 3'b000;
     (* ASYNC_REG = "TRUE" *) reg [2:0] rs_s = 3'b000, stop_s = 3'b000, cap_s = 3'b000;
@@ -223,6 +243,16 @@ module trx_io (
     (* ASYNC_REG = "TRUE" *) reg [2:0] sm_s = 3'b000;
     always @(posedge clk) sm_s <= {sm_s[1:0], sm_rs_tgl};
     wire sm_ev = sm_s[2] != sm_s[1];
+    // the bus request, one clock later; everything below decodes these
+    reg         we = 1'b0, re = 1'b0;
+    reg  [16:0] addr = 17'd0;
+    reg   [7:0] wdata = 8'd0;
+    always @(posedge clk) begin
+        we    <= bus_we;
+        re    <= bus_re;
+        addr  <= bus_addr;
+        wdata <= bus_wdata;
+    end
     wire        win  = addr[16];
     wire  [3:0] page = addr[15:12];
     wire [11:0] off  = addr[11:0];
@@ -234,8 +264,8 @@ module trx_io (
     wire        smp  = !win && page == 4'd8;
     reg         smp_busy = 1'b0, q_sm = 1'b0;
     reg   [7:0] sm_q = 8'd0;
-    assign p6_we = we && !win && page == 4'd6;
-    assign p6_re = re && !win && page == 4'd6;
+    assign p6_we = bus_we && !bus_addr[16] && bus_addr[15:12] == 4'd6;
+    assign p6_re = bus_re && !bus_addr[16] && bus_addr[15:12] == 4'd6;
 
     reg  [33:0] evt = 34'd0, evt_q = 34'd0;
     reg  [15:0] wr_count = 16'd0;
@@ -259,7 +289,7 @@ module trx_io (
         if (w0 && off == 12'h014)
             cause <= (cause & ~wdata) | ev;
 
-        // ack: one clock after the address here, when trx_sys answers there
+        // ack: one clock after the registered request here, when trx_sys answers there
         ack <= 1'b0;
         if ((re || we) && far) begin
             rq_addr  <= addr[15:0];
@@ -306,6 +336,11 @@ module trx_io (
             12'h051: pot_mode          <= wdata[0];
             12'h052: pot_x1            <= wdata;
             12'h053: pot_y1            <= wdata;
+            12'h054: pad_p1[7:0]       <= wdata;
+            12'h055: pad_p1[11:8]      <= wdata[3:0];
+            12'h056: pad_p2[7:0]       <= wdata;
+            12'h057: pad_p2[11:8]      <= wdata[3:0];
+            12'h058: pad_mode          <= wdata[3:0];
             default: ;
             endcase
         if (w4)
@@ -384,6 +419,11 @@ module trx_io (
             12'h051: q <= {7'd0, pot_mode};
             12'h052: q <= pot_x1;
             12'h053: q <= pot_y1;
+            12'h054: q <= pad_p1[7:0];
+            12'h055: q <= {4'd0, pad_p1[11:8]};
+            12'h056: q <= pad_p2[7:0];
+            12'h057: q <= {4'd0, pad_p2[11:8]};
+            12'h058: q <= {4'd0, pad_mode};
             default: ;
             endcase
         else if (page == 4'd4)

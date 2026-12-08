@@ -29,6 +29,9 @@ int op_palette_apply(CoreCtx *c, const OpArgs &a, OpOut &o);
 int op_palette_default(CoreCtx *c, const OpArgs &a, OpOut &o);
 int op_power_off(CoreCtx *c, const OpArgs &a, OpOut &o);
 int op_power_cycle(CoreCtx *c, const OpArgs &a, OpOut &o);
+int op_pad_mode(CoreCtx *c, const OpArgs &a, OpOut &o);         // U26: c64.pad_mode, "USB Controller Mode"
+int op_pad_port(CoreCtx *c, const OpArgs &a, OpOut &o);         // U26: c64.pad_port, "USB Controller Port" (the base's pad.port, then the mode)
+int op_pad_pace(CoreCtx *c, const OpArgs &a, OpOut &o);         // U26: c64.pad_pace, menu.toml [poll] (the base's pad.poll, the mouse)
 const char *state_palette(CoreCtx *c);
 const char *state_palettes(CoreCtx *c);
 const char *state_sid1(CoreCtx *c);

@@ -215,6 +215,11 @@ jobs:
         with:
           name: vivado-${{ github.run_id }}-${{ github.run_attempt }}
           path: art
+      # U31: the key of ci/keys.sh needs the pinned code-hash libraries (ci/code_hash.py); this GitHub-hosted job has no image that carries them
+      - name: Code-hash libraries (ci/install_codehash.sh, the pins of ci/codehash-requirements.txt)
+        run: |
+          ci/install_codehash.sh "$RUNNER_TEMP/codehash"
+          echo "CODE_HASH_LIBS=$RUNNER_TEMP/codehash" >> "$GITHUB_ENV"
       - name: The builder's release of the same key
         env:
           GH_TOKEN: ${{ github.token }}

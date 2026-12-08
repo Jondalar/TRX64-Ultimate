@@ -100,6 +100,7 @@ module top #(
     output wire       FLASH_CSn, FLASH_MOSI,    // configuration flash; SCK is CCLK
     input  wire       FLASH_MISO,
     input  wire       WIFI_RXD, WIFI_CTS,
+    input  wire [2:0] UI_BUTTON,            // U33 (MultiCore T195): the board's three buttons (left, middle, right), low = pressed, pull-ups in pins.xdc
     input  wire       ULPI_CLOCK, ULPI_NXT, ULPI_DIR,   // USB PHY (usb_phy.v)
     output wire       ULPI_STP, ULPI_RESET, ULPI_REFCLK,
     inout  wire [7:0] ULPI_DATA,
@@ -448,6 +449,8 @@ module top #(
     wire  [4:0] app_joy1, app_joy2;
     wire        app_reset, app_restore, app_freeze;
     wire        core_reset_req;             // the C64's chips in reset (T39)
+    wire  [2:0] ui_btn;                 // U33 (MultiCore T195): UI_BUTTON debounced, high = pressed (ui_buttons.v, cpu_clk)
+    wire        ult_t1k;                // U33 (MultiCore T195): ultimate_sys's 1 ms tick, one cpu_clk wide, for ui_buttons' debounce
     wire        c64_halted;                 // machine pause (c64_core.v), sys_clk
     wire        speaker_en;
     wire  [3:0] speaker_vol;            // U2PIO_SPEAKER_EN volume, unused (the mixer sets it)
@@ -655,7 +658,7 @@ module top #(
         .restore_pin(restore_cpu_s2), .scanlines(scanlines), .c64_dbg_tgl(d7ff_tgl), .c64_dbg_data(d7ff_hold),
         .iec_reset_n(iec_rst_n_cpu),
         .app_keys(app_keys), .app_reset(app_reset), .app_restore(app_restore), .app_freeze(app_freeze),
-        .app_joy1(app_joy1), .app_joy2(app_joy2), .c64_reset_sense(core_reset_req),
+        .app_joy1(app_joy1), .app_joy2(app_joy2), .c64_reset_sense(core_reset_req), .ui_btn(ui_btn), .tick_1kHz_o(ult_t1k),
         .hdmi_hpd(HDMI_HPD), .hdmi_ddc_en(HDMI_DDC_EN),
         .flash_csn(FLASH_CSn), .flash_sck(flash_sck), .flash_mosi(FLASH_MOSI),
         .flash_miso(FLASH_MISO),
@@ -824,8 +827,9 @@ module top #(
     // write counter), the GMod2 EEPROM window. The responder configuration
     // goes into the C64 clock as it is: the app writes it before the cartridge
     // starts and leaves it alone while it runs.
+    wire [27:0] pad_cfg;                // U26: trx_io page 0 0x054-0x058 (cpu_clk) into the core's Protopad responders
     trx_io tio (
-        .clk(cpu_clk), .we(cw_we), .re(cw_re), .addr(cw_addr), .wdata(cw_wdata), .rdata(cw_rdata),
+        .clk(cpu_clk), .bus_we(cw_we), .bus_re(cw_re), .bus_addr(cw_addr), .bus_wdata(cw_wdata), .rdata(cw_rdata),
         .ack(cw_ack), .irq(cw_irq),
         .rq_tgl(trx_rq_tgl), .rq_addr(trx_rq_addr), .rq_we(trx_rq_we), .rq_wdata(trx_rq_wdata),
         .rs_tgl(trx_rs_tgl), .rs_rdata(trx_rs_rdata), .stop_tgl(stop_tgl), .cap_tgl(cap_tgl),
@@ -836,8 +840,8 @@ module top #(
         .ee_addr(cart_ee_addr), .ee_we(cart_ee_we), .ee_wdata(cart_ee_wdata), .ee_rdata(cart_ee_rdata),
         .p6_we(px_we), .p6_re(px_re), .p6_rdata(px_rdata), .ev_vsync(px_ev_vsync), .ev_flip(px_ev_flip),
         .build(usr_access), .ddr_cal(ddr_cal),
-        .caps3({6'd0, 1'b1, sid_resid8}), .rs8_cfg(sid_rs8),   // b1: the lens unit's look covers the I/O page (U13)
-        .pot_pins(pot_pins_r), .pot_mode(pot_mode), .pot_x1(pot_x1), .pot_y1(pot_y1),
+        .caps3({5'd0, 1'b1, 1'b1, sid_resid8}), .rs8_cfg(sid_rs8),   // b1: the lens unit's look covers the I/O page (U13); b2: U26's Protopad
+        .pot_pins(pot_pins_r), .pot_mode(pot_mode), .pot_x1(pot_x1), .pot_y1(pot_y1), .pad_cfg(pad_cfg),
         .sm_tgl(smp_a_tgl), .sm_addr(smp_a_addr), .sm_we(smp_a_we), .sm_wdata(smp_a_wdata),
         .sm_rs_tgl(smp_a_rs_tgl), .sm_rdata(smp_a_rdata)
     );
@@ -1447,7 +1451,7 @@ module top #(
         .dma_done(dma_cyc_done), .dma_rdata(dma_cyc_rdata), .ultimax(core_ultimax),
         .dma_force(dma_cyc_force),
         .pix_color(pix_color), .pix_x(pix_x), .pix_y(pix_y), .leds(c64_leds),
-        .keys(c64_keys), .joy1(c64_joy1), .joy2(c64_joy2), .restore(c64_restore), .freeze_btn(c64_freeze),
+        .keys(c64_keys), .joy1(c64_joy1), .joy2(c64_joy2), .pad_cfg(pad_cfg), .restore(c64_restore), .freeze_btn(c64_freeze),
         .pot_cmp(pcmp_s2), .pot_dis(pot_dis), .pot_mode(pot_mode), .pot_x1(pot_x1), .pot_y1(pot_y1),
         .iec_atn_o(c64_atn_o), .iec_clk_o(c64_clk_o), .iec_data_o(c64_data_o),
         .iec_atn_i(c64_atn_i), .iec_clk_i(c64_clk_i), .iec_data_i(c64_data_i),
@@ -1793,6 +1797,9 @@ module top #(
     assign LED_CASE1n = !led1n;
     assign LED_CASE2n = !led2n;
     assign LED_CASE3n = 1'b0;
+
+    // U33 (MultiCore T195): the board's three buttons, debounced 20 ms, into ultimate_sys (ITU buttons, the C64 reset)
+    ui_buttons ubtn (.clk(cpu_clk), .tick_1ms(ult_t1k), .pin_n(UI_BUTTON), .btn(ui_btn));
 endmodule
 
 // Asynchronous assert, synchronous release.

@@ -1469,3 +1469,77 @@ int op_power_cycle(CoreCtx *, const OpArgs &, OpOut &o)
     snprintf(o.msg, o.msglen, "Power cycle sent to the control module");
     return OPE_OK;
 }
+
+// ---- U26: the USB pad as a Protopad (docs/specs/U26-protopad.md) ---------------------------------------------------------------------------------------
+// The base's pad service writes the pad's 12 buttons into trx_pad.port1 / port2 (menu.toml [pad] regs). This keeps trx_pad.mode: the Protopad bit only
+// on the port the pad feeds (a game that probes the other port for a Protopad finds none there; a real joystick in it stays a joystick), and
+// pot_off1 while a USB mouse is plugged (D3: the mouse is a 1351 on port 1, desc.toml [mouse]: the base writes pot.pot_x1 / pot_y1 / pot_mode, U29). mode is read back
+// and written when it differs, so a fresh bitstream (all zero) gets it again at the next pace.
+static int g_pad_port = 1;          // 0 port 1, 1 port 2: "USB Controller Port" (default Port 2)
+static int g_pad_proto = 0;         // "USB Controller Mode": 0 Joystick, 1 Protopad
+static int g_pad_mouse = 0;         // a USB mouse is plugged (state usb.mouse)
+static unsigned g_pad_polls = 0;
+
+static bool trx_pad(void)
+{
+    return g_api->io && (DRV_ident_caps3_RD() & DRV_ident_caps3_protopad_MASK);
+}
+
+static void pad_mode_write(void)
+{
+    if (!trx_pad()) {
+        return;
+    }
+    uint8_t m = 0;
+    if (g_pad_proto) {
+        m |= g_pad_port ? DRV_trx_pad_mode_protopad2_MASK : DRV_trx_pad_mode_protopad1_MASK;
+    }
+    if (g_pad_mouse) {
+        m |= DRV_trx_pad_mode_pot_off1_MASK;
+    }
+    if (DRV_trx_pad_mode_RD() != m) {
+        DRV_trx_pad_mode_WR(m);
+    }
+}
+
+static void pad_mouse_look(void)
+{
+    const char *v = g_api->ops ? g_api->ops->state("usb.mouse", 0) : 0;
+    g_pad_mouse = v && v[0] && strcmp(v, "none") != 0;
+}
+
+// "USB Controller Mode" (core setting): 0 Joystick, 1 Protopad
+int op_pad_mode(CoreCtx *, const OpArgs &a, OpOut &o)
+{
+    if (!trx_pad()) {
+        snprintf(o.msg, o.msglen, "This bitstream has no Protopad (U26)");
+        return a.i(0) ? OPE_FAILED : OPE_OK;
+    }
+    g_pad_proto = a.i(0) ? 1 : 0;
+    pad_mouse_look();
+    pad_mode_write();
+    return OPE_OK;
+}
+
+// "USB Controller Port" (core setting): the base's pad.port (which register the pad writes), then the Protopad bit follows it
+int op_pad_port(CoreCtx *, const OpArgs &a, OpOut &o)
+{
+    OpIn in = in_int("value", a.i(0) ? 1 : 0);
+    int rc = op_call("pad.port", &in, 1, o.msg, o.msglen);
+    if (rc == OPE_OK) {
+        g_pad_port = a.i(0) ? 1 : 0;
+        pad_mode_write();
+    }
+    return rc;
+}
+
+// The poll of menu.toml [poll]: the base's pad.poll (the buttons), and every 16th time (about 250 ms) whether a mouse is plugged (D3)
+int op_pad_pace(CoreCtx *, const OpArgs &, OpOut &o)
+{
+    int rc = op_call("pad.poll", 0, 0, o.msg, o.msglen);
+    if ((g_pad_polls++ & 15) == 0) {
+        pad_mouse_look();
+        pad_mode_write();
+    }
+    return rc;
+}

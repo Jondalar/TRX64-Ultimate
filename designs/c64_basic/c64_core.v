@@ -86,6 +86,7 @@ module c64_core #(
     output wire [4:0] leds,
     input  wire [63:0] keys,                // board keyboard (clk), col*8 + row
     input  wire [4:0] joy1, joy2,           // up, down, left, right, fire (clk)
+    input  wire [27:0] pad_cfg,             // U26: the USB pad as a Protopad or a joystick (trx_io page 0 0x054-0x058; cpu_clk, synchronized in c64_protopad.v)
     input  wire       restore,
     input  wire       freeze_btn,           // a freezer cartridge's button, held (clk)
     // U29: the joystick ports' POT lines (c64_top, cores/trx_sid/rtl/pot_port.v): the comparators X1 Y1 X2 Y2 synchronised to clk,
@@ -610,7 +611,7 @@ module c64_core #(
 
         .vic_pix_color(pix_color), .vic_pix_x(pix_x), .vic_pix_y(pix_y),
 
-        .ext_keys(keys), .ext_joy1(joy1), .ext_joy2(joy2), .ext_restore(restore),
+        .ext_keys(keys), .ext_joy1(joy1), .ext_joy2(joy2), .ext_restore(restore), .ext_pad_cfg(pad_cfg),
         .pot_cmp(pot_cmp), .pot_dis(pot_dis), .pot_mode(pot_mode), .pot_x1(pot_x1), .pot_y1(pot_y1),
         .ext_audio_sample_en(audio_sample_en), .audio_word_0(audio_l), .audio_word_1(audio_r),
         .clk2x(clk2x), .sid_cfg_base(sid_cfg_base), .sid_cfg_mask(sid_cfg_mask),

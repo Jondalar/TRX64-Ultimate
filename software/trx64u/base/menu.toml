@@ -27,6 +27,9 @@ machine_info = "System Mode,REU Size"
 # and its four operations base.overlay, base.scheme, base.squeeze and base.nav are gone with it (ops_trx64u.txt, U21).
 # The joystick and mouse rows come and go by the capabilities the core's descriptor names (desc.toml [core] caps).
 
+# U26: [pad] names its registers by the TOML A (trx_pad.port1 / port2); descrec.py resolves them against this file.
+toml_a = "../gateware/c64_basic.toml"
+
 [[area]]
 key = "F1"
 name = "Home"
@@ -1027,18 +1030,19 @@ ext = ".zip"
   op = "app.open"
   bind = [ { arg = "app", str = "unzip" }, { arg = "action", str = "folder" }, { arg = "file", file = true } ]
 
-[pad]                              # T228 R10: the USB controller as a joystick (the setting "USB Controller Port" picks port 1 or 2, pad.port)
-output = "joystick"
-per_pad = true
-buttons = ["Up", "Down", "Left", "Right", "Fire"]
-default = ["up", "down", "left", "right", "face_bottom"]
+[pad]                              # U26: the USB controller's 12 buttons into trx_pad.port1 / port2 (the setting "USB Controller Port" picks the register, c64.pad_port);
+output = "registers"               # c64_protopad.v makes a joystick of them (Up Down Left Right, fire = B) or a Protopad ("USB Controller Mode", c64.pad_mode).
+per_pad = true                     # The order is the bits of the word; the defaults are the SNES positions the Protopad copies.
+regs = ["trx_pad.port1", "trx_pad.port2"]
+buttons = ["A", "B", "X", "Y", "L", "R", "Select", "Start", "Up", "Down", "Left", "Right"]
+default = ["face_right", "face_bottom", "face_top", "face_left", "l", "r", "select", "start", "up", "down", "left", "right"]
 
 [restart]                          # T228 R17: F8 "Restart core" starts the C64 with its 64 KiB cleared, as Gideon's "Reboot (Clr Mem)" did; memory-only, so
 clear_ram = 65536                  # $D000-$DFFF is RAM and not the chips
 ram_only = true
 
-[poll]                             # the pad's lines every 16 ms (no poll while the menu holds the machine)
-op = "pad.poll"
+[poll]                             # the pad's lines every 16 ms (no poll while the menu holds the machine): the base's pad.poll, and the mouse for U26 D3
+op = "c64.pad_pace"
 period_ms = 16
 
 [lists]
@@ -2333,17 +2337,27 @@ when = "live"
 apply = "u64.fx_sid"
 
 # T228 R10 (Alex 2026-11-17): a USB pad or controller as a joystick in port 1 or 2, through the generic pad service (coreapp/src/pad.h) as the Amiga's port 2
-# (T225): one port, fed by the first pad plugged, its button map kept per pad (VID:PID) in the .cfg. The pad's lines are the host's own (C64_JOY1/2_SWOUT),
-# OR-ed with the physical ports, so the joysticks keep working. R20: no "Joystick input" row and no J hotkey - the bitstream has only the normal port mapping (no swap, no WASD). [pad] and [poll] declare it; the task opens the dialog
+# (T225): one port, fed by the first pad plugged, its button map kept per pad (VID:PID) in the .cfg. U26: the pad's 12 buttons go to trx_pad (TOML A);
+# c64_protopad.v ORs a joystick or a Protopad of them into the port's lines, so the physical joysticks keep working. "USB Controller Mode" picks
+# Joystick or Protopad (c64.pad_mode); "USB Controller Port" runs the base's pad.port through c64.pad_port, so the Protopad follows the port. R20: no "Joystick input" row and no J hotkey - the bitstream has only the normal port mapping (no swap, no WASD). [pad] and [poll] declare it; the task opens the dialog
 # (a task of a settings tab stands after all of its settings, the Mouse Sensitivity row below and the base's Mouse Acceleration included).
 [[core_setting]]
 group = "input"
+key = "USB Controller Mode"
+label = "USB controller mode"
+values = ["Joystick", "Protopad"]
+default = 0
+when = "live"
+apply = "c64.pad_mode"
+
+[[core_setting]]
+group = "input"
 key = "USB Controller Port"
-label = "USB controller as joystick"
+label = "USB controller port"
 values = ["Port 1", "Port 2"]
 default = 1
 when = "live"
-apply = "pad.port"
+apply = "c64.pad_port"
 
 # U29 D10 (Alex, 2026-12-05, from MultiCore #146's tester: "1 is the ideal"): the USB mouse as a 1351 moves too fast at the base row's default 8, so the core
 # declares "Mouse Sensitivity" itself with default 1, as MultiCore's c128 and c64scpu (T269 D13) and the Amiga cores do: the same key (the .cfg's), the same

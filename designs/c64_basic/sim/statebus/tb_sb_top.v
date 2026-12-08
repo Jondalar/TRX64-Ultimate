@@ -184,7 +184,7 @@ module tb_sb_top (
     wire [4:0] leds;
     wire [23:0] reu_cmd_addr; wire reu_cmd_we, reu_cmd_valid; wire [15:0] reu_wdata; wire [1:0] reu_wdata_we;
     wire signed [23:0] audio_l, audio_r;
-    c64_core c64 (
+    c64_core c64 ( .pad_cfg(28'd0),
         .dbg_req(1'b1), .clk2x(clk2x),            // T29: the outside port is wanted in every clock here
         .vmode(2'd0),                   // T40: PAL
         .clk(clk), .gclk(gclk), .gate_ce(gate_ce), .rst(rst), .halt_req(core_halt), .halted(halted),

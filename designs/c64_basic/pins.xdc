@@ -233,6 +233,12 @@ set_property PACKAGE_PIN N14 [get_ports WIFI_RTS]
 set_property PACKAGE_PIN L14 [get_ports WIFI_CTS]
 set_property IOSTANDARD LVCMOS33 [get_ports {WIFI_TXD WIFI_RXD WIFI_RTS WIFI_CTS}]
 set_property PULLTYPE PULLUP [get_ports {WIFI_RXD WIFI_CTS}]
+# U33 (MultiCore T195): the board's three buttons, pulled up: a press is low (c64u.xdc:206 LVCMOS33, 452-454 pins, 515-517 PULLUP)
+set_property PACKAGE_PIN P17 [get_ports {UI_BUTTON[0]}]
+set_property PACKAGE_PIN R18 [get_ports {UI_BUTTON[1]}]
+set_property PACKAGE_PIN N18 [get_ports {UI_BUTTON[2]}]
+set_property IOSTANDARD LVCMOS33 [get_ports {UI_BUTTON[*]}]
+set_property PULLTYPE PULLUP [get_ports {UI_BUTTON[*]}]
 
 # SD card (SPI mode) and the configuration flash (Gideon's XDC); the flash
 # SCK is the CCLK pin, driven through STARTUPE2

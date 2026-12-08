@@ -174,7 +174,7 @@ module tb_dbgs_top (
     wire [5:0]   req_slot;
     wire [8:0]   fill_addr;
     wire [63:0]  fill_data;
-    c64_core c64 (
+    c64_core c64 ( .pad_cfg(28'd0),
         .vmode(2'd0),                   // T40: PAL
         .d7ff_ev(d7ff_ev), .d7ff_data(d7ff_data),
         .clk(clk), .clk2x(clk2x), .dbg_req(1'b1), .gclk(gclk), .gate_ce(gate_ce), .rst(rst), .halt_req(core_halt), .halted(halted),

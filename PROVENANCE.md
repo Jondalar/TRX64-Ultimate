@@ -119,6 +119,7 @@ carry `SPDX-License-Identifier: GPL-3.0-or-later`, except those noted as made fr
 | Block | Path | Used in | Notes |
 |---|---|---|---|
 | c64_basic top and board glue | `designs/c64_basic/top.v`, `vic_scaler.v`, `cdce_i2c.v`, `mode_ctl.v`, `c64u_keyboard.v`, `bling_keyboard.v`, `bling_io.v`, `case_leds.v`, `jtag_dbg.v`, `ddr2_port.v` (incl. `mig_arb`, `cpu_mem_bridge`), `i2s_out.v`, `con_ring.v`, `udp_stream.v`, `udp_audio.v`, `stream_mux.v`, `app_i2c.v`, `app_input.v`, `usb_phy.v`, `iec_bus.v`, `hdmi_gtp.v`, `sock_audio.v`, `pal_ram.v`; constraints `pins.xdc`, `gtp_pins.xdc`, `usb_pins.xdc` | c64 | Some modules follow the behaviour of Gideon's software or VHDL, named in their comments (e.g. `i2s_out.v`, `usb_phy.v`, `app_i2c.v`); no Gideon source is copied into them as far as the headers say |
+| Board buttons | `designs/c64_basic/ui_buttons.v` (`ui_buttons`, `ui_deb`), bench `designs/c64_basic/sim/tb_ui_buttons.v` | c64_basic (`top.v` instantiates `ui_buttons`) | Written by TRX64U-MultiCore (T195, `host/ui_buttons.v`, `host/sim/tb_ui_buttons.v`, its main a7c61fc07), taken byte for byte below two added lines (SPDX and the source) on 2026-12-06 (U33; TRX64-Ultimate-Kawari took the same as K6); that repository is GPL-3 (its `LICENSE`); its files have no header |
 | C64 core wrapper and memory | `designs/c64_basic/c64_core.v`, `c64_mem.v`, `cart_slot.v`, `cart_fill.v`, `slot_port.v` (expansion port, T16), `dma_win.v`, `reu_ddr_map.v` | c64 | Wrap icepi's `c64_top` and `c64_cartridge` |
 | TRX engine, IO, overlay | `designs/c64_basic/trx_io.v`, `trx_sys.v`, `trx_engine.v`, `pix_layer.v`, `c64_text.v`, `overlay.v`; debug: `trx_dbg.v` (6510), `drv_dbg.v` (drive), `rv_dbg.v` (RISC-V) | c64 | `overlay.v` reimplements the register map and drawing of Gideon's char_generator (comment in the file) |
 | Glue for Gideon's blocks | `designs/c64_basic/ultimate_sys.vhd`, `drive_unit.vhd`, `drive_mem.vhd`, `usb_dpram.vhd`, `pseudo_dpram_8x32_x7.vhd`, `uci_unit.vhd`, `flash_gate.vhd` (guard in front of Gideon's `spi_peripheral_io`) | c64 | Own code around Gideon's entities; `usb_dpram.vhd` and `pseudo_dpram_8x32_x7.vhd` are architectures for his entities (written after the UG901 template, per the header) |
@@ -187,6 +188,7 @@ Licences that meet in the c64_basic bitstream:
 - Our own code: GPL-3.0-or-later (`LICENSE`), "Available Components" for the CERN-OHL-S parts.
 - `cores/trx_sid`: our GPL-3.0-or-later code; the T25.1 engine follows libresidfp/reSID
   (GPL-2.0-or-later, so compatible); `pot_port.v` from TRX64U-MultiCore (GPL-3, no header).
+- `designs/c64_basic/ui_buttons.v` and `sim/tb_ui_buttons.v`: from TRX64U-MultiCore (GPL-3, no header there; U33 adds the SPDX line).
 - Commodore ROMs: not in the bitstream (the app loads them).
 
 ddr2_test and hdmi_test contain only our own code and AMD/Xilinx IP.

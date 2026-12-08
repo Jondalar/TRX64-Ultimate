@@ -3,7 +3,8 @@
 **Status:** 🔨 built 2026-12-02 on branch `u29-pot` (from `integration` 44de322): RTL, registers, pins, the descriptor, a bench with six
 negative controls; with D8 CI run 46885759598 green (461db43, bitstream WNS +0.024 ns, §4). Merged into `integration` 2026-12-02 (Alex). D8 is
 wrong and reversed by D9 (2026-12-05, CI run 47503219197 green, WNS +0.033 ns, §4; merged into `integration`, PR #19, Alex). D10: the USB
-mouse's Mouse Sensitivity defaults to 1 (2026-12-05, branch `mouse-sens`, CI run 47517815272 green). Board tests open (§5).
+mouse's Mouse Sensitivity defaults to 1 (2026-12-05, CI run 47517815272 green, PR #20). On `main` c82cc631 (PR #22); MultiCore's pin
+`fw-main-c82cc631` (2026-12-06). Board tests open (§5).
 **Repo:** TRX64-Ultimate: `cores/trx_sid/rtl/pot_port.v`, `trx_sid.v`, `c64_trx_sid.v`; `cores/icepi/c64_top.v`, `c64_redip_sid.v`;
 `designs/c64_basic/top.v`, `c64_core.v`, `trx_io.v`, `pins.xdc`, `build.tcl`, `sim/pot/`; `software/trx64u/gateware/c64_basic.toml`,
 `software/trx64u/base/desc.toml`, `menu.toml` (D10).
@@ -144,8 +145,8 @@ pause stops the C64 clock and with it `pot_port`; `pot_pins` keeps the phase it 
 - **Board, the USB mouse as a 1351 on port 1:** Alex (with D10's default 1).
 - **Port 1 on trx64u (D9):** the order is MultiCore's tester-proven one on the same balls. A real 1351 in port 1 on trx64u confirms it.
   MultiCore has it in c128 and c64scpu already; Kawari takes D9's commit.
-- **Pin:** `fw-main-cda34b53` carries D8. MultiCore never moved its pin to it (still `fw-main-fde82e26`); the next `fw-main` with D9, D10
-  and U30 goes to MultiCore.
+- **Pin:** `fw-main-cda34b53` carries D8. MultiCore never moved its pin to it (it stayed on `fw-main-fde82e26`). `fw-main-c82cc631` carries D9,
+  D10 and U30; MultiCore took it on 2026-12-06 (their PR #263, T261 §5).
 - **U26 (branch `u26-protopad`, not merged):** `c64_protopad.v`'s `pots` join `pot_port`'s `btn` when U26 lands.
 - Not in U29 (T47 keeps them, won't do for now): WASD-to-joystick, the port swap, `C64_PADDLE_SWAP`, the NMI sense.
 
@@ -159,3 +160,4 @@ pause stops the C64 clock and with it `pot_port`; `pot_pins` keeps the phase it 
   and MultiCore. Built on `u29-d9`; bench 56 checks PASS, six negative controls caught.
 - **2026-12-05:** run 47503219197 (5a95974, D9) green, WNS +0.033 ns in the third pass; merged into `integration` (PR #19, Alex).
 - **2026-12-05:** D10, Mouse Sensitivity default 1 (MultiCore #146's tester, Alex), built on `mouse-sens`; menu simulator checked; run 47517815272 green.
+- **2026-12-06:** D9 and D10 on `main` c82cc631 (PR #22, Alex); MultiCore's pin `fw-main-c82cc631` (their PR #263).

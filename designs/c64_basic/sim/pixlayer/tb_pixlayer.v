@@ -110,7 +110,7 @@ module tb;
     // ---- the app's IO block -------------------------------------------------------
     reg         s_we = 0, s_re = 0; reg [16:0] s_addr = 0; reg [7:0] s_wdata = 0;
     wire [7:0]  s_rdata, p6_rdata; wire irq, p6_we, p6_re, ev_vsync, ev_flip;
-    trx_io tio (.clk(cpu_clk), .we(s_we), .re(s_re), .addr(s_addr), .wdata(s_wdata), .rdata(s_rdata), .irq(irq),
+    trx_io tio (.clk(cpu_clk), .bus_we(s_we), .bus_re(s_re), .bus_addr(s_addr), .bus_wdata(s_wdata), .rdata(s_rdata), .irq(irq),
         .ack(), .rq_tgl(), .rq_addr(), .rq_we(), .rq_wdata(), .rs_tgl(1'b0), .rs_rdata(8'd0),
         .stop_tgl(1'b0), .cap_tgl(1'b0), .eng_tgl(1'b0), .gap_tgl(1'b0),
         .fl_enable(), .fl_magic1(), .fl_magic2(), .fl_mask(), .fl_id(), .evt_tgl(1'b0), .evt_word(32'd0),
@@ -364,7 +364,7 @@ module tb;
         begin @(negedge cpu_clk); s_addr = a; s_wdata = d; s_we = 1; @(negedge cpu_clk); s_we = 0; end
     endtask
     task rd8(input [16:0] a, output [7:0] d);
-        begin @(negedge cpu_clk); s_addr = a; s_re = 1; @(negedge cpu_clk); s_re = 0; d = s_rdata; end
+        begin @(negedge cpu_clk); s_addr = a; s_re = 1; @(negedge cpu_clk); s_re = 0; @(negedge cpu_clk); d = s_rdata; end  // two clocks (U33)
     endtask
     task wr32(input [16:0] a, input [31:0] d);
         begin wr8(a, d[7:0]); wr8(a + 1, d[15:8]); wr8(a + 2, d[23:16]); wr8(a + 3, d[31:24]); end

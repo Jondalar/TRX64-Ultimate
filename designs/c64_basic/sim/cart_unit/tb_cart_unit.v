@@ -174,7 +174,7 @@ module tb_cart_unit;
     wire  [7:0] s_rdata;
     wire        cw_irq;
     trx_io tio (
-        .clk(sclk), .we(s_we), .re(s_re), .addr(s_addr), .wdata(s_wdata), .rdata(s_rdata), .irq(cw_irq),
+        .clk(sclk), .bus_we(s_we), .bus_re(s_re), .bus_addr(s_addr), .bus_wdata(s_wdata), .rdata(s_rdata), .irq(cw_irq),
         .ack(), .rq_tgl(), .rq_addr(), .rq_we(), .rq_wdata(), .rs_tgl(1'b0), .rs_rdata(8'd0),
         .stop_tgl(1'b0), .cap_tgl(1'b0), .eng_tgl(1'b0), .gap_tgl(1'b0),
         .fl_enable(fl_enable), .fl_magic1(fl_magic1), .fl_magic2(fl_magic2), .fl_mask(fl_mask), .fl_id(fl_id),
@@ -197,7 +197,8 @@ module tb_cart_unit;
         begin
             wait (!lock); lock = 1'b1;
             @(negedge sclk); s_addr = a; s_re = 1'b1;
-            @(negedge sclk); s_re = 1'b0; v = s_rdata;
+            @(negedge sclk); s_re = 1'b0;
+            @(negedge sclk); v = s_rdata;   // two clocks after the address (trx_io registers the request, U33)
             lock = 1'b0;
         end
     endtask

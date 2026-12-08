@@ -5,7 +5,9 @@
 #
 # A spec is a git pathspec from the repository root: a file, a directory (every
 # tracked file below it), a :(glob) or an :(exclude). Only tracked files count, so
-# build/ directories and generated files never do. The key also holds the
+# build/ directories and generated files never do. Their code counts, not their bytes
+# (U31, files_key of ci/lib.sh: comments are cut out, documentation files such as
+# README* and *.md left out), so a comment-only edit reruns no bench. The key also holds the
 # bench's line of ci/sims.txt, the versions of iverilog/ghdl/verilator and KEY_EPOCH of
 # ci/sims.sh. The runner's own content is NOT in it: a comment there used to throw away
 # all 40 markers at once, and then the stage ran every bench.
@@ -36,6 +38,7 @@
 
 trx_io: designs/c64_basic/sim/trx_io designs/c64_basic/trx_io.v designs/c64_basic/trx_sys.v
 pot: designs/c64_basic/sim/pot designs/c64_basic/trx_io.v cores/trx_sid/rtl/trx_sid.v cores/trx_sid/rtl/pot_port.v
+protopad: designs/c64_basic/sim/protopad cores/icepi/c64_protopad.v
 cart_unit: designs/c64_basic/sim/cart_unit designs/c64_basic/cart_slot.v designs/c64_basic/cart_fill.v designs/c64_basic/trx_io.v
   tools/gen_cart_descriptors.py tools/cart_descriptors
   cores/icepi/c64_cartridge.v cores/icepi/c64_flash_amd.v cores/icepi/c64_eeprom_93c86.v cores/icepi/c64_action_replay
@@ -49,6 +52,8 @@ app_i2c: ci/sim_iv.sh designs/c64_basic/sim/tb_app_i2c.v designs/c64_basic/app_i
 bling: ci/sim_iv.sh designs/c64_basic/sim/tb_bling.v designs/c64_basic/bling_keyboard.v
 bling_io: ci/sim_iv.sh designs/c64_basic/sim/tb_bling_io.v designs/c64_basic/bling_io.v designs/c64_basic/bling_keyboard.v
 case_leds: ci/sim_iv.sh designs/c64_basic/sim/tb_case_leds.v designs/c64_basic/case_leds.v
+ui_buttons: ci/sim_iv.sh designs/c64_basic/sim/ui_buttons designs/c64_basic/sim/tb_ui_buttons.v designs/c64_basic/ui_buttons.v
+  designs/c64_basic/top.v designs/c64_basic/ultimate_sys.vhd designs/c64_basic/pins.xdc
 mig_arb: ci/sim_iv.sh designs/c64_basic/sim/tb_mig_arb.v @mig
 reu_map: ci/sim_iv.sh designs/c64_basic/sim/tb_reu_map.v designs/c64_basic/reu_ddr_map.v @mig
 udp_audio: ci/sim_iv.sh designs/c64_basic/sim/tb_udp_audio.v designs/c64_basic/udp_stream.v designs/c64_basic/udp_audio.v designs/c64_basic/stream_mux.v

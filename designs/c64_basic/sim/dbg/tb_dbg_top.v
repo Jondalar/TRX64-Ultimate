@@ -131,7 +131,7 @@ module tb_dbg_top (
     wire [3:0]  dp_be;
     wire [127:0] dp_rdata;
 
-    c64_core c64 (
+    c64_core c64 ( .pad_cfg(28'd0),
         .dbg_req(1'b1),            // T29: the outside port is wanted in every clock here
         .vmode(2'd0),                   // T40: PAL
         .clk(clk), .gclk(gclk), .gate_ce(gate_ce), .rst(rst), .halt_req(halt_req), .halted(halted),

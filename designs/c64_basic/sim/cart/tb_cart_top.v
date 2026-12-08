@@ -98,7 +98,7 @@ module tb_cart_top (
     wire [8:0]   fill_addr;
     wire [63:0]  fill_data;
 
-    c64_core c64 (
+    c64_core c64 ( .pad_cfg(28'd0),
         .dbg_req(1'b1), .clk2x(clk2x),            // T29: the outside port is wanted in every clock here
         .vmode(2'd0),                   // T40: PAL
         .clk(clk), .gclk(gclk), .gate_ce(gate_ce), .rst(rst), .halt_req(halt), .halted(halted),

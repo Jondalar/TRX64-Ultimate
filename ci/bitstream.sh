@@ -7,8 +7,8 @@
 #
 # A bitstream is built only when something that goes into it changed
 # (gateware_key in lib.sh): a push that only moves the software, the docs, the
-# benches or the CI gets the bitstream of the last good build with the same key
-# from /cache/bit/. A bitstream with failed timing is not a good build: WNS < 0
+# benches, the CI or the comments of the RTL (U31: the key hashes code only) gets
+# the bitstream of the last good build with the same key from /cache/bit/. A bitstream with failed timing is not a good build: WNS < 0
 # fails the stage and is not cached.
 #
 # bit-ue2 runs after `package`, only when asked for (ci/select.sh ue2: dispatch

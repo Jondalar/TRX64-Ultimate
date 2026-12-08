@@ -39,6 +39,7 @@ jobs:
       bits: ${{ steps.dispatch.outputs.bits }}
       cores: ${{ steps.dispatch.outputs.cores }}
       sims: ${{ steps.dispatch.outputs.sims }}
+      sims_shards: ${{ steps.dispatch.outputs.sims_shards }}
       sims_tier: ${{ steps.dispatch.outputs.sims_tier }}
       missing: ${{ steps.order.outputs.missing }}
       entries: ${{ steps.order.outputs.entries }}
@@ -342,6 +343,12 @@ jobs:
         with:
           name: hetzner-bits
           path: ${{ runner.temp }}/hetzner-bits
+      # U31: the key of ci/keys.sh (ci/publish_bits.py checks the entries against it) needs the pinned code-hash libraries (ci/code_hash.py);
+      # this GitHub-hosted job has no image that carries them
+      - name: Code-hash libraries (ci/install_codehash.sh, the pins of ci/codehash-requirements.txt)
+        run: |
+          ci/install_codehash.sh "$RUNNER_TEMP/codehash"
+          echo "CODE_HASH_LIBS=$RUNNER_TEMP/codehash" >> "$GITHUB_ENV"
       - name: App token (the builds repository's releases; ci/ephemeral/apptoken.sh)
         id: app
         env:
@@ -393,10 +400,13 @@ jobs:
       - name: Lint
         run: ci/lint.sh "$GROUP"
 
-  # the bitstream lane, step 2: the benches of ci/sims.txt, on demand only ("[sims]", the dispatch input, integration, tags), before Vivado. Per-bench
-  # PASS markers (ci/sims.sh) and the bench ROMs (ci/roms.py's store) are kept in GitHub's cache; a hosted job stops after 6 h.
+  # the bitstream lane, step 2: the benches of ci/sims.txt, on demand only ("[sims]", the dispatch input, integration, tags). U34
+  # (docs/specs/U34-sims-split.md): beside Vivado, not before it (the bitstream job does not wait for them; the Result does), and spread over
+  # runners (ci/sims.sh --shards: each long bench alone on its own, the others in groups). Per-bench PASS markers (ci/sims.sh) and the bench ROMs
+  # (ci/roms.py's store) are kept in GitHub's cache, one entry per runner; a runner without its own restores the newest of the lane (the
+  # markers are keyed by the bench's code, so a foreign one only costs a rerun). A hosted job stops after 6 h.
   sims:
-    name: "2 Sims (bits:${{ matrix.bits }}, tier ${{ needs.dispatch.outputs.sims_tier }})"
+    name: "2 Sims (bits:${{ matrix.bits }}, tier ${{ needs.dispatch.outputs.sims_tier }}, ${{ matrix.shard }})"
     needs: dispatch
     if: ${{ !cancelled() && needs.dispatch.result == 'success' && needs.dispatch.outputs.sims != '[]' }}
     runs-on: ubuntu-latest
@@ -406,11 +416,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        bits: ${{ fromJSON(needs.dispatch.outputs.sims) }}
+        include: ${{ fromJSON(needs.dispatch.outputs.sims_shards) }}
     env:
       CI_BRANCH: ${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.number) || github.ref_name }}
       CI_REF_TYPE: ${{ github.ref_type }}
       TIER: ${{ needs.dispatch.outputs.sims_tier }}
+      BENCHES: ${{ matrix.benches }}
       # ci/sims.sh: the hosted runner's speed varies by a third, so its benches get 1.5 times ci/sims.txt's timeouts
       CI_SIMS_TMO_PCT: "150"
     steps:
@@ -435,22 +446,25 @@ jobs:
       - uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684   # v4.2.3
         with:
           path: ${{ env.CI_TEMP }}/ci-cache
-          # one key per run and leg; the leg restores its newest entry
-          key: ci-cache-sims-${{ matrix.bits }}-${{ github.sha }}
+          # one key per run and runner; the runner restores its newest entry, else the lane's newest
+          key: ci-cache-sims-${{ matrix.bits }}-${{ matrix.shard }}-${{ github.sha }}
           restore-keys: |
+            ci-cache-sims-${{ matrix.bits }}-${{ matrix.shard }}-
             ci-cache-sims-${{ matrix.bits }}-
       - name: Benches
-        run: ci/sims.sh -t "$TIER"
+        shell: bash
+        run: |
+          read -ra benches <<< "$BENCHES"
+          ci/sims.sh -t "$TIER" "${benches[@]}"
 
   # the bitstream lane - 3 key, 6 Vivado (the builder, while this job waits at the environment bitstreams; U27: or the hz_* jobs, which this job
   # needs, and then the environment bitstreams-hetzner, which waits for nothing: the builder may be off), 7 report, 11 keep (the entry restored
-  # from the builds repository, D40: GitHub's cache first), 13 to the lanes (the artifact bits-<lane>)
+  # from the builds repository, D40: GitHub's cache first), 13 to the lanes (the artifact bits-<lane>). U34: it does not wait for the benches.
   bits:
     name: "Bitstream ${{ matrix.bits }}: key, Vivado (${{ needs.dispatch.outputs.vivado_host }}), report"
-    needs: [dispatch, approve, sims, hz_publish]
+    needs: [dispatch, approve, hz_publish]
     if: >-
       ${{ !cancelled() && needs.dispatch.result == 'success' && needs.approve.result != 'failure' && needs.approve.result != 'cancelled'
-      && needs.sims.result != 'failure' && needs.sims.result != 'cancelled'
       && (needs.dispatch.outputs.vivado_host != 'hetzner' || needs.dispatch.outputs.missing != 'true' || needs.hz_publish.result == 'success') }}
     runs-on: ubuntu-latest
     environment: ${{ needs.dispatch.outputs.vivado_host == 'hetzner' && 'bitstreams-hetzner' || 'bitstreams' }}
