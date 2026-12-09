@@ -351,8 +351,8 @@ Built:
   the SDK release files (key: hash of `sdk.pin`), the restored bitstream entry (key: the entry name, D40), the bench markers and ROM store
   (`ci-cache-sims-c64_basic-<sha>`, shared with the nightly), Gideon's ROM folder (key: its commit). Not taken: ccache (D41): the SDK's makefiles
   call `$(RV_PREFIX)gcc`/`ld` with no launcher, and a launcher in `RV_PREFIX` would also front `ld`.
-- **4, sims, emulator, workflow lint.** `ci/select.sh sims-demand` (MultiCore's rule: 2 on `integration`, `integ-*`, `release/*`, tags,
-  `SIMS_INPUT=true` or `[sims]`, else 0; `sims-tier` stays for Gitea); the matrix's `sims` job runs `ci/sims.sh -t <tier>` before Vivado (U34, 2026-12-07: beside it, over several runners);
+- **4, sims, emulator, workflow lint.** `ci/select.sh sims-demand` (MultiCore's rule: 2 on `integration`, `integ-*`, `release/*`,
+  `SIMS_INPUT=true` or `[sims]`, else 0; a tag 0 unless dispatched with sims, U35, where MultiCore's rule says 2; `sims-tier` stays for Gitea); the matrix's `sims` job runs `ci/sims.sh -t <tier>` before Vivado (U34, 2026-12-07: beside it, over several runners);
   `.github/workflows/nightly.yml` runs tier 2 (schedule, dispatch, or a push to `scratch/nightly/**` with `[nightly]` until the switch). The emulator
   step: `ci/emu_roms.sh` fetches `roms/` of GideonZ/1541ultimate 700c7f2f (MultiCore's pin; tree id e3085066 read from GitHub 2026-11-25) and checks
   the tree id, then `emu_ops.py --check base/ops_trx64u.txt` runs the `.cor` with its own app; no work directory is kept (it holds the ROMs).
