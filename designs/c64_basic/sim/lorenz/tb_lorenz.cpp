@@ -46,6 +46,7 @@
 static Vc64_core *top;
 static uint64_t clocks;
 static int border = -1;            // colour of one pixel in the top border, sampled every frame
+static int d7ff = -1;              // the last CPU write to $D7FF, VICE's debug cart register
 #ifdef TRACE
 static VerilatedVcdC *tfp;
 static uint64_t trace_from = ~0ull, trace_to = 0;
@@ -82,6 +83,7 @@ static void tick()
     top->clk2x = 0;
     top->eval();
     if (top->pix_y == 40 && top->pix_x == 200) border = top->pix_color;
+    if (top->d7ff_ev) d7ff = top->d7ff_data;
 #ifdef TRACE
     if (tfp && clocks >= trace_from && clocks < trace_to) tfp->dump(clocks * 2 + 1);
 #endif
@@ -204,8 +206,31 @@ static int run(const char *state, const char *prgfile, uint64_t budget, uint64_t
     poke(0x00C6, 4);
     uint64_t start = clocks / 32;
     int red = 0;
+    // VICE_BORDER=1: the VICE testprogs' verdict instead (general/fuxxortest and others): a write
+    // to $D7FF, VICE's debug cart register ($00 pass, $FF fail, as general/ram0001 reports), or
+    // else the border green (5) for a pass, red (2) for a fail, held for 10 samples
+    const bool vice_border = getenv("VICE_BORDER") != nullptr;
+    int vgreen = 0, vred = 0;
+    d7ff = -1;
     while (clocks / 32 - start < budget) {
         run_cycles(20000);
+        if (vice_border) {
+            if (d7ff == 0x00 || d7ff == 0xFF) {
+                printf("%s %llu ($D7FF = $%02X)\n", d7ff == 0 ? "ok" : "FAIL",
+                       (unsigned long long)(clocks / 32 - start), d7ff);
+                show();
+                return d7ff == 0 ? 0 : 1;
+            }
+            vgreen = border == 5 ? vgreen + 1 : 0;
+            vred   = border == 2 ? vred + 1 : 0;
+            if (vgreen == 10 || vred == 10) {
+                printf("%s %llu (border %d)\n", vgreen == 10 ? "ok" : "FAIL",
+                       (unsigned long long)(clocks / 32 - start), border);
+                show();
+                return vgreen == 10 ? 0 : 1;
+            }
+            continue;
+        }
         for (int r = 4; r < 25; r++)
             if (row(r).find("LOAD ERROR") != std::string::npos) {
                 printf("ok %llu\n", (unsigned long long)(clocks / 32 - start));
