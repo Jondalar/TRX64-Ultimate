@@ -204,8 +204,23 @@ static int run(const char *state, const char *prgfile, uint64_t budget, uint64_t
     poke(0x00C6, 4);
     uint64_t start = clocks / 32;
     int red = 0;
+    // VICE_BORDER=1: the VICE testprogs' verdict instead (general/fuxxortest and others): the border
+    // green (5) for a pass, red (2) for a fail, held for 10 samples
+    const bool vice_border = getenv("VICE_BORDER") != nullptr;
+    int vgreen = 0, vred = 0;
     while (clocks / 32 - start < budget) {
         run_cycles(20000);
+        if (vice_border) {
+            vgreen = border == 5 ? vgreen + 1 : 0;
+            vred   = border == 2 ? vred + 1 : 0;
+            if (vgreen == 10 || vred == 10) {
+                printf("%s %llu (border %d)\n", vgreen == 10 ? "ok" : "FAIL",
+                       (unsigned long long)(clocks / 32 - start), border);
+                show();
+                return vgreen == 10 ? 0 : 1;
+            }
+            continue;
+        }
         for (int r = 4; r < 25; r++)
             if (row(r).find("LOAD ERROR") != std::string::npos) {
                 printf("ok %llu\n", (unsigned long long)(clocks / 32 - start));
