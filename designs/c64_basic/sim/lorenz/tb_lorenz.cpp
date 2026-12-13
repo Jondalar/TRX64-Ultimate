@@ -18,6 +18,8 @@
 // Environment: FILLRAM=seed fills the RAM from $0801 with random bytes first;
 // KEEPIO=1 leaves the RAM under $D000-$DFFF as it is (it is cleared by default).
 // VMODE=0..3 (T40 System Mode: PAL, NTSC, PAL-60, NTSC-50) for boot.
+// VICE_BORDER=1 (U36): the VICE testprogs' verdict for run instead: a CPU write to $D7FF ($00 pass,
+// $FF fail), else the border held at green (5, pass) or red (2, fail) for 10 samples.
 //
 //   tb_lorenz modes <state> [new mode]     (T40) restore a booted state, start a
 //                                          probe at $C000 (TOD from 0, a loop
