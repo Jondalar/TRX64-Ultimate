@@ -3,7 +3,7 @@
 **Status:** 🔨 built 2026-12-06 on branch `u33-board-buttons` (from `integration` b63f500e): MultiCore's T195 host change 1:1, as Kawari's K6;
 bench `ui_buttons` green here; the first CI run missed timing by 0.023 ns on the app CPU's path into `trx_io`, which now registers
 the bus request (§4): bitstream WNS +0.056 ns (run 47710621333); the emulator test's version limit fixed in `ci/lane.sh` (§4); CI run
-47719347262 green. On `integration` (PR #24, 2026-12-07); the board test needs a button cable on the header (§5).
+47719347262 green. On `integration` (PR #24, 2026-12-07), in v0.4.0 (`main` 20e62b36, PR #28, 2026-12-08); the board test needs a button cable on the header (§5).
 **Repo:** TRX64-Ultimate: `designs/c64_basic/{ui_buttons.v,top.v,ultimate_sys.vhd,pins.xdc,build.tcl}`, `designs/c64_basic/sim/tb_ui_buttons.v`,
 `designs/c64_basic/sim/ui_buttons/run.sh`; `ci/sims.txt`, `ci/sims.deps`; the timing fix (§4):
 `designs/c64_basic/trx_io.v`, `top.v`, the `trx_io` instances of the benches `trx_io`, `pot`, `cart_unit`, `pixlayer` and `sampler/sm_io_top.v`;
@@ -106,4 +106,6 @@ Kawari's seven mutants: Alex, 2026-12-06 (relayed by Kawari): mutation testing o
   47700671995: no gain, removed again). Alex: fix the path; `trx_io` registers the bus request (run 47702536616: lint red,
   `rtl_check` does not follow page 6's registered request; page 6 back on the bus).
 - **2026-12-07:** run 47710621333: lint and bitstream green (WNS +0.056 ns), the emulator test red on the `.cor` version's length
-  (branch name); `ci/lane.sh` cuts the branch to 14 characters. Run 47719347262 green.
+  (branch name); `ci/lane.sh` cuts the branch to 14 characters. Run 47719347262 green. Merged into `integration` (PR #24, Alex).
+- **2026-12-08:** on `main` (PR #28, 20e62b36) and released as v0.4.0 (pre-release `fw-v0.4.0-20e62b36`, tag run 47992000066 green);
+  MultiCore pins it. Board test still open.

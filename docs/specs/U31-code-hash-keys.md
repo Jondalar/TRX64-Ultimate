@@ -3,7 +3,8 @@
 **Status:** 🔨 built 2026-12-05 on branch `ci-codehash` (from `integration` 5616359): MultiCore's T215 normaliser, the keys and the
 "changed" decisions on it, the libraries on every machine that makes a key; proofs 1-3 green (§4); CI run 47523772526 green (0c96563,
 new key `c64u-4460a69eb7947d00` built once on Hetzner, WNS +0.033 ns, §4). Merged into `integration` 2026-12-05 (PR #23, Alex); its first
-integration run 47535706668 ran every bench once, green. `main` waits for the builder's key-code list (§5).
+integration run 47535706668 ran every bench once, green. On `main` (PR #28, 20e62b36, v0.4.0, 2026-12-08) without the builder's
+key-code list (§5): a `VIVADO_HOST=builder` run fails until that list has `ci/code_hash.py`; `VIVADO_HOST` is `hetzner`.
 **Repo:** TRX64-Ultimate: `ci/code_hash.py`, `ci/test_code_hash.py`, `ci/install_codehash.sh`, `ci/codehash-requirements.txt` (new, from
 MultiCore); `ci/lib.sh` (`tree_key`, `files_key`), `ci/lane.sh` (`differs`), `ci/dispatch.py`; `ci/ephemeral/codehash.sh` (new),
 `ci/ephemeral/vivado_build.sh`, `ci/ephemeral/vivado.sh`; `.github/workflows/matrix.yml` (`hz_publish`), `ephemeral-b.yml` (`report`);
@@ -133,7 +134,7 @@ Local checks on a Mac (Python 3.12, the pins installed by `ci/install_codehash.s
 ## 5. Open
 
 - **The builder's key code (FW row):** the builder (`trx64mc-builder`) runs `ci/keys.sh` with the files its list `pull/keycode-fw.txt`
-  names (`ci/keys.sh`, `ci/lib.sh`) from our trusted ref `main`. Once U31 is on `main`, `ci/lib.sh` calls `ci/code_hash.py`, which that
+  names (`ci/keys.sh`, `ci/lib.sh`) from our trusted ref `main`. U31 is on `main` (2026-12-08), so `ci/lib.sh` calls `ci/code_hash.py`, which that
   list lacks: the builder's key run fails (`builder/order` error) until the list gains `ci/code_hash.py` (and `ci/codehash-requirements.txt`,
   as MultiCore's list has), or `FW_KEYCODE_LIST` names such a list. Between the merge into `integration` and `main`, a builder build
   (`VIVADO_HOST=builder`) of an `integration` commit computes the old raw key with `main`'s code against the work order's normalised one:
@@ -149,3 +150,5 @@ Local checks on a Mac (Python 3.12, the pins installed by `ci/install_codehash.s
 - **2026-12-05:** CI run 47523772526 green; the new key built once on Hetzner (WNS +0.033 ns). Waits for Alex's merge; the builder's
   key-code list (§5) before `main`.
 - **2026-12-05:** merged into `integration` (PR #23, Alex); run 47535706668 green (every bench once, the new keys).
+- **2026-12-08:** on `main` (PR #28, 20e62b36, v0.4.0) with the builder's key-code list still open (§5, named in PR #28);
+  the `main` run 47990491689 and the tag run 47992000066 took the bitstream on the Hetzner path, not the builder.

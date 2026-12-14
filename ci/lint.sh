@@ -74,7 +74,10 @@ check "select.sh" bash -c '
   EXPECT=0   t sims-demand GITHUB_REF_NAME=main GITHUB_EVENT_NAME=push &&
   EXPECT=0   t sims-demand GITHUB_REF_NAME=t40 GITHUB_EVENT_NAME=push &&
   EXPECT=2   t sims-demand GITHUB_REF_NAME=integration GITHUB_EVENT_NAME=push &&
-  EXPECT=2   t sims-demand GITHUB_REF_NAME=v0.4.0 GITHUB_REF_TYPE=tag GITHUB_EVENT_NAME=push &&
+  EXPECT=0   t sims-demand GITHUB_REF_NAME=v0.4.0 GITHUB_REF_TYPE=tag GITHUB_EVENT_NAME=push &&
+  EXPECT=0   t sims-demand GITHUB_REF_NAME=v0.4.0 GITHUB_REF_TYPE=tag GITHUB_EVENT_NAME=push "CI_MSG=x [sims]" &&
+  EXPECT=2   t sims-demand GITHUB_REF_NAME=v0.4.0 GITHUB_REF_TYPE=tag GITHUB_EVENT_NAME=workflow_dispatch SIMS_INPUT=true &&
+  EXPECT=2   t sims-demand GITHUB_REF_NAME=release/1 GITHUB_EVENT_NAME=push &&
   EXPECT=2   t sims-demand CI_BRANCH=pr-7 GITHUB_REF_NAME=7/merge SIMS_INPUT=true &&
   EXPECT=0   t sims-demand CI_BRANCH=pr-7 GITHUB_REF_NAME=7/merge SIMS_INPUT=false &&
   EXPECT=2   t sims-demand GITHUB_REF_NAME=t40 GITHUB_EVENT_NAME=push "CI_MSG=x [sims]"'

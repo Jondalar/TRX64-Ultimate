@@ -535,6 +535,30 @@ def test_openbus(t):
         if not turbo:
             check(all(v >> 4 in {x >> 4 for x in vic} for v in h), "colour RAM upper nibble = VIC byte")
 
+def port01(t, turbo):
+    """t/port01.asm (writes $2F to $00, $37 to $01) after $A5 into RAM $0000/$0001: the RAM bytes"""
+    t.cmd("reu 0")
+    if turbo: t.cmd("cfg 00 8f", "run 2000")
+    t.cmd("poke 0 a5", "poke 1 a5", "poke c0ff 0", "load " + asm("port01"), "sys c000", "run 20000")
+    for _ in range(40):
+        if t.peek(0xC0FF)[0]: break
+        t.cmd("run 5000")
+    assert t.peek(0xC0FF)[0] == 1, "port01.asm did not finish"
+    return t.peek(0x0000, 2)
+
+def test_port01(t):
+    """U36 (VICE zero_store, general/ram0001): a CPU write to $00/$01 leaves the VIC's phi1 byte in the RAM
+    underneath (idle fetch $5C, refresh $11, sprite pointer $22), not the CPU's byte ($2F, $37), at 1 MHz. In turbo
+    c64_turbo.v writes RAM itself and the CPU's byte lands there (Alex, 2026-12-13: turbo stays so): printed."""
+    vic = {0x5C, 0x11, 0x22}
+    r = port01(t, 0)
+    print("1 MHz: RAM $0000 = $%02X, $0001 = $%02X" % tuple(r))
+    check(r[0] in vic and r[1] in vic, "1 MHz: RAM under $00/$01 holds the VIC byte, not $2F/$37 or the old $A5")
+    tt = fresh()
+    r = port01(tt, 1)
+    tt.close()
+    print("turbo: RAM $0000 = $%02X, $0001 = $%02X (the CPU's byte, not changed by U36)" % tuple(r))
+
 TESTS = {k[5:]: v for k, v in globals().items() if k.startswith("test_")}
 if __name__ == "__main__":
     ensure_state()

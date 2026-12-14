@@ -1499,6 +1499,7 @@ c64_bus_arbiter c64_bus_arbiter_0 (
   .cpu_pout  (pout_a),
   .cpu_pin   (cpu_pin),
   .cpu_we    (we_a),
+  .cpu_port_wr (we_a && addr_a[15:1] == 15'd0 && !ext_dma_cyc),
   .cpu_pc    (cpu_pc),
   .cpu_irq   (cpu_irq),
   .cpu_nmi   (cpu_nmi),

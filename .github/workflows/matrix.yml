@@ -400,7 +400,7 @@ jobs:
       - name: Lint
         run: ci/lint.sh "$GROUP"
 
-  # the bitstream lane, step 2: the benches of ci/sims.txt, on demand only ("[sims]", the dispatch input, integration, tags). U34
+  # the bitstream lane, step 2: the benches of ci/sims.txt, on demand only ("[sims]", the dispatch input, integration; no tag, U35). U34
   # (docs/specs/U34-sims-split.md): beside Vivado, not before it (the bitstream job does not wait for them; the Result does), and spread over
   # runners (ci/sims.sh --shards: each long bench alone on its own, the others in groups). Per-bench PASS markers (ci/sims.sh) and the bench ROMs
   # (ci/roms.py's store) are kept in GitHub's cache, one entry per runner; a runner without its own restores the newest of the lane (the
