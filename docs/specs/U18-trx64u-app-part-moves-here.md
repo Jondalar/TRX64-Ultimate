@@ -1319,7 +1319,7 @@ Nothing decided yet.
     `drv_fake.h` in the SDK headers, TOML A names in record 6's register numbers, and P2-6's replacement of
     `lib->find`.
   - Ours, open: trx64u's `.cor` carries the version `<branch>-<sha8>`, while contract §2's shown form is
-    `x.y.z-dev+<sha8>`, as `trx64g.cor` has it.
+    `x.y.z-dev+<sha8>`, as `trx64g.cor` has it. Closed by U38 (2026-12-14): `<x.y.z>-dev+<sha8>`, `x.y.z` on a tag.
   - `software/trx64u/README.md`'s record 8 note was stale (the base installs record 8 before it scans `apps/`):
     corrected.
   - MultiCore's fact check of it followed (21 wrong statements, mostly of their sections 1-12, and the 0.4.6 state on
