@@ -26,7 +26,8 @@
 #      repository and names the commit
 #      (Alex makes the tag, on a commit whose VERSION names x.y.z: the tag build refuses another, U38; gh release create --verify-tag never makes one);
 #   5. without --publish: prints what would be published; with it: gh release create v<x.y.z> as a draft with every file of the pre-release, then
-#      published once the draft holds them all.
+#      published once the draft holds them all. The publish (a person's token: a release made with GITHUB_TOKEN starts no workflow) starts
+#      .github/workflows/registry.yml, which hands the release's trx64u.cor to the registry of MultiCore cores (U39).
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$HERE/.." && pwd)"
