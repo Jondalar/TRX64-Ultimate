@@ -9,6 +9,7 @@
 #   manifest.json   source repository, commit, ref, the .cor's version, the bitstream entry and its release, the SDK it was linked from, and `files`:
 #                   SHA-256 and size of each of the two files above
 #   SHA256SUMS      the four files
+# Inside GitHub Actions the step output `tag` names the published pre-release: the job registry of a v* tag hands it to the registry (U39).
 # No ELF, report or bitstream goes in: the bitstream release <prefix>bit-<entry> holds the bitstream and its reports.
 #
 #   ci/prerelease.sh     env: CI_DELIVER_IN (the directory of the artifact deliver-trx64u), CI_STAGE (default ./prerelease-stage),
@@ -52,3 +53,4 @@ PY
 echo "prerelease: $tag staged in $stage"
 [ -z "${PRERELEASE_NO_PUBLISH:-}" ] || { echo "prerelease: PRERELEASE_NO_PUBLISH set, nothing published"; exit 0; }
 python3 -I "$CI_CODE/ci/publish_release.py" --dir "$stage" --tag "$tag" --sha "$sha"
+[ -z "${GITHUB_OUTPUT:-}" ] || echo "tag=$tag" >> "$GITHUB_OUTPUT"

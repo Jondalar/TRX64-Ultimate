@@ -9,7 +9,8 @@
 # tree:
 #  - shell: bash -n and shellcheck (errors only) over ci/, tools/, vivado/ and the benches
 #  - python: byte-compile and ruff's syntax/undefined-name rules (E9, F63, F7, F82)
-#  - the workflows: parse, every `needs:` names a job, every `uses:` a file (.gitea and .github); tools/check_workflows.py over .github
+#  - the workflows: parse, every `needs:` names a job, every job's `uses:` a file of this tree or a workflow of another repository pinned by a
+#    commit (U39; .gitea and .github); tools/check_workflows.py over .github
 #    (pinned actions and images, no self-hosted runner, permissions, the pre-release job's guard, the jobs' outputs)
 #  - ci/select.sh: its answers for the cases the workflows rely on
 #  - cor_version of ci/lib.sh (U38): x.y.z on a v* tag that names VERSION, <x.y.z>-dev+<sha8> elsewhere, refused otherwise; VERSION is x.y.z
@@ -98,8 +99,9 @@ check "cor_version (U38)" bash -c '
   rm "$d/VERSION" && ! t CI_BRANCH=main &&
   grep -q -x -E "(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)" VERSION'
 check "workflow" python3 - <<'PY'
-import glob, os, sys, yaml
+import glob, os, re, sys, yaml
 ok = True
+REMOTE = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/\.github/workflows/[A-Za-z0-9_.-]+\.ya?ml@[0-9a-f]{40}")
 for p in glob.glob(".gitea/workflows/*.yml") + glob.glob(".github/workflows/*.yml"):
     jobs = yaml.safe_load(open(p))["jobs"]
     for name, j in jobs.items():
@@ -107,8 +109,11 @@ for p in glob.glob(".gitea/workflows/*.yml") + glob.glob(".github/workflows/*.ym
         for n in [needs] if isinstance(needs, str) else needs:
             if n not in jobs:
                 print(f"{p}: job {name} needs {n}, which does not exist"); ok = False
-        if "uses" in j and not os.path.exists(j["uses"]):
-            print(f"{p}: job {name} uses {j['uses']}, which does not exist"); ok = False
+        u = str(j.get("uses", ""))
+        if u.startswith("./") and not os.path.exists(u):
+            print(f"{p}: job {name} uses {u}, which does not exist"); ok = False
+        elif u and not u.startswith("./") and not REMOTE.fullmatch(u):
+            print(f"{p}: job {name} uses {u}: neither a file of this tree nor a workflow of another repository pinned by a commit"); ok = False
 sys.exit(0 if ok else 1)
 PY
 check "workflow lint (.github, U20 B)" bash -c 'python3 tools/check_workflows.py --selftest && python3 tools/check_workflows.py'
