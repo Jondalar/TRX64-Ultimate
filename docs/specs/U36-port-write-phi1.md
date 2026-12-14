@@ -1,7 +1,7 @@
 # U36 — A CPU write to $0000/$0001 leaves the phi1 byte in RAM
 
-**Status:** 🔨 built 2026-12-13 on branch `u36-port-write-phi1` (from `integration`); open: the PR, the board test
-(`general/ram0001/test1.prg`, `general/fuxxortest/ef2-inst4a.prg`).
+**Status:** 🔨 built 2026-12-13 on branch `u36-port-write-phi1` (from `integration`), board test passed 2026-12-14
+(`general/ram0001/test1.prg`, `general/fuxxortest/ef2-inst4a.prg`); open: PR #31, the release v0.4.1.
 **Repo:** TRX64-Ultimate: `cores/icepi/c64_top.v`, `cores/icepi/c64_bus_arbiter.v`; benches
 `designs/c64_basic/sim/turbo` (`port01`), `designs/c64_basic/sim/lorenz` (`VICE_BORDER=1`).
 
@@ -33,11 +33,17 @@ byte (`ram_din = cpu_dout`). VICE's testprogs `general/ram0001/test1.prg` and `g
   bench with `integration`'s RTL and with this change: `ef2-inst4a` and `ram0001/test1` FAIL before, ok after; `ef1-nmi`,
   `ef2-inst2`, `ef2-inst3`, `ef2-inst4b`, `ef2-inst4c` ok in both. Not run: `test-fuxxored.prg` and `ef2-inst1` (they need
   a 1541). The testprogs come from VICE's SVN (`testprogs/general`) and are not in the tree.
+- Board (2026-12-14, Alex): `ram0001/test1.prg` and `ef2-inst4a.prg` green on the C64U (6510: the port reads `$35`, so
+  `ef2-inst4a` passes here; on MultiCore's c128 it reads `$75`, T306 D6).
+- Our pipeline 49166602705 (13bfd32, Hetzner): timing met, WNS 0.002 ns, 28,508 LUT (87.45 %); trx64u emulator tests green.
 - Vivado (enver-haase's runs, PR #30): default build timing met, WNS 0.002 ns, 87.45 % LUT. Kawari's build of the same
   change: WNS +0.009 ns.
 
 ## 4. History
 
+- **2026-12-14:** board test passed (Alex: "beide grün"): `trx64u-u36.cor` (pipeline 49166602705 of 13bfd32, c64_basic WNS
+  0.002 ns, 87.45 % LUT) from `/SD/cores/` with the stock ROMs in its own `roms/`; `ram0001/test1.prg` and `ef2-inst4a.prg`
+  both turn the border green. Alex: release it (v0.4.1).
 - **2026-12-13:** Alex: fix it now, not wait for PR #30's board test. Built on `u36-port-write-phi1`: PR #30's commits,
   Kawari's `port01` bench, `VICE_BORDER` in the Lorenz bench's header. Lorenz before/after and the turbo bench on the
   builder (§3).
