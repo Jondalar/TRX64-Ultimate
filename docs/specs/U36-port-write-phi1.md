@@ -1,7 +1,8 @@
 # U36 — A CPU write to $0000/$0001 leaves the phi1 byte in RAM
 
 **Status:** 🔨 built 2026-12-13 on branch `u36-port-write-phi1` (from `integration`), board test passed 2026-12-14
-(`general/ram0001/test1.prg`, `general/fuxxortest/ef2-inst4a.prg`); open: PR #31, the release v0.4.1.
+(`general/ram0001/test1.prg`, `general/fuxxortest/ef2-inst4a.prg`), on `integration` 2026-12-14 (PR #31); open: the release
+v0.4.1.
 **Repo:** TRX64-Ultimate: `cores/icepi/c64_top.v`, `cores/icepi/c64_bus_arbiter.v`; benches
 `designs/c64_basic/sim/turbo` (`port01`), `designs/c64_basic/sim/lorenz` (`VICE_BORDER=1`).
 
@@ -44,6 +45,8 @@ byte (`ram_din = cpu_dout`). VICE's testprogs `general/ram0001/test1.prg` and `g
 - **2026-12-14:** board test passed (Alex: "beide grün"): `trx64u-u36.cor` (pipeline 49166602705 of 13bfd32, c64_basic WNS
   0.002 ns, 87.45 % LUT) from `/SD/cores/` with the stock ROMs in its own `roms/`; `ram0001/test1.prg` and `ef2-inst4a.prg`
   both turn the border green. Alex: release it (v0.4.1).
+  PR #31 merged (`integration` 456ad120; PR #30 counts as merged, same commits); its run 49329089517 green, tier 2
+  benches (turbo PASS with `port01`), bitstream, emulator tests.
 - **2026-12-13:** Alex: fix it now, not wait for PR #30's board test. Built on `u36-port-write-phi1`: PR #30's commits,
   Kawari's `port01` bench, `VICE_BORDER` in the Lorenz bench's header. Lorenz before/after and the turbo bench on the
   builder (§3).
