@@ -1,7 +1,7 @@
 # U39 — A v* tag hands its pre-release to the registry of MultiCore cores
 
-**Status:** 🔨 built 2026-12-14 on branch `u39-registry-job` (from `u38-cor-semver`); open: the PR, the branch run, the next tag's run (the
-first real proof; no tag only to test).
+**Status:** 🔨 built 2026-12-14 on branch `u39-registry-job` (from `u38-cor-semver`), PR #36, branch run 49391480356 green; open: the merge,
+the next tag's run (the first real proof; no tag only to test).
 **Repo:** TRX64-Ultimate: `.github/workflows/pipeline.yml` (job `registry`, the output `tag` of job `prerelease`), `ci/prerelease.sh` (the
 step output), `ci/lint.sh` (check "workflow").
 
@@ -42,3 +42,5 @@ by each core repository after its release. Alex's go here for the call, with `ma
 
 - **2026-12-14:** MultiCore cancelled the per-repository step (U37's draft stays uncommitted, nothing pushed) and sent the call after
   registry PR #6. Alex: go, with `maintained: trx64u`. Built on `u39-registry-job`.
+  Branch run 49391480356 (c7e874f9) green: GitHub started it (no `startup_failure`: the pin is allowed), lint "workflow" and
+  "workflow lint" ok, job `registry` skipped on a branch as its `if:` says, the `.cor` `0.4.2-dev+c7e874f9` through the emulator test.
