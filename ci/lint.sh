@@ -12,6 +12,7 @@
 #  - the workflows: parse, every `needs:` names a job, every `uses:` a file (.gitea and .github); tools/check_workflows.py over .github
 #    (pinned actions and images, no self-hosted runner, permissions, the pre-release job's guard, the jobs' outputs)
 #  - ci/select.sh: its answers for the cases the workflows rely on
+#  - cor_version of ci/lib.sh (U38): x.y.z on a v* tag that names VERSION, <x.y.z>-dev+<sha8> elsewhere, refused otherwise; VERSION is x.y.z
 #  - ci/vivado.env against the Gitea bitstream stage (tools/check_vivado_env.py); ci/keys.sh against gateware_key of ci/lib.sh
 #  - U31: ci/code_hash.py's self-test (ci/test_code_hash.py); one trx64u-build digest in the workflows and ci/ephemeral/codehash.sh (the Hetzner
 #    builds take their code-hash libraries from that image, so their keys come from the libraries of the dispatcher's)
@@ -81,6 +82,21 @@ check "select.sh" bash -c '
   EXPECT=2   t sims-demand CI_BRANCH=pr-7 GITHUB_REF_NAME=7/merge SIMS_INPUT=true &&
   EXPECT=0   t sims-demand CI_BRANCH=pr-7 GITHUB_REF_NAME=7/merge SIMS_INPUT=false &&
   EXPECT=2   t sims-demand GITHUB_REF_NAME=t40 GITHUB_EVENT_NAME=push "CI_MSG=x [sims]"'
+check "cor_version (U38)" bash -c '
+  d="$(mktemp -d)"; trap "rm -rf \"\$d\"" EXIT
+  git -C "$d" init -q && git -C "$d" -c user.name=t -c user.email=t@t.invalid commit -q --allow-empty -m t || exit 1
+  s="$(git -C "$d" rev-parse HEAD)"
+  v() { printf "%s\n" "$1" > "$d/VERSION"; }
+  t() { env -i HOME="$HOME" PATH="$PATH" CI_DATA_ROOT="$d" "$@" bash -c ". ci/lib.sh && cor_version" 2>/dev/null; }
+  v 0.4.2 &&
+  [ "$(t CI_BRANCH=main CI_REF_TYPE=branch)" = "0.4.2-dev+${s:0:8}" ] &&
+  [ "$(t GITHUB_REF_NAME=u38-cor-semver GITHUB_REF_TYPE=branch)" = "0.4.2-dev+${s:0:8}" ] &&
+  [ "$(t CI_BRANCH=v0.4.2 CI_REF_TYPE=tag)" = 0.4.2 ] &&
+  ! t CI_BRANCH=v0.4.3 CI_REF_TYPE=tag && ! t CI_BRANCH=0.4.2 CI_REF_TYPE=tag &&
+  v 0.4 && ! t CI_BRANCH=main && v 00.4.2 && ! t CI_BRANCH=main && v "0.4.2-rc1" && ! t CI_BRANCH=main &&
+  v 1000.1000.1000 && ! t CI_BRANCH=main && [ "$(t CI_BRANCH=v1000.1000.1000 CI_REF_TYPE=tag)" = 1000.1000.1000 ] &&
+  rm "$d/VERSION" && ! t CI_BRANCH=main &&
+  grep -q -x -E "(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)" VERSION'
 check "workflow" python3 - <<'PY'
 import glob, os, sys, yaml
 ok = True

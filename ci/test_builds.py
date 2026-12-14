@@ -382,7 +382,7 @@ def main():
         delivered = ("trx64u.cor", "trex_crt.u2a", "trx64u.elf", "deliver.json")
         for n, b in zip(delivered[:3], (b"COR", b"TREX", b"ELF")):
             open(os.path.join(dl, n), "wb").write(b)
-        json.dump({"commit": head, "version": "main-" + head[:8], "bitstream": {"entry": KEY}, "sdk": {"version": "0.0.1"}}, open(os.path.join(dl, "deliver.json"), "w"))
+        json.dump({"commit": head, "version": "0.4.2-dev+" + head[:8], "bitstream": {"entry": KEY}, "sdk": {"version": "0.0.1"}}, open(os.path.join(dl, "deliver.json"), "w"))
         write_sums(dl, delivered)
         pst = os.path.join(td, "pstage")
         prenv = dict(base, MC_SRC_REPO="owner/src", CI_DELIVER_IN=dl, CI_STAGE=pst, PRERELEASE_NO_PUBLISH="1", CI_BRANCH="main", CI_REF_TYPE="branch")
@@ -403,7 +403,7 @@ def main():
         emu_ops = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(emu_ops)
         trex = u2a("trex_crt", b"T" * 33)
-        corb = small_cor("main-cccccccc", [("apps/other.u2a", b"X" * 5), ("apps/trex_crt.u2a", trex)])
+        corb = small_cor("0.4.2-dev+cccccccc", [("apps/other.u2a", b"X" * 5), ("apps/trex_crt.u2a", trex)])
         with open(os.path.join(td, "c.cor"), "wb") as f:
             f.write(corb)
         _, recs, _ = emu_ops.read_cor(os.path.join(td, "c.cor"))
@@ -414,7 +414,7 @@ def main():
         renv = dict(base, MC_SRC_REPO="owner/src")
 
         def release(label, files, rc, text, size=None):
-            m = {"source_repo": "owner/src", "commit": "c" * 40, "version": "main-cccccccc",
+            m = {"source_repo": "owner/src", "commit": "c" * 40, "version": "0.4.2-dev+cccccccc",
                  "files": {n: {"sha256": hashlib.sha256(b).hexdigest(), "size": len(b)} for n, b in files.items() if n != "notes.txt"}}
             if size:
                 m["files"][size]["size"] += 1

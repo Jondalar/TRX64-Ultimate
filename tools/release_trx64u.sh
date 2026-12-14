@@ -24,7 +24,7 @@
 #   4. with --publish: the version is a plain x.y.z (a release is made from the pre-release of its tag build), the public-tree check passes on every file
 #      (tools/check_public_tree.py --files, U20 A8: no ROM of ci/private.txt whole or in part, no text rule hit), and the tag v<x.y.z> exists in this
 #      repository and names the commit
-#      (Alex makes the tag; gh release create --verify-tag never makes one);
+#      (Alex makes the tag, on a commit whose VERSION names x.y.z: the tag build refuses another, U38; gh release create --verify-tag never makes one);
 #   5. without --publish: prints what would be published; with it: gh release create v<x.y.z> as a draft with every file of the pre-release, then
 #      published once the draft holds them all.
 set -euo pipefail
