@@ -3,7 +3,7 @@ name: Pipeline
 # U20 B (MultiCore T239.1, T239.5): the pipeline of this repository on GitHub. Its work is the matrix (matrix.yml: the dispatcher, lint per lane, the
 # benches on demand, the bitstream from the builder, the core trx64u, the emulator); a push to main or a v* tag then makes the pre-release of
 # trx64u.cor and its two sub-apps in the builds repository (job prerelease, environment `builds`). CI never makes a release: Alex tags,
-# tools/release_trx64u.sh publishes.
+# tools/release_trx64u.sh publishes. U39: a v* tag then hands its pre-release to the registry of MultiCore cores (job registry).
 # The builder (U20 D9: MultiCore's builder, serving N repositories) watches the runs of this file: it reads the work order of the dispatcher,
 # builds the missing bitstream entry and releases the environment `bitstreams`, where the bitstream job waits without a runner.
 # Pushes of this repository's branches run on `push`; a pull request from a fork runs on `pull_request` (a pull request from a branch of this
@@ -69,6 +69,8 @@ jobs:
     container:
       image: ghcr.io/jondalar/trx64u-build@sha256:706a976b56de400970d5af3bac9358d063c1d87defe6a3630d3ed26c5bae0c08
     timeout-minutes: 30
+    outputs:
+      tag: ${{ steps.pre.outputs.tag }}
     env:
       CI_BRANCH: ${{ github.ref_name }}
       CI_REF_TYPE: ${{ github.ref_type }}
@@ -90,11 +92,33 @@ jobs:
           name: deliver-trx64u
           path: ${{ env.CI_TEMP }}/deliver
       - name: Pre-release
+        id: pre
         env:
           CI_DELIVER_IN: ${{ env.CI_TEMP }}/deliver
           CI_STAGE: ${{ env.CI_TEMP }}/prerelease-stage
           BUILDS_TOKEN: ${{ secrets.BUILDS_TOKEN }}
         run: ci/prerelease.sh
+
+  # U39 (MultiCore T239.4.5 D13, docs/specs/U39-registry-job.md): a v* tag hands its pre-release fw-v<x.y.z>-<sha8> to the registry's one publish
+  # workflow, pinned to a commit (it checks out its own code at that commit). It reads trx64u.cor and SHA256SUMS of the pre-release, writes the
+  # entry (the .cor's version must be SemVer, U38), signs it and opens the pull request as the organization's App. Secrets by name: `secrets:
+  # inherit` does not reach a workflow of another owner. The pin must be in the repository's allowed actions, or GitHub refuses every run.
+  registry:
+    needs: [prerelease]
+    if: ${{ !cancelled() && needs.prerelease.result == 'success' && startsWith(github.ref, 'refs/tags/v') }}
+    permissions:
+      contents: read
+    uses: trx64-mc/registry/.github/workflows/publish-entry.yml@5663938db2bca7f919bdd478a17dfcc7d7abed52
+    with:
+      release: ${{ needs.prerelease.outputs.tag }}
+      release-repository: Jondalar/trx64mc-builds
+      project: Jondalar/TRX64-Ultimate
+      maintainer: Jondalar
+      maintained: trx64u
+      app-id: ${{ vars.REGISTRY_APP_ID }}
+    secrets:
+      REGISTRY_APP_KEY: ${{ secrets.REGISTRY_APP_KEY }}
+      REGISTRY_SSH_KEY: ${{ secrets.REGISTRY_SSH_KEY }}
 
   # U27 D2 (docs/specs/U27-vivado-hetzner-switch.md): the keeper of the repository's Vivado server on Hetzner. It holds the server this run took
   # (and any whose holder run is over) until minute 55 of its paid hour, then deletes it when it is idle; a busy one stays until the next minute
@@ -129,7 +153,7 @@ jobs:
 
   summary:
     name: Result
-    needs: [matrix, prerelease]
+    needs: [matrix, prerelease, registry]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     steps:
