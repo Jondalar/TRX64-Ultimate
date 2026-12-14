@@ -1,6 +1,7 @@
 # U38 — trx64u.cor carries a SemVer version on every build
 
-**Status:** 🔨 built 2026-12-14 on branch `u38-cor-semver`; open: the PR, the first branch and main runs, the next tag's run.
+**Status:** 🔨 built 2026-12-14 on branch `u38-cor-semver`, PR #35, branch run 49387617103 green; open: the merge, the first main run, the
+next tag's run.
 **Repo:** TRX64-Ultimate: `VERSION`, `ci/lib.sh` (`cor_version`), `ci/lane.sh` (steps package and deliver), `ci/cor.sh` (the Gitea stage),
 `ci/lint.sh` (the check), `ci/test_builds.py` (fixtures), `tools/release_trx64u.sh` (its header names the rule).
 
@@ -44,3 +45,6 @@ release; U18 listed the difference as open.
 ## 4. History
 
 - **2026-12-14:** MultiCore relayed Alex's decision; Alex's go here. Built on `u38-cor-semver` (from `rel-v041-docs`, PR #34).
+  Branch run 49387617103 (7bf44250) green: lint "cor_version (U38)" ok; step package `version 0.4.2-dev+7bf44250`; the emulator test
+  starts ue2emu with `--handover ...,version=0.4.2-dev+7bf44250` and `/v1/info` answers `core TRX64U 0.4.2-dev+7bf44250`; c64_basic WNS
+  0.002 ns (the bitstream from the cache).
