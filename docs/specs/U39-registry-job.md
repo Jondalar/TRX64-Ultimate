@@ -1,7 +1,7 @@
 # U39 — A published release hands its trx64u.cor to the registry of MultiCore cores
 
-**Status:** 🔨 rebuilt 2026-12-14 on branch `rel-v042-docs` (PR #37): `.github/workflows/registry.yml` on a published release; open: the
-branch run, the merge, the publish of v0.4.2 (the first real proof).
+**Status:** 🔨 rebuilt 2026-12-14 on branch `rel-v042-docs` (PR #37): `.github/workflows/registry.yml` on a published release, branch run
+49402349447 green; open: the merge, the publish of v0.4.2 (the first real proof).
 **Repo:** TRX64-Ultimate: `.github/workflows/registry.yml` (new), `.github/workflows/pipeline.yml` (the tag-time job of the first build gone
 again), `ci/prerelease.sh` (its step output gone again), `ci/lint.sh` (check "workflow"), `tools/release_trx64u.sh` (its header).
 
@@ -47,6 +47,8 @@ releases go into the registry. No pre-release stuff." The registry refuses pre-r
 
 - **2026-12-14:** Alex: only releases go into the registry. Rebuilt on `rel-v042-docs` (PR #37): `registry.yml` on a published
   release, pinned to `d7420ea1` (the registry refuses pre-releases from it); the tag-time job and the prerelease output gone again.
+  Branch run 49402349447 (00ea26a9) green: lint "workflow" and "workflow lint" ok, the `.cor` `0.4.2-dev+00ea26a9` through the
+  emulator test. `registry.yml` is not on the default branch yet, so GitHub lists no workflow of that name (404) until the merge into main.
 - **2026-12-14:** PR #36 merged; integration run 49393566684 green (job `registry` skipped there). The registry's URL rule takes any
   GitHub release since its PR #4. Alex: release (v0.4.2), whose tag run is the first call.
 - **2026-12-14:** MultiCore cancelled the per-repository step (U37's draft stays uncommitted, nothing pushed) and sent the call after
