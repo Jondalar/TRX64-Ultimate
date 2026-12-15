@@ -147,6 +147,7 @@ ring, Timewarp, monitor and SID sockets, with Gideon's app until the generic cor
 | U36 | ✅ | A CPU write to $0000/$0001 leaves the VIC-II's phi1 byte in RAM, not the CPU's (PR #30, Kawari issue 1) | Done 2026-12-14: board test passed, in v0.4.1 (`main` 90ca62e6, PR #33) | [U36](docs/specs/U36-port-write-phi1.md) |
 | U38 | ✅ | trx64u.cor carries a SemVer version on every build: `x.y.z` on a v* tag (it must name `VERSION`), else `<x.y.z>-dev+<sha8>` (MultiCore's registry workflow refuses anything else) | Done 2026-12-15: in v0.4.2 (`main` 1157c2e3, PR #38), its tag run 49441833159 built the `.cor` `0.4.2`; `VERSION` now 0.4.3 | [U38](docs/specs/U38-cor-semver.md) |
 | U39 | ✅ | A published release hands its trx64u.cor to the registry of MultiCore cores: `registry.yml` (on `release: published`, or by hand) calls the registry's `publish-entry.yml` (pinned), state maintained; no pre-release (Alex) | Done 2026-12-15: the publish of v0.4.2 started run 49443075909, which opened registry PR #15 (`trx64u 0.4.2`, url and SHA-256 of our release; its merge is the registry's) | [U39](docs/specs/U39-registry-job.md) |
+| U41 | 🔨 | trx64u builds against MultiCore's SDK 0.6.3 (release `sdk-0.6.3`, main 4bcf94c0; API headers changed within base 4.1) | Pinned 2026-12-15 on `u41-sdk-063`; open: branch run, merge, board | [U41](docs/specs/U41-sdk-063.md) |
 | T69 | ❌ | SID filter profiles for reSID8 | – (won't do) | [T69](docs/todo/T69.md) |
 
 ## Parked: platform, other cores, the old U64
