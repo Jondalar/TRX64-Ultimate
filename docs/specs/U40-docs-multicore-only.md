@@ -1,6 +1,6 @@
 # U40 — TRX64 Ultimate is a core of MultiCore only: the documents, and no `.cfw` run in the core
 
-**Status:** 🔨 built 2026-12-15 on branch `u40-docs-multicore-only` (PR #41), the wiki pushed; open: the branch run of the code part, the
+**Status:** 🔨 built 2026-12-15 on branch `u40-docs-multicore-only` (PR #41), branch run 49534585859 green, the wiki pushed; open: the
 merge.
 **Repo:** TRX64-Ultimate: `INSTALL.md`, `README.md`, `CONTRIBUTING.md`, `.github/ISSUE_TEMPLATE/bug.yml` and `config.yml`, `docs/manual/*`
 (a banner); the wiki (every page); `software/trx64u`: `base/cfwrun.cc` (gone), `base/menu.toml`,
@@ -36,3 +36,5 @@ MultiCore): MultiCore's own `.ue2`/`.cfw` is still the first installer from the 
 
 - No reference to `cfwrun`, `run_record` or "Run update" left in `software`, `ci`, `tools`, `tests`. The branch run builds and links
   the app and runs the emulator test against `ops_trx64u.txt`.
+- Branch run 49534585859 (c3aa0b34) green: the app links, the `.cor` `0.4.3-dev+c3aa0b34` (3958240 bytes, record 6 110 bytes smaller),
+  the emulator test's ops check 420 lines against the app's 420.
