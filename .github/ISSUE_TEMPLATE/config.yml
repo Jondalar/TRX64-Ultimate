@@ -1,8 +1,8 @@
 blank_issues_enabled: false
 contact_links:
-  - name: Installing, backup and the way back
+  - name: Installing, updating and the way back (MultiCore)
     url: https://github.com/Jondalar/TRX64-Ultimate/blob/main/INSTALL.md
-    about: Read this before you report an installation problem.
-  - name: User manual
-    url: https://github.com/Jondalar/TRX64-Ultimate/wiki
-    about: Every menu, function and app, chapter by chapter.
+    about: TRX64 Ultimate is a core of TRX64U-MultiCore; installing and updating are MultiCore's.
+  - name: The core's menu (MultiCore manual, 11.2)
+    url: https://github.com/Jondalar/TRX64U-MultiCore/blob/main/docs/manual/11-cores.md#112-trx64-c64
+    about: The menu of the core trx64u under MultiCore.

@@ -202,8 +202,6 @@ static const LibOpDecl ops[] = {
     { "machine.save_ram", name_arg, 1, op_save_ram },
     { "machine.save_reu", name_arg, 1, op_save_reu },
     { "machine.save_cart", name_arg, 1, op_save_cart },
-    // cfwrun.cc: the `.cfw` run (MultiCore T239.3 P2-1 took it out of the base, P2-5)
-    { "update.run_record", path_arg, 1, op_run_record },
     // u64cfg.cc
     { "u64.fx_video", value_arg, 1, fx_video },
     { "u64.fx_audio", value_arg, 1, fx_audio },

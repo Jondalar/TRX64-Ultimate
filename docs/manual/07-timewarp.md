@@ -1,5 +1,11 @@
 # 7. Timewarp
 
+> **Old state, no longer built.** This manual describes release 0.3.1, the stand-alone firmware with Gideon's
+> application, installed with its own updater. TRX64 Ultimate now runs only as the core `trx64u` of
+> [TRX64U-MultiCore](https://github.com/Jondalar/TRX64U-MultiCore): its menu is MultiCore's
+> ([manual, 11.2](https://github.com/Jondalar/TRX64U-MultiCore/blob/main/docs/manual/11-cores.md#112-trx64-c64)),
+> installing and updating are MultiCore's ([INSTALL.md](../../INSTALL.md)).
+
 While the C64 runs, our bitstream records every change of the machine into memory, frame by frame.
 You can go back to any recorded frame and continue from there.
 

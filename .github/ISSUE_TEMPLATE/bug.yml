@@ -8,14 +8,15 @@ body:
         Thank you for testing. A report we can reproduce gets fixed; a report without the release, the
         steps and photos usually cannot be checked at all. Read
         [CONTRIBUTING.md](https://github.com/Jondalar/TRX64-Ultimate/blob/main/CONTRIBUTING.md) first —
-        above all: never attach ROMs, disk or cartridge images, or the backup files the installer wrote
-        (they carry your network password in clear). Names are enough.
+        above all: never attach ROMs, disk or cartridge images, or backups of the board (they carry your
+        network password in clear). Names are enough. Installing and updating are MultiCore's: a problem there
+        goes to [TRX64U-MultiCore](https://github.com/Jondalar/TRX64U-MultiCore/issues).
   - type: input
     id: release
     attributes:
       label: Release
-      description: The package you installed, or the version and build id from `GET /v1/info` on the board.
-      placeholder: trx64_update_f6a4884f_20261031.cfw
+      description: The version of trx64u (MultiCore's core list, or `GET /v1/info` on the board) and the MultiCore release.
+      placeholder: trx64u 0.4.2, MultiCore 0.3.3
     validations:
       required: true
   - type: dropdown
@@ -40,7 +41,6 @@ body:
         - Timewarp
         - network, REST, FTP or telnet
         - apps (.u2a)
-        - installing, update or backup
         - something else
     validations:
       required: true
@@ -96,7 +96,7 @@ body:
     attributes:
       label: Before you send this
       options:
-        - label: No ROMs, images, firmware packages of Commodore's or Gideon's, or backup files are attached.
+        - label: No ROMs, images, firmware packages of Commodore's or Gideon's, or backups of the board are attached.
           required: true
         - label: This is one defect, and the current release still shows it.
           required: true
