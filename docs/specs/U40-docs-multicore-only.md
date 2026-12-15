@@ -1,7 +1,6 @@
 # U40 — TRX64 Ultimate is a core of MultiCore only: the documents, and no `.cfw` run in the core
 
-**Status:** 🔨 built 2026-12-15 on branch `u40-docs-multicore-only` (PR #41), branch run 49534585859 green, the wiki pushed; open: the
-merge.
+**Status:** ✅ done 2026-12-15: on `integration` (PR #41), branch run 49534585859 green, the wiki pushed.
 **Repo:** TRX64-Ultimate: `INSTALL.md`, `README.md`, `CONTRIBUTING.md`, `.github/ISSUE_TEMPLATE/bug.yml` and `config.yml`, `docs/manual/*`
 (a banner); the wiki (every page); `software/trx64u`: `base/cfwrun.cc` (gone), `base/menu.toml`,
 `base/lib_trx64u.cc`, `base/trx64u_ops.h`, `base/ops_trx64u.txt`, `app/toml_b.toml`.

@@ -8,13 +8,14 @@ op	machine.restart
 op	machine.put_builtin_rom	put_op:string:0:0:63:
 op	window.mount	path:path:0:0:519:	slot:int:0:3:0:
 op	window.eject	slot:int:0:3:0:
-op	sectors.mount	path:path:0:0:519:	unit:int:0:1:0:
-op	sectors.eject	unit:int:0:1:0:
-op	sectors.mount_folder	path:string:0:0:255:	unit:int:0:1:0:
+op	sectors.mount	path:path:0:0:519:	unit:int:0:2:0:
+op	sectors.eject	unit:int:0:2:0:
+op	sectors.mount_folder	path:string:0:0:255:	unit:int:0:2:0:
 op	romset.put	data:blob:0:0:0:
 op	led.load	value:enum:0:1:0:On|Off
 op	mouse.sens	value:int:1:16:0:
 op	mouse.accel	value:enum:0:1:0:Off|Adaptive
+op	mouse.mode	value:enum:0:2:0:Port 1|Port 2|Off
 op	media.poll
 op	media.flush_for_core
 op	media.persist_apply	value:int:0:1:0:
@@ -105,8 +106,8 @@ op	c64.service
 op	c64.type_script	text:string:0:0:63:
 op	drive.mount	slot:slot:0:0:31:	path:path:0:0:519:	mode:enum:0:2:0:rw|ro|unlinked
 op	drive.eject	slot:slot:0:0:31:
-op	drive.save	slot:slot:0:0:31:	path:string:0:0:255:	format:enum:0:1:0:d64|g64
-op	drive.create	path:string:0:0:255:	format:enum:0:2:0:d64|g64|d81	name:string:0:0:24:
+op	drive.save	slot:slot:0:0:31:	path:string:0:0:255:	format:enum:0:4:0:d64|g64|d81|d71|g71
+op	drive.create	path:string:0:0:255:	format:enum:0:4:0:d64|g64|d81|d71|g71	name:string:0:0:24:
 op	drive.reset	slot:slot:0:0:31:
 op	drive.set_rom	slot:slot:0:0:31:	path:path:0:0:519:
 op	drive.mount_run	slot:slot:0:0:31:	path:path:0:0:519:
@@ -196,6 +197,7 @@ op	drive.set_rom_store	path:path:0:0:519:
 op	drive.unlink
 op	c64.load_kernal	path:path:0:0:519:
 op	drive.run_disk	slot:slot:0:0:31:	path:path:0:0:519:
+op	drive.put_rom1571	data:blob:0:0:0:
 op	machine.save_mp3	drive:int:0:3:0:	name:string:0:0:63:
 op	reu.load_mp3	path:path:0:0:519:	drive:int:0:3:0:
 op	machine.pause_toggle
@@ -203,6 +205,9 @@ op	machine.clear_reboot
 op	machine.save_ram	name:string:0:0:63:
 op	machine.save_reu	name:string:0:0:63:
 op	machine.save_cart	name:string:0:0:63:
+op	avcolour.apply	value:int:0:2:0:
+op	board.power_cycle
+op	board.power_off
 state	sectors.folder.offer
 state	config.count
 state	config.active
@@ -258,6 +263,10 @@ state	drive.suggest.g64
 state	drive.suggest.d81
 state	drive.suggest.save_d64
 state	drive.suggest.save_g64
+state	drive.suggest.d71
+state	drive.suggest.g71
+state	drive.suggest.save_d71
+state	drive.suggest.save_g71
 state	u64.palette
 state	u64.palettes
 state	u64.sid1_type
@@ -418,3 +427,4 @@ state	machine.suggest.reu
 state	machine.suggest.cart
 state	machine.suggest.tw
 state	machine.suggest.ring
+state	hw.drive_a
