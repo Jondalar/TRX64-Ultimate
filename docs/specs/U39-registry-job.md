@@ -1,7 +1,6 @@
 # U39 — A published release hands its trx64u.cor to the registry of MultiCore cores
 
-**Status:** 🔨 rebuilt 2026-12-14 on branch `rel-v042-docs` (PR #37): `.github/workflows/registry.yml` on a published release, branch run
-49402349447 green; open: the merge, the publish of v0.4.2 (the first real proof).
+**Status:** ✅ done 2026-12-15: the publish of release v0.4.2 started `registry.yml` (run 49443075909), which opened registry PR #15.
 **Repo:** TRX64-Ultimate: `.github/workflows/registry.yml` (new), `.github/workflows/pipeline.yml` (the tag-time job of the first build gone
 again), `ci/prerelease.sh` (its step output gone again), `ci/lint.sh` (check "workflow"), `tools/release_trx64u.sh` (its header).
 
@@ -40,11 +39,15 @@ releases go into the registry. No pre-release stuff." The registry refuses pre-r
   it refuses a workflow of another repository pinned to `main` and a missing `./` file and accepts a pinned one (first build).
 - `bash -n`, `shellcheck -S error` on `ci/prerelease.sh` and `tools/release_trx64u.sh`: clean. `ci/test_builds.py`: all pass. Public tree:
   clean.
-- Not provable before a release: the trigger, the call, the pull request in the registry. The first is the publish of v0.4.2 (no release only
-  to test); `workflow_dispatch` can repeat a call for a published release.
+- The trigger, the call and the pull request: proven by the publish of v0.4.2 (section 4). `workflow_dispatch` can repeat a call for a
+  published release.
 
 ## 4. History
 
+- **2026-12-15:** `tools/release_trx64u.sh --publish` published v0.4.2; its `release: published` started run 49443075909 (success),
+  `publish-entry.yml` at `d7420ea1` signed the entry and opened registry PR #15 "trx64u 0.4.2 (v0.4.2)" as `trx64-mc-publisher`: url
+  the release's `trx64u.cor`, SHA-256 6da82473… and size 3961201 as the release, state maintained, idcode 0362c093; the registry's
+  checks `check` and `decide` passed (its merge is the registry's).
 - **2026-12-14:** Alex: only releases go into the registry. Rebuilt on `rel-v042-docs` (PR #37): `registry.yml` on a published
   release, pinned to `d7420ea1` (the registry refuses pre-releases from it); the tag-time job and the prerelease output gone again.
   Branch run 49402349447 (00ea26a9) green: lint "workflow" and "workflow lint" ok, the `.cor` `0.4.2-dev+00ea26a9` through the
