@@ -124,10 +124,10 @@ bind = "ftp_bind"
 # heap_keep, heap_peak: what each kept and needed at most on the board as a library file (its Makefile's budget until base 4.0).
 
 # The core's code: the core hooks (export "corehooks", desc.toml `hooks`), the menu's operations and states of trx64u_ops.cc, u64cfg.cc and c64core.cc,
-# the settings, the .cfw run (cfwrun.cc) and the program start (c64_go.cc). ring: the Timewarp page's picture (export "ringstill").
+# the settings and the program start (c64_go.cc). ring: the Timewarp page's picture (export "ringstill").
 [[library]]
 name = "trx64u"
-sources = ["lib_trx64u.cc", "trx64u_ops.cc", "u64cfg.cc", "c64core.cc", "c64_go.cc", "cfwrun.cc", "setting.cc"]
+sources = ["lib_trx64u.cc", "trx64u_ops.cc", "u64cfg.cc", "c64core.cc", "c64_go.cc", "setting.cc"]
 headers = ["trx64u_lib.h", "trx64u_ops.h", "u64cfg.h", "c64core.h", "c64_go.h", "libc_extra.h", "resid8_filter.h", "sid_decide.h"]
 register = "trx64u_register"
 exports = [{ name = "corehooks", major = 1 }]
