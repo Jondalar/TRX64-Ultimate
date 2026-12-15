@@ -1,7 +1,6 @@
 # U35 — A tag build runs no benches
 
-**Status:** 🔨 built 2026-12-08 on branch `u35-tag-no-benches` (from `integration`); open: the PR, and the next tag's run shows the
-benches skipped.
+**Status:** ✅ done 2026-12-14: on `integration` 2026-12-09 (PR #29); the next tag's run (v0.4.1, 49376927243) ran no bench.
 **Repo:** TRX64-Ultimate: `ci/select.sh` (`sims-demand`), `ci/lint.sh` (its answers); comments in `.github/workflows/matrix.yml`,
 `docs/specs/U20-github-home.md`.
 
@@ -34,4 +33,7 @@ Alex, 2026-12-08, on the tag build of v0.4.0: "Warum benches wenn die doch schon
 
 ## 4. History
 
+- **2026-12-14:** v0.4.1's tag run 49376927243 (on `main` 90ca62e6, PR #33): `sims-demand` gave 0, the bench jobs were
+  skipped, the run took 9 min (bitstream from the cache, WNS 0.002 ns) and published pre-release `fw-v0.4.1-90ca62e6`. Done.
+- **2026-12-09:** PR #29 merged into `integration`.
 - **2026-12-08:** the v0.4.0 tag run ran every bench again (§1). Alex: build it after that run. Built on `u35-tag-no-benches`.

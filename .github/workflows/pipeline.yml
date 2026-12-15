@@ -3,7 +3,7 @@ name: Pipeline
 # U20 B (MultiCore T239.1, T239.5): the pipeline of this repository on GitHub. Its work is the matrix (matrix.yml: the dispatcher, lint per lane, the
 # benches on demand, the bitstream from the builder, the core trx64u, the emulator); a push to main or a v* tag then makes the pre-release of
 # trx64u.cor and its two sub-apps in the builds repository (job prerelease, environment `builds`). CI never makes a release: Alex tags,
-# tools/release_trx64u.sh publishes.
+# tools/release_trx64u.sh publishes (and its publish starts registry.yml, U39).
 # The builder (U20 D9: MultiCore's builder, serving N repositories) watches the runs of this file: it reads the work order of the dispatcher,
 # builds the missing bitstream entry and releases the environment `bitstreams`, where the bitstream job waits without a runner.
 # Pushes of this repository's branches run on `push`; a pull request from a fork runs on `pull_request` (a pull request from a branch of this

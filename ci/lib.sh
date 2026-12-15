@@ -44,6 +44,26 @@ lap() { local d=$((SECONDS - _lap_t)); _lap_t=$SECONDS; printf '%dm%02ds' $((d /
 # the Gitea workflows do not set it.
 branch_slug() { printf '%s' "${CI_BRANCH:-${GITHUB_REF_NAME:-$(git -C "$ROOT" rev-parse --abbrev-ref HEAD)}}" | tr '/' '_'; }
 
+# U38 (MultiCore's form, hand-over contract §2): the SemVer version every trx64u.cor carries in its manifest. VERSION (the root of the tree ROOT)
+# holds the x.y.z being worked towards. A v<x.y.z> tag gives x.y.z and must name VERSION's; any other build gives <x.y.z>-dev+<sha8>, the
+# commit's first 8 hex digits. At most 23 bytes: the core app keeps the version in char core_version[24] (SDK menusim/coreapp/src/ctx.h) and
+# ue2emu's --handover refuses more (U33: run 47710621333).
+cor_version() {
+  local want ref sha v
+  want="$(cat "$ROOT/VERSION" 2>/dev/null)" || { echo "cor_version: no VERSION in $ROOT" >&2; return 1; }
+  [[ "$want" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || { echo "cor_version: VERSION holds '$want', not x.y.z" >&2; return 1; }
+  ref="${CI_BRANCH:-${GITHUB_REF_NAME:-}}"
+  if [ "${CI_REF_TYPE:-${GITHUB_REF_TYPE:-}}" = tag ]; then
+    [ "$ref" = "v$want" ] || { echo "cor_version: the tag $ref is not v$want (VERSION)" >&2; return 1; }
+    v="$want"
+  else
+    sha="$(git -C "$ROOT" rev-parse HEAD)" || return 1
+    v="$want-dev+${sha:0:8}"
+  fi
+  [ "${#v}" -le 23 ] || { echo "cor_version: $v is longer than 23 bytes" >&2; return 1; }
+  printf '%s\n' "$v"
+}
+
 # U31 (MultiCore T215, docs/specs/U31-code-hash-keys.md): every content key hashes the NORMALISED content of a file (ci/code_hash.py:
 # tree-sitter cuts the comments out; a comment that carries a tool directive - synthesis, translate_off/on, pragma, lint_off, verilator ... -
 # stays), the same function ci/lane.sh and ci/dispatch.py decide "changed" with. A comment never moves a key, and neither does a documentation

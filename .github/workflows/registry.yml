@@ -1,0 +1,36 @@
+name: Registry
+
+# U39 (MultiCore T239.4.5 D13; Alex 2026-12-14: only releases go into the registry, no pre-release): when a release of this repository is
+# published (tools/release_trx64u.sh, with a person's token: a release made with GITHUB_TOKEN starts no workflow), its trx64u.cor goes to the
+# registry of MultiCore cores through the registry's one publish workflow, pinned to a commit. That workflow checks out its own code at the
+# pinned commit, reads trx64u.cor and SHA256SUMS of the release, refuses a pre-release, writes and signs cores/trx64u.toml and opens the
+# pull request as the organization's App (trx64-mc-publisher). The .cor's version must be SemVer (U38). By hand: workflow_dispatch with the
+# tag of a published release. The release and the project default to this repository. Secrets by name: `secrets: inherit` does not reach a
+# workflow of another owner. The pin must be in the repository's allowed actions, or GitHub refuses the run at its start.
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'The tag of a published release of this repository, e.g. v0.4.2'
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  registry:
+    if: ${{ github.event_name == 'workflow_dispatch' || !github.event.release.prerelease }}
+    permissions:
+      contents: read
+    uses: trx64-mc/registry/.github/workflows/publish-entry.yml@d7420ea10abfd76618462859371049f34ea980a4
+    with:
+      release: ${{ github.event.release.tag_name || inputs.tag }}
+      maintainer: Jondalar
+      maintained: trx64u
+      app-id: ${{ vars.REGISTRY_APP_ID }}
+    secrets:
+      REGISTRY_APP_KEY: ${{ secrets.REGISTRY_APP_KEY }}
+      REGISTRY_SSH_KEY: ${{ secrets.REGISTRY_SSH_KEY }}

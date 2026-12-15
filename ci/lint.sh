@@ -9,9 +9,11 @@
 # tree:
 #  - shell: bash -n and shellcheck (errors only) over ci/, tools/, vivado/ and the benches
 #  - python: byte-compile and ruff's syntax/undefined-name rules (E9, F63, F7, F82)
-#  - the workflows: parse, every `needs:` names a job, every `uses:` a file (.gitea and .github); tools/check_workflows.py over .github
+#  - the workflows: parse, every `needs:` names a job, every job's `uses:` a file of this tree or a workflow of another repository pinned by a
+#    commit (U39; .gitea and .github); tools/check_workflows.py over .github
 #    (pinned actions and images, no self-hosted runner, permissions, the pre-release job's guard, the jobs' outputs)
 #  - ci/select.sh: its answers for the cases the workflows rely on
+#  - cor_version of ci/lib.sh (U38): x.y.z on a v* tag that names VERSION, <x.y.z>-dev+<sha8> elsewhere, refused otherwise; VERSION is x.y.z
 #  - ci/vivado.env against the Gitea bitstream stage (tools/check_vivado_env.py); ci/keys.sh against gateware_key of ci/lib.sh
 #  - U31: ci/code_hash.py's self-test (ci/test_code_hash.py); one trx64u-build digest in the workflows and ci/ephemeral/codehash.sh (the Hetzner
 #    builds take their code-hash libraries from that image, so their keys come from the libraries of the dispatcher's)
@@ -81,9 +83,25 @@ check "select.sh" bash -c '
   EXPECT=2   t sims-demand CI_BRANCH=pr-7 GITHUB_REF_NAME=7/merge SIMS_INPUT=true &&
   EXPECT=0   t sims-demand CI_BRANCH=pr-7 GITHUB_REF_NAME=7/merge SIMS_INPUT=false &&
   EXPECT=2   t sims-demand GITHUB_REF_NAME=t40 GITHUB_EVENT_NAME=push "CI_MSG=x [sims]"'
+check "cor_version (U38)" bash -c '
+  d="$(mktemp -d)"; trap "rm -rf \"\$d\"" EXIT
+  git -C "$d" init -q && git -C "$d" -c user.name=t -c user.email=t@t.invalid commit -q --allow-empty -m t || exit 1
+  s="$(git -C "$d" rev-parse HEAD)"
+  v() { printf "%s\n" "$1" > "$d/VERSION"; }
+  t() { env -i HOME="$HOME" PATH="$PATH" CI_DATA_ROOT="$d" "$@" bash -c ". ci/lib.sh && cor_version" 2>/dev/null; }
+  v 0.4.2 &&
+  [ "$(t CI_BRANCH=main CI_REF_TYPE=branch)" = "0.4.2-dev+${s:0:8}" ] &&
+  [ "$(t GITHUB_REF_NAME=u38-cor-semver GITHUB_REF_TYPE=branch)" = "0.4.2-dev+${s:0:8}" ] &&
+  [ "$(t CI_BRANCH=v0.4.2 CI_REF_TYPE=tag)" = 0.4.2 ] &&
+  ! t CI_BRANCH=v0.4.3 CI_REF_TYPE=tag && ! t CI_BRANCH=0.4.2 CI_REF_TYPE=tag &&
+  v 0.4 && ! t CI_BRANCH=main && v 00.4.2 && ! t CI_BRANCH=main && v "0.4.2-rc1" && ! t CI_BRANCH=main &&
+  v 1000.1000.1000 && ! t CI_BRANCH=main && [ "$(t CI_BRANCH=v1000.1000.1000 CI_REF_TYPE=tag)" = 1000.1000.1000 ] &&
+  rm "$d/VERSION" && ! t CI_BRANCH=main &&
+  grep -q -x -E "(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)" VERSION'
 check "workflow" python3 - <<'PY'
-import glob, os, sys, yaml
+import glob, os, re, sys, yaml
 ok = True
+REMOTE = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/\.github/workflows/[A-Za-z0-9_.-]+\.ya?ml@[0-9a-f]{40}")
 for p in glob.glob(".gitea/workflows/*.yml") + glob.glob(".github/workflows/*.yml"):
     jobs = yaml.safe_load(open(p))["jobs"]
     for name, j in jobs.items():
@@ -91,8 +109,11 @@ for p in glob.glob(".gitea/workflows/*.yml") + glob.glob(".github/workflows/*.ym
         for n in [needs] if isinstance(needs, str) else needs:
             if n not in jobs:
                 print(f"{p}: job {name} needs {n}, which does not exist"); ok = False
-        if "uses" in j and not os.path.exists(j["uses"]):
-            print(f"{p}: job {name} uses {j['uses']}, which does not exist"); ok = False
+        u = str(j.get("uses", ""))
+        if u.startswith("./") and not os.path.exists(u):
+            print(f"{p}: job {name} uses {u}, which does not exist"); ok = False
+        elif u and not u.startswith("./") and not REMOTE.fullmatch(u):
+            print(f"{p}: job {name} uses {u}: neither a file of this tree nor a workflow of another repository pinned by a commit"); ok = False
 sys.exit(0 if ok else 1)
 PY
 check "workflow lint (.github, U20 B)" bash -c 'python3 tools/check_workflows.py --selftest && python3 tools/check_workflows.py'

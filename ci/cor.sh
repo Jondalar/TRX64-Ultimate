@@ -24,7 +24,8 @@ fi
 OWNER="${GITHUB_REPOSITORY%%/*}"
 API="$GITHUB_SERVER_URL/api/packages/$OWNER/generic/trx64-ultimate"
 sha8="$(git -C "$ROOT" rev-parse --short=8 HEAD)"
-ver="$(branch_slug)-$sha8"
+ver="$(branch_slug)-$sha8"          # the package version this stage reads and extends
+cver="$(cor_version)"               # the version trx64u_<sha8>.cor carries (ci/lib.sh, U38)
 pcurl() { curl -sf -H "Authorization: token $PACKAGE_TOKEN" "$@"; }
 
 W="$ROOT/.cor"
@@ -50,7 +51,7 @@ echo "=== SDK"
 sh "$T/fetch_sdk.sh" --release
 
 echo "=== trx64u.cor"
-sh "$T/pack_cor.sh" --bit "$W/in/c64_basic.bit" --bit-commit "$sha8" --version "$ver" --out "$W/pub/trx64u_$sha8.cor"
+sh "$T/pack_cor.sh" --bit "$W/in/c64_basic.bit" --bit-commit "$sha8" --version "$cver" --out "$W/pub/trx64u_$sha8.cor"
 
 # SHA256SUMS of the package version: its lines for earlier .cor files (a rerun) go, ours is added; those earlier files are
 # removed from both versions below.
