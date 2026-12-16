@@ -347,11 +347,12 @@ static int load_rom(const char *key, const char *put_op, uint32_t size, char *ms
 // T228 R21, FW C64::list_kernals / list_basics / list_chars (c64.cc:2353-2440) and C1541::list_roms (c1541.cc): the choices of a ROM row are the
 // files in /flash/roms of that ROM's size (Kernal and Basic 8192 bytes, Char 4096, a 1541 ROM 16384 or 32768), after the built-in one; the list ends
 // with "Enter manually" (menuctl). The rows of the pick list (picklist.h): value TAB label. The app ABI's entry keeps 55 characters of a name: a name of
-// that length may have been cut, and a cut name is no file to offer.
-static const char *rom_choices(char *t, int tlen, const char *builtin, uint64_t size, uint64_t size2)
+// that length may have been cut, and a cut name is no file to offer. `first` is the label of the first row (value `builtin`): "Built-in", or "None" for a
+// JiffyDOS row (U42), whose empty value is no file.
+static const char *rom_choices(char *t, int tlen, const char *builtin, uint64_t size, uint64_t size2, const char *first = "Built-in")
 {
     static SvcFsEntry ent[24];
-    int p = snprintf(t, tlen, "%s\tBuilt-in\n", builtin);
+    int p = snprintf(t, tlen, "%s\t%s\n", builtin, first);
     int n = g_api->fs->list("/flash/roms", ent, 24);
     for (int i = 0; i < n; i++) {
         bool cut = strlen(ent[i].name) >= sizeof(ent[i].name) - 1;
@@ -367,6 +368,9 @@ const char *state_roms_kernal(CoreCtx *) { static char t[24 * 60]; return rom_ch
 const char *state_roms_basic(CoreCtx *)  { static char t[24 * 60]; return rom_choices(t, sizeof(t), "", DRV_c64_roms_basic_COUNT, DRV_c64_roms_basic_COUNT); }
 const char *state_roms_char(CoreCtx *)   { static char t[24 * 60]; return rom_choices(t, sizeof(t), "", DRV_c64_roms_char_COUNT, DRV_c64_roms_char_COUNT); }
 const char *state_roms_1541(CoreCtx *)   { static char t[24 * 60]; return rom_choices(t, sizeof(t), "1541.rom", 16384, 32768); }   // "1541.rom" is the built-in one (drive.fx_misc)
+// U42: the JiffyDOS rows' lists, the same files by size, first "None"
+const char *state_roms_jiffy_kernal(CoreCtx *) { static char t[24 * 60]; return rom_choices(t, sizeof(t), "", DRV_c64_roms_kernal_COUNT, DRV_c64_roms_kernal_COUNT, "None"); }
+const char *state_roms_jiffy1541(CoreCtx *)    { static char t[24 * 60]; return rom_choices(t, sizeof(t), "", 16384, 32768, "None"); }
 
 // The built-in image of a ROM role back in through the role's put operation (the base's "machine.put_builtin_rom"). 0, or the reason in msg.
 static int put_builtin_rom(const char *put_op, char *msg, int msglen)
@@ -381,21 +385,131 @@ static int cold_reset(char *msg, int msglen)
     return op_call("machine.cold_reset", 0, 0, msg, msglen) != OPE_OK;
 }
 
-// the chosen file goes in; an empty choice puts the built-in file back (not at the start: the boot has put it)
+// ---- U42: JiffyDOS (Kawari's K11, 1:1 but for the 1581: drive A of this core is a 1541) -------------------------------------------------------------
+// The ROM set "JiffyDOS" (row "ROM Set", MultiCore T185's form): the KERNAL is the file of "JiffyDOS Kernal" and drive A's ROM the file of
+// "JiffyDOS 1541 ROM", each when it is selected and passes rom_ok; a role without one runs what the Standard set's rows say. The files are the person's
+// own, selected in these rows or with F3: nothing is searched and nothing shipped. Standard is the default (T185 D4).
+// The rows take effect at the next reset (Alex 2026-12-16, T185 D3's form: `when = "reset"` in menu.toml, the base's ring on "ROM set"): the base runs
+// "ROM Set"'s apply (c64.fx_romset) at the start and at each reset with the machine held (boot.cc boot_cold_reset, boot_apply_settings), which takes the
+// set and the two file rows into jiffy_set / jiffy_file (the file rows are texts, live in the record: their own apply does nothing). Everything here reads
+// those, never the stored rows, so a live apply of another row ("Kernal ROM", the drive rows) in between does not take a new choice in before the reset.
+static const char *const jiffy_keys[2] = { "JiffyDOS Kernal", "JiffyDOS 1541 ROM" };
+static int jiffy_set;                                              // the ROM set in force: 0 Standard, 1 JiffyDOS
+static char jiffy_file[2][64];                                     // the files in force: KERNAL, 1541 ("" none)
+static char jiffy_note[2][48];                                     // KERNAL, 1541: what the role runs while the set is JiffyDOS (state c64.jiffy)
+static bool jiffy_on(void)
+{
+    return jiffy_set == 1;
+}
+
+// A ROM image passes when its reset vector ($FFFC: the image's last 4 bytes but 2) points into the image's own place at the top of the 64 KB: $E000 for
+// an 8 KB KERNAL, $C000 for a 16 KB and $8000 for a 32 KB drive ROM.
+static bool rom_ok(const uint8_t *p, uint32_t n)
+{
+    return n >= 4 && (uint32_t)(p[n - 4] | (p[n - 3] << 8)) >= 0x10000u - n;
+}
+
+// The path of a ROM row's value: a name in the ROM folder, or a path as it is
+static void rom_path(const char *name, char *path, int len)
+{
+    snprintf(path, len, "%s%s", name[0] == '/' ? "" : "/flash/roms/", name);
+}
+
+// The file at `path` into buf (cap bytes): its size when that is `size` or `size2` and it passes rom_ok, else -1 and the reason in why.
+static int rom_read_checked(const char *path, uint8_t *buf, uint32_t cap, uint32_t size, uint32_t size2, char *why, int whylen)
+{
+    uint64_t fsz = 0;
+    bool dir = false;
+    if (!g_api->fs->stat(path, &fsz, &dir) || dir) {
+        snprintf(why, whylen, "%s: no such file", path);
+        return -1;
+    }
+    if ((fsz != size && fsz != size2) || fsz > cap) {
+        snprintf(why, whylen, "%s: %u bytes, not %u%s", path, (unsigned)fsz, (unsigned)size, size2 != size ? " or 32768" : "");
+        return -1;
+    }
+    int n = g_api->fs->load(path, buf, (uint32_t)fsz);
+    if (n != (int)fsz) {
+        snprintf(why, whylen, "%s: cannot read it", path);
+        return -1;
+    }
+    if (!rom_ok(buf, (uint32_t)n)) {
+        snprintf(why, whylen, "%s: its reset vector does not point into the ROM", path);
+        return -1;
+    }
+    return n;
+}
+
+// A JiffyDOS role's file in force (0 KERNAL, 1 1541) read and checked: its size; 0 when there is none; -1 when it is refused (why says why)
+static int jiffy_read(int role, uint8_t *buf, uint32_t cap, uint32_t size, uint32_t size2, char *why, int whylen)
+{
+    const char *name = jiffy_file[role];
+    if (!name[0]) {
+        return 0;
+    }
+    char path[200];
+    rom_path(name, path, sizeof(path));
+    return rom_read_checked(path, buf, cap, size, size2, why, whylen);
+}
+
+// The bytes into the machine through a put operation (c64.put_kernal, drive.put_rom). 0, or the reason in msg.
+static int put_rom_data(const char *put_op, uint8_t *buf, uint32_t n, char *msg, int msglen)
+{
+    OpIn in[1] = { in_blob("data", buf, n) };
+    OpResult r;
+    if (g_api->ops->call(put_op, in, 1, &r)) {
+        snprintf(msg, msglen, "%s", r.msg);
+        return 1;
+    }
+    return 0;
+}
+
+// U42: the KERNAL of the set JiffyDOS: 1 when the "JiffyDOS Kernal" file is in the machine, else 0 (the Standard rows decide; the note and why say why:
+// "stock" with no file selected, "stock (refused)" with a file that failed)
+static int jiffy_kernal(char *why, int whylen)
+{
+    jiffy_note[0][0] = 0;
+    if (!jiffy_on()) {
+        return 0;
+    }
+    uint8_t *buf = (uint8_t *)g_api->mem->malloc(DRV_c64_roms_kernal_COUNT);
+    if (!buf) {
+        snprintf(jiffy_note[0], sizeof(jiffy_note[0]), "stock (no memory)");
+        snprintf(why, whylen, "JiffyDOS Kernal: no memory to read the file");
+        return 0;
+    }
+    int n = jiffy_read(0, buf, DRV_c64_roms_kernal_COUNT, DRV_c64_roms_kernal_COUNT, DRV_c64_roms_kernal_COUNT, why, whylen);
+    int in = n > 0 && !put_rom_data("c64.put_kernal", buf, (uint32_t)n, why, whylen);
+    g_api->mem->free(buf);
+    snprintf(jiffy_note[0], sizeof(jiffy_note[0]), "%s", in ? "JiffyDOS" : n == 0 ? "stock" : "stock (refused)");
+    if (n == 0) {
+        snprintf(why, whylen, "ROM set JiffyDOS: no JiffyDOS Kernal selected, the standard KERNAL runs");
+    } else if (!in) {
+        lib_logf("[u42] JiffyDOS Kernal refused: %s", why);
+    }
+    return in;
+}
+
+// the chosen file goes in; an empty choice puts the built-in file back (not at the start: the boot has put it). U42: while the ROM set is JiffyDOS and its
+// KERNAL passes, that is the KERNAL and "Kernal ROM" waits; a missing or refused one leaves "Kernal ROM" in charge and the message says why (not a failure:
+// the machine runs on that KERNAL).
 static bool roms_after_reload;
 int fx_roms(CoreCtx *, const OpArgs &, OpOut &o)
 {
     static const struct { const char *key, *put_op; } roles[3] = { { "Kernal ROM", "c64.put_kernal" }, { "Basic ROM", "c64.put_basic" }, { "Char ROM", "c64.put_char" } };
-    for (int i = 0; i < 3 && (ctx_state() & CTX_STARTED) && !roms_after_reload; i++) {
+    char why[160] = "";
+    bool jd = jiffy_kernal(why, sizeof(why)) != 0;
+    for (int i = jd ? 1 : 0; i < 3 && (ctx_state() & CTX_STARTED) && !roms_after_reload; i++) {
         if (!setting_text(roles[i].key)[0] && put_builtin_rom(roles[i].put_op, o.msg, o.msglen)) {
             return OPE_FAILED;
         }
     }
-    if (load_rom("Kernal ROM", "c64.put_kernal", DRV_c64_roms_kernal_COUNT, o.msg, o.msglen) ||
+    if ((!jd && load_rom("Kernal ROM", "c64.put_kernal", DRV_c64_roms_kernal_COUNT, o.msg, o.msglen)) ||
         load_rom("Basic ROM", "c64.put_basic", DRV_c64_roms_basic_COUNT, o.msg, o.msglen) ||
         load_rom("Char ROM", "c64.put_char", DRV_c64_roms_char_COUNT, o.msg, o.msglen)) {
         return OPE_FAILED;
     }
+    snprintf(o.msg, o.msglen, "%s", why);
     return OPE_OK;
 }
 
@@ -439,6 +553,45 @@ int fx_power(CoreCtx *, const OpArgs &, OpOut &o)
 // ---- drive A: the settings of Gideon's c1541 store that the library has a place for, and the actions the menu adds -------------------------------------
 #define DRIVE_ROM_BYTES 0x8000u                                      // d1541_drive.h: the largest drive ROM (a 1541 ROM is 16 or 32 KB)
 
+// U42: drive A's JiffyDOS 1541 ROM while the set is JiffyDOS: 1 when the row's file runs (put when it changed or after "Reload ROMs"), else 0: "ROM for
+// 1541 mode" decides, and when a JiffyDOS file ran until now `last` is spoilt so that row's file (or the built-in one) goes back in.
+static int drive_jiffy(char *last, int lastlen, char *msg, int msglen)
+{
+    char *note = jiffy_note[1];
+    const char *name = jiffy_on() ? jiffy_file[1] : "";
+    char tag[72];
+    snprintf(tag, sizeof(tag), "J:%s", name);                       // what `last` holds while a JiffyDOS file runs (no row's value starts so)
+    if (name[0] && !roms_after_reload && !strncmp(last, tag, lastlen - 1)) {
+        return 1;                                                   // in the drive already
+    }
+    int n = 0;
+    char why[160] = "";
+    if (name[0]) {
+        uint8_t *buf = (uint8_t *)g_api->mem->malloc(DRIVE_ROM_BYTES);
+        n = buf ? jiffy_read(1, buf, DRIVE_ROM_BYTES, 16384, 32768, why, sizeof(why)) : -1;
+        if (n > 0 && put_rom_data("drive.put_rom", buf, (uint32_t)n, why, sizeof(why))) {
+            n = -1;
+        }
+        if (buf) {
+            g_api->mem->free(buf);
+        }
+    }
+    if (n > 0) {
+        snprintf(last, lastlen, "%s", tag);
+        snprintf(note, sizeof(jiffy_note[0]), "JiffyDOS");
+        return 1;
+    }
+    snprintf(note, sizeof(jiffy_note[0]), "%s", !jiffy_on() ? "" : name[0] ? "stock (refused)" : "stock");
+    if (name[0]) {
+        lib_logf("[u42] %s refused: %s", jiffy_keys[1], why[0] ? why : "no memory");
+        snprintf(msg, msglen, "%s refused, the standard ROM runs: %s", jiffy_keys[1], why[0] ? why : "no memory");
+    }
+    if (!strncmp(last, "J:", 2)) {
+        snprintf(last, lastlen, "%s", "J:");                        // no row's value: the ROM row below sees a change and puts its ROM back
+    }
+    return 0;
+}
+
 int fx_drive_misc(CoreCtx *, const OpArgs &, OpOut &o)
 {
     const Cbm1541Api *d = X_GET(X_DRIVE, Cbm1541Api, set_options);
@@ -452,8 +605,11 @@ int fx_drive_misc(CoreCtx *, const OpArgs &, OpOut &o)
     if (!d || !d->set_options(&opt)) {
         return OPE_OK;                                              // no drive in this machine: nothing to set
     }
+    static char last_rom[72];                                       // the choice the drive has now ("J:<file>": U42's JiffyDOS file); a change is applied at once, the other settings leave the ROM alone
+    if (drive_jiffy(last_rom, sizeof(last_rom), o.msg, o.msglen)) {
+        return OPE_OK;
+    }
     const char *rom = setting_text("ROM for 1541 mode");
-    static char last_rom[64];                                       // the choice the drive has now; a change is applied at once, the other settings leave the ROM alone
     bool changed = strncmp(last_rom, rom, sizeof(last_rom) - 1) != 0;
     snprintf(last_rom, sizeof(last_rom), "%s", rom);
     if (changed && (ctx_state() & CTX_STARTED) && (!rom[0] || !strcasecmp(rom, "1541.rom"))) {      // back to the standard ROM
@@ -560,6 +716,103 @@ int op_set_rom_store(CoreCtx *, const OpArgs &a, OpOut &o)
     }
     snprintf(o.msg, o.msglen, "%s is the ROM for 1541 mode%s", base, note);
     return OPE_OK;
+}
+
+// U42, F3 on a file: "Set as JiffyDOS Kernal" / "Set as JiffyDOS 1541 ROM": the file checked (size, reset vector), copied to /flash/roms as
+// op_set_rom_store does (where /flash is not writable its own path is stored) and its name stored in the row, which comes into force at the next reset.
+static int jiffy_store(const char *key, uint32_t size, uint32_t size2, const OpArgs &a, OpOut &o)
+{
+    const char *src = a.s(0);
+    const char *base = strrchr(src, '/');
+    base = base ? base + 1 : src;
+    char dst[200];
+    snprintf(dst, sizeof(dst), "/flash/roms/%s", base);
+    uint8_t *buf = (uint8_t *)g_api->mem->malloc(DRIVE_ROM_BYTES);
+    if (!buf) {
+        snprintf(o.msg, o.msglen, "No memory to read %s", src);
+        return OPE_FAILED;
+    }
+    int n = rom_read_checked(src, buf, DRIVE_ROM_BYTES, size, size2, o.msg, o.msglen);
+    const char *store = base;
+    const char *note = "";
+    if (n > 0 && strcasecmp(src, dst)) {                              // the file lies in /flash/roms already: no copy onto itself
+        g_api->fs->mkdir("/flash/roms");
+        if (!g_api->fs->save(dst, buf, (uint32_t)n)) {
+            store = src;
+            note = " (not copied to /flash/roms)";
+        }
+    }
+    g_api->mem->free(buf);
+    if (n < 0) {
+        return OPE_FAILED;
+    }
+    OpIn in[2] = { in_str("key", key), in_str("value", store) };
+    if (op_call("settings.set", in, 2, o.msg, o.msglen) != OPE_OK) {
+        return OPE_FAILED;
+    }
+    snprintf(o.msg, o.msglen, "%s is the %s%s (at the next reset%s)", base, key, note, setting_ix("ROM Set", 0) == 1 ? "" : ", while the ROM set is JiffyDOS");
+    return OPE_OK;
+}
+int op_set_jiffy_kernal(CoreCtx *, const OpArgs &a, OpOut &o)
+{
+    return jiffy_store(jiffy_keys[0], DRV_c64_roms_kernal_COUNT, DRV_c64_roms_kernal_COUNT, a, o);
+}
+int op_set_jiffy_rom(CoreCtx *, const OpArgs &a, OpOut &o)
+{
+    return jiffy_store(jiffy_keys[1], 16384, 32768, a, o);
+}
+
+// U42: the apply of "ROM Set" (`when = "reset"`: the base runs it at the start and at each reset, the machine held): the stored set and the two
+// JiffyDOS rows' files come into force, then the KERNAL and drive A's ROM of that set go in and the message says what runs.
+int fx_romset(CoreCtx *c, const OpArgs &, OpOut &o)
+{
+    jiffy_set = setting_ix("ROM Set", 0) == 1 ? 1 : 0;
+    for (int i = 0; i < 2; i++) {
+        snprintf(jiffy_file[i], sizeof(jiffy_file[i]), "%s", setting_text(jiffy_keys[i]));
+    }
+    OpArgs none;
+    memset(&none, 0, sizeof(none));
+    int rc = fx_roms(c, none, o);
+    char why[160];
+    snprintf(why, sizeof(why), "%s", o.msg);
+    if (rc == OPE_OK) {
+        rc = fx_drive_misc(c, none, o);
+    }
+    if (rc == OPE_OK && !why[0] && !o.msg[0]) {
+        snprintf(o.msg, o.msglen, "ROM set %s", jiffy_on() ? "JiffyDOS" : "Standard");
+    } else if (rc == OPE_OK && why[0]) {
+        snprintf(o.msg, o.msglen, "%s", why);
+    }
+    return rc;
+}
+
+// U42: the apply of the two JiffyDOS file rows: nothing. A file chosen now comes into force at the next reset, with "ROM Set"'s apply (fx_romset).
+int fx_jiffy_file(CoreCtx *, const OpArgs &, OpOut &o)
+{
+    snprintf(o.msg, o.msglen, "Takes effect at the next reset");
+    return OPE_OK;
+}
+
+// U42: the row "In use" under the heading JiffyDOS: what each role runs while the set in force is JiffyDOS, and what the next reset changes. c64.jiffy_std:
+// a text while Standard is in force and stays so (the row's `hide`: no hint while the set is Standard, T185 D5).
+const char *state_jiffy(CoreCtx *)
+{
+    static char t[160];
+    bool next = setting_ix("ROM Set", 0) == 1;
+    if (!jiffy_on()) {
+        return next ? "JiffyDOS at the next reset" : "";
+    }
+    bool files = false;
+    for (int i = 0; i < 2; i++) {
+        files |= strcmp(jiffy_file[i], setting_text(jiffy_keys[i])) != 0;
+    }
+    snprintf(t, sizeof(t), "Kernal %s, 1541 %s%s", jiffy_note[0][0] ? jiffy_note[0] : "-", jiffy_note[1][0] ? jiffy_note[1] : "-",
+             !next ? "; Standard at the next reset" : files ? "; new files at the next reset" : "");
+    return t;
+}
+const char *state_jiffy_std(CoreCtx *)
+{
+    return jiffy_on() || setting_ix("ROM Set", 0) == 1 ? "" : "Standard";
 }
 
 // "Insert Blank": a blank D64 made in a writable folder, mounted unlinked (nothing of it is written back), the file removed again
