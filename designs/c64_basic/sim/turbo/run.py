@@ -230,6 +230,32 @@ def test_phaseio(t):
         print("%s idx %d: %s; mismatches per delay: %s" % (addr, idx, r, bad))
         check("ok" in r and sum(bad) == 0, "%s write/read-back at all phases, idx %d" % (addr, idx))
 
+def test_reuexec(t):
+    """One write to $DF01 starts one REU transfer (t/reuexec.asm: stashes of 8 bytes at 64 delays, the screen on; 6,400
+    in turbo, 1,600 at 1 MHz). In turbo the engine's bus cycle ends only at a PHI2 fall with RDY: a write to $DF01 in the
+    cycle in which BA goes low stays on the bus through the badline and the transfer, and the REU must not take it again
+    when the transfer ends. At 1 MHz a write cycle is never stretched: there the program has to count 0 with any core.
+    The control (CTL = 1): the program writes the command twice itself, and every stash has to be counted."""
+    src = open(os.path.join(HERE, "t", "reuexec.asm")).read()
+    tt = fresh()
+    prg = asm_text("reuexec_ctl", src.replace("REPS = 100", "REPS = 2").replace("CTL  = 0", "CTL  = 1"))
+    tt.cmd("reu 1", "run 20000", "cfg 00 80", "run 2000", "poke c100 0", "load " + prg, "sys c000")
+    r = tt.cmd("until c100 1 200000")[0]
+    bad = tt.peek(0xC200, 64)
+    tt.close()
+    print("ctl| the command written twice by the program, 1 MHz: %s; counted per delay: %s" % (r, bad))
+    check("ok" in r and bad == [2] * 64, "REU: the control's second transfers are all counted (128 of 128)")
+    for name, prefer, reps in (("1 MHz", 0x80, 25), ("idx 15", 0x8F, 100), ("idx 9", 0x89, 100), ("idx 4", 0x84, 100)):
+        tt = fresh()
+        prg = asm_text("reuexec%d" % reps, src.replace("REPS = 100", "REPS = %d" % reps))
+        tt.cmd("reu 1", "run 20000", "cfg 00 %02x" % prefer, "run 2000", "poke c100 0", "load " + prg, "sys c000")
+        r = tt.cmd("until c100 1 1500000")[0]
+        bad = tt.peek(0xC200, 64)
+        last = tt.peek(0xC120, 3)
+        tt.close()
+        print("%s: %s; stashes that ran a second transfer, per delay: %s (last: $DF02 = $%02X at d = %d)" % (name, r, bad, last[0], last[2]))
+        check("ok" in r and sum(bad) == 0, "REU: a write to $DF01 starts one transfer, %s" % name)
+
 def test_ciaseq(t):
     for idx in (15, 12, 9, 4):
         tt = fresh()
