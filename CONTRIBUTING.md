@@ -63,8 +63,10 @@ The work happens here on GitHub. Changes go from a feature branch to `integratio
 maintainer merges into `integration` and `main`. Open your pull request against `integration`.
 
 - **CI runs on your pull request**, once the maintainer has approved the workflow run (every pull request from a fork needs that
-  approval). The bitstream is built by our own Vivado machine and only after the maintainer has approved that step too; you do not
-  need Vivado for a software change.
+  approval): lint and the benches, and the bitstream, core and emulator lanes when your change leaves the gateware as it is. A run
+  from a fork builds no bitstream. Once the maintainer has read your change, they push your commit, unchanged and with you as its
+  author, to a branch of this repository; that run builds the bitstream, and its checks show on your pull request because they belong
+  to the same commit. You do not need Vivado for a software change.
 - **The public-tree check** runs on every push and pull request (`tools/check_public_tree.py`): no internal host names, private
   addresses or paths, no personal mail addresses, no ROM bytes. Run it before you push, or let git run it for you with
   `git config core.hooksPath .githooks`.

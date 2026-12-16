@@ -35,7 +35,8 @@ trx64mc-builds).
 - **D3 (Alex): one server per repository.** TRX64-Ultimate and later TRX64-Ultimate-Kawari each have their own; they share the Hetzner
   project and the Vivado snapshot. Every server carries its repository in a label, and every teardown or sweep touches only its own
   repository's servers.
-- **D4 (this build, from the code): a pull request never builds on Hetzner.** With `VIVADO_HOST=hetzner` a run of `pull_request` (a fork's;
+- **D4 (this build, from the code; superseded 2026-12-16 by U43: a fork's pull request builds no gateware anywhere, its commit is built
+  after the maintainer pushes it to a branch here): a pull request never builds on Hetzner.** With `VIVADO_HOST=hetzner` a run of `pull_request` (a fork's;
   a pull request from a branch of this repository is the push's run) builds on the builder as before (the builder approves it at `vivado`).
   Hetzner jobs run for a push of Alex's account (actor id 682272, as job `approve`) or a push or dispatch after the approval at `vivado`.
 - **D5 (this build): the keeper sits beside the matrix, not after it.** The brief asked for a teardown job at the end of the run that sleeps to
