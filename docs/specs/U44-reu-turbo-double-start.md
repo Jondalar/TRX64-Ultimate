@@ -1,8 +1,8 @@
 # U44 — Turbo: one write to $DF01 starts one REU transfer, not two (issue #43, PR #45)
 
 **Status:** 🔨 built 2026-12-16 on branch `u44-reu-turbo-double-start`: PR #45's commit (4070f777, NebulaSleuth) unchanged, merged, and one
-correction of its comment; the bitstream `c64u-2cb4558165227250` is published (the builder built PR #45's run). Open: the benches on the
-branch run 49907640441 green (S2, S3); open: the merge, the board (S4).
+correction of its comment; the bitstream `c64u-2cb4558165227250` is published (the builder built PR #45's run);
+branch run 49907640441 green with every bench (S2, S3); PR #47. Open: the merge, the board (S4).
 **Repo:** TRX64-Ultimate: `cores/icepi/c64_top.v` (the REU's clock enable), `designs/c64_basic/sim/turbo/run.py` and
 `t/reuexec.asm` (the bench), this spec, `TODO.md`. Kawari took the same as K13.
 
