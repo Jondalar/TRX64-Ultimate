@@ -1,7 +1,7 @@
 # U43 — A fork's pull request builds no gateware: one path for every bitstream
 
-**Status:** 🔨 built 2026-12-16 on branch `u43-fork-prs-one-path`; open: the branch run, the merge, the first fork pull request after the
-merge (S4).
+**Status:** 🔨 built 2026-12-16 on branch `u43-fork-prs-one-path`, branch run 49901573514 green (S3); open: the merge (PR #46), the first
+fork pull request after the merge (S4).
 **Repo:** TRX64-Ultimate: `.github/workflows/matrix.yml`, `.github/workflows/pipeline.yml` (comment), `ci/order.py`, `ci/test_builds.py`,
 `CONTRIBUTING.md`, this spec, U27 D4, U31 §5, `TODO.md`. Kawari takes the same in its repository (D5).
 
@@ -53,7 +53,8 @@ without asking what Alex expects from a fork pull request. Alex: "Umbauen und Ka
 - **S1:** `ci/test_builds.py` green with the new case "order: none -> the builder's order is empty" (empty order, outputs `missing=true`
   and the entry); without `none` in `order.py` the case fails. Done 2026-12-16.
 - **S2:** `matrix.yml` parses (PyYAML). Done 2026-12-16.
-- **S3:** the branch's own push run: host `hetzner`, unchanged behaviour for a push. Open.
+- **S3:** the branch's own push run: host `hetzner`, unchanged behaviour for a push. Done 2026-12-16: run 49901573514 green, its dispatcher
+  "Vivado host of this run: hetzner (VIVADO_HOST is hetzner)".
 - **S4:** the first fork pull request after the merge: host `none`, no `approve`, lint and benches green; `bits`, `core`, `emu` as D2.
   A fork run takes the workflows of its merge with the base, so this shows only after the merge. Open.
 - The builder's two gaps, found on PR #45 and fixed in `trx64mc-builder` `main`: b2d5ae6 (the key-code lists of the fw and Kawari rows
@@ -62,9 +63,9 @@ without asking what Alex expects from a fork pull request. Alex: "Umbauen und Ka
 
 ## 5. Open
 
-- S3, S4; the merge.
+- S4; the merge (PR #46).
 
 ## 6. History
 
 - **2026-12-16:** PR #45's run failed on the builder twice (key run, build); both gaps fixed in the builder; Alex's decision; built on
-  `u43-fork-prs-one-path` (S1, S2).
+  `u43-fork-prs-one-path` (S1, S2); PR #46; branch run 49901573514 green (S3).
