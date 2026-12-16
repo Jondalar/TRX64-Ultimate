@@ -1,6 +1,7 @@
 # U42 — JiffyDOS in trx64u: the switch "ROM set" (Standard / JiffyDOS), ported 1:1 from Kawari's K11
 
-**Status:** 🔨 built 2026-12-16 on branch `u42-jiffydos` from Kawari's K11 (d13ddfc); open: CI, the board (S5, S6).
+**Status:** 🔨 built 2026-12-16 on branch `u42-jiffydos` from Kawari's K11 (d13ddfc), branch run 49748765464 green (S1-S4 ok); open: the
+merge, the board (S5, S6).
 **Repo:** TRX64-Ultimate: `software/trx64u/base/` (`trx64u_ops.cc`, `menu.toml`, `lib_trx64u.cc`, `trx64u_ops.h`, `ops_trx64u.txt`),
 `software/trx64u/tools/emu_ops.py` (the emulator test), the docs. No gateware change.
 **Source (read only):** TRX64-Ultimate-Kawari K11 (`docs/specs/K11-jiffydos.md`; the code d13ddfc on their main, CI run 49746165097
@@ -60,5 +61,6 @@ the new ops and states.
 
 ## 5. Status and history (newest first)
 
+- 2026-12-16: branch run 49748765464 green: every k11 line of the emulator test ok (S1-S4), the ops list 0 missing / 0 extra.
 - 2026-12-16: built from Kawari's d13ddfc (no 1581: drive A is a 1541); Q2 answered (next reset, ring mark).
 - 2026-12-15: spec written; Alex's yes; Kawari sends the K11 commit when built and relays Q2.
