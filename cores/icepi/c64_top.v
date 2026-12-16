@@ -1270,13 +1270,14 @@ reg         reu_mem_ready;
 reg         reu_mem_rvalid;
 
 wire [7:0] pk_reu_dout;                 // U13: the REU's register at lk_addr for the look
-// A transfer must not be started twice by one write. The REU takes a register write on every clock of PHI2 high that shows it,
-// and when a transfer ends it clears the execute bit as PHI2 rises. At normal speed the CPU's write cycle is long over by then.
+// A transfer must not be started twice by one write. The REU takes a register write once in every PHI2 high, at the one-clock
+// strobe phi2_h, when the bus shows it there, and when a transfer ends it clears the execute bit as PHI2 rises (phi2_p). At
+// normal speed the CPU's write cycle is long over by then.
 // The turbo engine's bus cycle ends only at a PHI2 fall with RDY: a write to $DF01 in the cycle in which BA goes low (a badline)
 // starts the transfer at that fall and stays in the stage through the badline and the transfer, so the REU saw it again in the
 // PHI2 high after the end, set execute again and moved one byte more (its registers stand at "one byte, at the next addresses"
-// after a transfer without autoload): the byte after a fetch's buffer got the REU's next byte (the turbo bench's reuexec; on
-// the C64U at $D031 = $8F between 94 and 171 of 60,000 fetches with the screen on, none with it off, none at 1 MHz).
+// after a transfer without autoload): the byte after a fetch's buffer got the REU's next byte (the turbo bench's reuexec; issue
+// #43, on the C64U at $D031 = $8F: between 94 and 171 of 60,000 fetches with the screen on, none with it off, none at 1 MHz).
 // So an access that is in the stage when a transfer starts is not shown to the REU again (reu_wheld): from the start until the
 // stage has let go of it (st_park) or loaded another (st_ld). The stage is parked when a transfer starts in the usual way.
 reg        reu_dma_q = 1'b0, reu_wheld = 1'b0;

@@ -1,7 +1,7 @@
 # U43 — A fork's pull request builds no gateware: one path for every bitstream
 
-**Status:** 🔨 built 2026-12-16 on branch `u43-fork-prs-one-path`, branch run 49901573514 green (S3); open: the merge (PR #46), the first
-fork pull request after the merge (S4).
+**Status:** 🔨 built 2026-12-16 on branch `u43-fork-prs-one-path`, branch run 49901573514 green (S3); on `integration` (PR #46,
+2026-12-16); open: the first fork pull request after the merge (S4).
 **Repo:** TRX64-Ultimate: `.github/workflows/matrix.yml`, `.github/workflows/pipeline.yml` (comment), `ci/order.py`, `ci/test_builds.py`,
 `CONTRIBUTING.md`, this spec, U27 D4, U31 §5, `TODO.md`. Kawari takes the same in its repository (D5).
 
@@ -63,9 +63,9 @@ without asking what Alex expects from a fork pull request. Alex: "Umbauen und Ka
 
 ## 5. Open
 
-- S4; the merge (PR #46).
+- S4.
 
 ## 6. History
 
 - **2026-12-16:** PR #45's run failed on the builder twice (key run, build); both gaps fixed in the builder; Alex's decision; built on
-  `u43-fork-prs-one-path` (S1, S2); PR #46; branch run 49901573514 green (S3).
+  `u43-fork-prs-one-path` (S1, S2); PR #46; branch run 49901573514 green (S3); merged into `integration` (PR #46, Alex).
