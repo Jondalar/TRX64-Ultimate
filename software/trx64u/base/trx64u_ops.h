@@ -22,6 +22,10 @@ int op_insert_blank(CoreCtx *c, const OpArgs &a, OpOut &o);
 int op_swap(CoreCtx *c, const OpArgs &a, OpOut &o);
 int op_after_roms(CoreCtx *c, const OpArgs &a, OpOut &o);
 int op_set_rom_store(CoreCtx *c, const OpArgs &a, OpOut &o);
+int op_set_jiffy_kernal(CoreCtx *c, const OpArgs &a, OpOut &o);    // U42: F3 "Set as JiffyDOS Kernal / 1541 ROM"
+int op_set_jiffy_rom(CoreCtx *c, const OpArgs &a, OpOut &o);
+int fx_romset(CoreCtx *c, const OpArgs &a, OpOut &o);              // U42: the apply of "ROM Set"
+int fx_jiffy_file(CoreCtx *c, const OpArgs &a, OpOut &o);          // U42: the apply of the JiffyDOS file rows (nothing)
 int op_unlink(CoreCtx *c, const OpArgs &a, OpOut &o);
 int op_load_kernal(CoreCtx *c, const OpArgs &a, OpOut &o);
 int op_run_disk(CoreCtx *c, const OpArgs &a, OpOut &o);
@@ -48,6 +52,10 @@ const char *state_roms_kernal(CoreCtx *c);
 const char *state_roms_basic(CoreCtx *c);
 const char *state_roms_char(CoreCtx *c);
 const char *state_roms_1541(CoreCtx *c);
+const char *state_roms_jiffy_kernal(CoreCtx *c);                   // U42
+const char *state_roms_jiffy1541(CoreCtx *c);
+const char *state_jiffy(CoreCtx *c);
+const char *state_jiffy_std(CoreCtx *c);
 const char *state_pause_label(CoreCtx *c);
 const char *state_machine(CoreCtx *c);
 const char *state_suggest_ram(CoreCtx *c);

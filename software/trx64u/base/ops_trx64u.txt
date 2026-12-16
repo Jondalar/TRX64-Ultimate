@@ -194,6 +194,10 @@ op	drive.insert_blank
 op	drive.swap
 op	machine.after_roms
 op	drive.set_rom_store	path:path:0:0:519:
+op	c64.set_jiffy_kernal	path:path:0:0:519:
+op	drive.set_jiffy_rom	path:path:0:0:519:
+op	c64.fx_romset	value:int:-2000:2000:0:
+op	c64.fx_jiffy_file	value:int:-2000:2000:0:
 op	drive.unlink
 op	c64.load_kernal	path:path:0:0:519:
 op	drive.run_disk	slot:slot:0:0:31:	path:path:0:0:519:
@@ -420,6 +424,10 @@ state	c64.roms_kernal
 state	c64.roms_basic
 state	c64.roms_char
 state	drive.roms_1541
+state	c64.roms_jiffy
+state	drive.roms_jiffy1541
+state	c64.jiffy
+state	c64.jiffy_std
 state	machine.pause_label
 state	machine.state
 state	machine.suggest.ram
