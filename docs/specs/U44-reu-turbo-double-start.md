@@ -2,7 +2,7 @@
 
 **Status:** 🔨 built 2026-12-16 on branch `u44-reu-turbo-double-start`: PR #45's commit (4070f777, NebulaSleuth) unchanged, merged, and one
 correction of its comment; the bitstream `c64u-2cb4558165227250` is published (the builder built PR #45's run). Open: the benches on the
-branch (S2), the merge, the board (S4).
+branch run 49907640441 green (S2, S3); open: the merge, the board (S4).
 **Repo:** TRX64-Ultimate: `cores/icepi/c64_top.v` (the REU's clock enable), `designs/c64_basic/sim/turbo/run.py` and
 `t/reuexec.asm` (the bench), this spec, `TODO.md`. Kawari took the same as K13.
 
@@ -31,13 +31,15 @@ in the RTL on 2026-12-16:
 
 - **S1:** the bitstream of PR #45's commit, built by the builder in PR #45's run (attempt 5): `builder/order` success, the entry published.
 - **S2:** the turbo bench with `reuexec` (the control with the command written twice: 128 of 128 counted; 1 MHz and three turbo speeds: no
-  second transfer). It had not run in CI before (PR #45's run had no benches): this branch's run runs every bench. Open. Kawari: their turbo
-  bench takes about 40 of its 60 minutes and the test adds 5 simulations; ours has 3600 s (1.5 times on GitHub's runners).
-- **S3:** the core and emulator lanes on the new bitstream. Open (this branch's run).
+  second transfer). It had not run in CI before (PR #45's run had no benches). Done 2026-12-16: branch run 49907640441 (dispatched with
+  the benches), turbo PASS in 3,323 s of its 5,400 s on GitHub's runners (3600 s times 1.5); every other bench green. Kawari's run of the
+  same (K13): PASS in 2,896 s.
+- **S3:** the core and emulator lanes on the new bitstream: green in run 49907640441 (and in PR #45's run, attempt 5).
 - **S4:** the board: the issue's program `reu_turbo.prg` (attached to issue #43) at `$D031` = `$8F` with the screen on: EXTRA 0 in case B.
   Open (Alex).
 
 ## 4. History
 
 - **2026-12-16:** issue #43 read against the RTL; PR #45 opened by the contributor; its run failed twice on the builder (U31 §5, U43),
-  then built the entry. Branch `u44-reu-turbo-double-start`: PR #45 merged unchanged, the comment corrected.
+  then built the entry. Branch `u44-reu-turbo-double-start`: PR #45 merged unchanged, the comment corrected; run 49907640441 green with
+  every bench (turbo 3,323 s).
