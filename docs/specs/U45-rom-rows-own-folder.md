@@ -1,7 +1,7 @@
 # U45 — trx64u's ROM rows: the core's own roms folder and the file selector
 
 **Status:** 🔨 spec 2026-12-17 (issues #48, #49, Alex); branch `u45-rom-rows-own-folder`. Built in two steps (§3 D7, Alex): step 1 (#48:
-D1, D4 on the rows as they are) built 2026-12-17, emulator S2 and S3 of step 1 ok; open: S1 (branch run), S4 (board). Step 2 (#49: D2, D3)
+D1, D4 on the rows as they are) built 2026-12-17, emulator S2 and S3 of step 1 ok, branch run 50081940486 green (S1); PR #50; open: S4 (board). Step 2 (#49: D2, D3)
 with the SDK release that lets a library keep a file row's path (asked of MultiCore 2026-12-17).
 **Repo:** TRX64-Ultimate: `software/trx64u/base/menu.toml`, `trx64u_ops.cc`, `trx64u_ops.h`, `lib_trx64u.cc` (the operations' table),
 `base/ops_trx64u.txt` (the golden), `software/trx64u/tools/emu_ops.py` (the emulator test), the docs that name `/flash/roms`.
@@ -70,6 +70,7 @@ die ROM-Datei manuell auswählen will, dann muss ich sie mit der Hand den Pfad e
 
 ## 5. History
 
+- **2026-12-17:** step 1: branch run 50081940486 (de766be7) green: lint, the `.cor`, the emulator test (S1). PR #50.
 - **2026-12-17:** step 1 built (`trx64u_ops.cc`). `rom_dir` is `ctx.core_folder("roms")` (the folder `rom_own_dir` names); `rom_path` takes a
   path as it is and reads a bare name there. The six lists (`state_roms_*`) name the files of that folder of the role's size by their bare
   names (a pick row's value holds 66 characters, picklist.h; the row shows the short name), with a note when the core has no roms folder. A
