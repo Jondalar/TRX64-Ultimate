@@ -1,6 +1,7 @@
 # U45 — trx64u's ROM rows: the core's own roms folder and the file selector
 
-**Status:** 🔨 spec 2026-12-17 (issues #48, #49, Alex); branch `u45-rom-rows-own-folder`.
+**Status:** 🔨 spec 2026-12-17 (issues #48, #49, Alex); branch `u45-rom-rows-own-folder`. Built in two steps (§3 D7, Alex): #48 now (D1, D4
+on the rows as they are), #49 (D2, D3) with the SDK release that lets a library keep a file row's path (asked of MultiCore 2026-12-17).
 **Repo:** TRX64-Ultimate: `software/trx64u/base/menu.toml`, `trx64u_ops.cc`, `trx64u_ops.h`, `lib_trx64u.cc` (the operations' table),
 `base/ops_trx64u.txt` (the golden), `software/trx64u/tools/emu_ops.py` (the emulator test), the docs that name `/flash/roms`.
 
@@ -47,15 +48,27 @@ die ROM-Datei manuell auswählen will, dann muss ich sie mit der Hand den Pfad e
   `begin_pick_file`, `start_path`): an empty row does not open at the own roms folder. That would be a change of MultiCore's SDK; not asked
   (no requests to MultiCore without Alex's go).
 
+- **D7 Two steps (Alex, 2026-12-17).** SDK 0.6.3 gives a library core no way to keep a file row's path: the base only calls the row's
+  apply (menuctl `pick_take`, `settings_ops.cc:37` REST, `:310` a staged `.cfg`), the apply must store the path itself, and the library's
+  settings group (`include/svc_settings.h`) has no text write (`set` refuses a text; `settings.set` on a kind-3 key calls the apply again).
+  The C128 stores it with the base-internal `c->settings->set_text`, outside the SDK's contract for a core (`include/`). So:
+  - **Step 1 (#48), now:** D1 and D4 on the rows as they are (`text = true` with `pick`): the lists show the files of the own roms folder
+    of the role's size (the library reaches it as `ctx->core_folder("roms")`, the same folder as `rom_own_dir`), a bare name is read
+    there, F3 "Set as ..." checks the file and stores its path, nothing is copied. "Enter manually" stays until step 2.
+  - **Step 2 (#49):** D2 and D3 when MultiCore has published an SDK whose settings group writes a text (asked 2026-12-17: an entry
+    `set_text` appended to the table) and the pin has moved. Kawari's trx64uk takes both steps 1:1.
+
 ## 4. Checks
 
 | # | What | How |
 |---|---|---|
 | S1 | lint, the app's build and link | branch run |
-| S2 | the ops golden follows the new operations and the states that go | `base/ops_trx64u.txt`, emulator test |
-| S3 | each row set by path through REST: a right file kept, a wrong size refused and the row unchanged; JiffyDOS as U42 S1-S4 | emulator test (`emu_ops.py`) |
-| S4 | the board: a file in `/SD/cores/<core>/roms/` chosen with the selector in each row; U42 S5 and S6 with the JiffyDOS files there | board (Alex) |
+| S2 | the ops golden follows the operations and states (step 1: none expected to change) | `base/ops_trx64u.txt`, emulator test |
+| S3 | step 1: the lists name the own folder's files; a bare name and a path read; F3 stores the path, no copy; JiffyDOS as U42 S1-S4. Step 2: each row set by path through REST, a wrong size refused and the row unchanged | emulator test (`emu_ops.py`) |
+| S4 | the board: a file in `/SD/cores/<core>/roms/` offered and chosen in each row (step 2: with the selector); U42 S5 and S6 with the JiffyDOS files there | board (Alex) |
 
 ## 5. History
 
+- **2026-12-17:** the build stopped at D3 before any change: SDK 0.6.3 has no text write for a library (D7). Alex: ask MultiCore for one,
+  build #48 now (step 1). Asked MultiCore the same day.
 - **2026-12-17:** spec; issues #48 and #49.
