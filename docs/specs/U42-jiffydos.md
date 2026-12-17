@@ -61,6 +61,9 @@ the new ops and states.
 
 ## 5. Status and history (newest first)
 
+- **2026-12-17:** board, the core of `integration` a273ee8: with the C128 core's `jiffydos_c64.bin` and `jiffydos_1541.bin` (put
+  into `/flash/roms`, the only folder the rows list: U45, issues #48 and #49) and the set JiffyDOS, the JiffyDOS KERNAL is up after the
+  reset (its READY screen). S5's loads and S6 open.
 - 2026-12-16: merged into `integration` (PR #44, Alex).
 - 2026-12-16: branch run 49748765464 green: every k11 line of the emulator test ok (S1-S4), the ops list 0 missing / 0 extra.
 - 2026-12-16: built from Kawari's d13ddfc (no 1581: drive A is a 1541); Q2 answered (next reset, ring mark).

@@ -1,8 +1,7 @@
 # U44 — Turbo: one write to $DF01 starts one REU transfer, not two (issue #43, PR #45)
 
-**Status:** 🔨 built 2026-12-16 on branch `u44-reu-turbo-double-start`: PR #45's commit (4070f777, NebulaSleuth) unchanged, merged, and one
-correction of its comment; the bitstream `c64u-2cb4558165227250` is published (the builder built PR #45's run);
-branch run 49907640441 green with every bench (S2, S3); PR #47. Open: the merge, the board (S4).
+**Status:** ✅ done 2026-12-17: on `integration` (PR #47, a273ee8; PR #45's commit 4070f777 by NebulaSleuth unchanged, plus one correction
+of its comment), integration run 50053774483 green; the board passed S4 (EXTRA 0 in every case); issue #43 closed.
 **Repo:** TRX64-Ultimate: `cores/icepi/c64_top.v` (the REU's clock enable), `designs/c64_basic/sim/turbo/run.py` and
 `t/reuexec.asm` (the bench), this spec, `TODO.md`. Kawari took the same as K13.
 
@@ -40,6 +39,10 @@ in the RTL on 2026-12-16:
 
 ## 4. History
 
+- **2026-12-17:** PR #47 merged (a273ee8, GitHub marks #45 merged); integration run 50053774483 green. S4 on the C64U with that
+  commit's core (`0.4.3-dev+a273ee81`), REU 16 MB, Turbo Control = U64 Turbo Registers, `reu_turbo.prg` from PR #45's attachment (sha256
+  `d3610e7b…` as the issue names; built from VIC-X 65a25ba with ca65 2.18 it is 1,261 bytes, another file): PASS, every count 0 (A 20,000
+  fetches, B, C and D 60,000 each; B had 94 to 171). Issue #43 closed with the result and Alex's photo.
 - **2026-12-16:** issue #43 read against the RTL; PR #45 opened by the contributor; its run failed twice on the builder (U31 §5, U43),
   then built the entry. Branch `u44-reu-turbo-double-start`: PR #45 merged unchanged, the comment corrected; run 49907640441 green with
   every bench (turbo 3,323 s).
