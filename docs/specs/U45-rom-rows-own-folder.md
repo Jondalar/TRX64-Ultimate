@@ -57,7 +57,7 @@ die ROM-Datei manuell auswählen will, dann muss ich sie mit der Hand den Pfad e
     of the role's size (the library reaches it as `ctx->core_folder("roms")`, the same folder as `rom_own_dir`), a bare name is read
     there, F3 "Set as ..." checks the file and stores its path, nothing is copied. "Enter manually" stays until step 2.
   - **Step 2 (#49):** D2 and D3 when MultiCore has published an SDK whose settings group writes a text (asked 2026-12-17: an entry
-    `set_text` appended to the table) and the pin has moved. Kawari's trx64uk takes both steps 1:1.
+    `set_text` appended to the table; Alex: MultiCore builds it, after its #377, and says when an SDK release carries it) and the pin has moved. Kawari's trx64uk takes both steps 1:1.
 
 ## 4. Checks
 
