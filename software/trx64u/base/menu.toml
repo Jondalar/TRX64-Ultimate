@@ -854,8 +854,8 @@ ext = ".dnp"
   bind = [ { arg = "path", file = true }, { arg = "drive", int = 3 } ]
   show_state = "reu.mp3.d == DNP"
 
-# a ROM file picked in the browser (16 or 32 KB, the operation checks): copied to /flash/roms, stored as "ROM for 1541 mode", the drive takes it now;
-# "Set as JiffyDOS 1541 ROM" (U42) stores it as that row, used while the ROM set is JiffyDOS, from the next reset
+# a ROM file picked in the browser (16 or 32 KB, the operation checks): its path stored as "ROM for 1541 mode" (U45: nothing copied), the drive takes it
+# now; "Set as JiffyDOS 1541 ROM" (U42) stores its path as that row, used while the ROM set is JiffyDOS, from the next reset
 [[filetype]]
 ext = ".rom"
   [[filetype.action]]
@@ -2490,7 +2490,7 @@ default = 0
 when = "reset"
 apply = "c64.fx_romset"
 
-[[core_setting]]                   # U42: the person's JiffyDOS KERNAL (8 KB) from the ROM folder, or F3 "Set as JiffyDOS Kernal"; used while the set is JiffyDOS, from the next reset
+[[core_setting]]                   # U42: the person's JiffyDOS KERNAL (8 KB): a file of the core's roms folder (U45), a path, or F3 "Set as JiffyDOS Kernal"; used while the set is JiffyDOS, from the next reset
 group = "JiffyDOS"
 key = "JiffyDOS Kernal"
 text = true
@@ -2500,7 +2500,7 @@ default = ""
 maxlen = 60
 apply = "c64.fx_jiffy_file"
 
-[[core_setting]]                   # U42: drive A's JiffyDOS 1541 ROM (16 or 32 KB), or F3 "Set as JiffyDOS 1541 ROM"
+[[core_setting]]                   # U42: drive A's JiffyDOS 1541 ROM (16 or 32 KB), as the row above, or F3 "Set as JiffyDOS 1541 ROM"
 group = "JiffyDOS"
 key = "JiffyDOS 1541 ROM"
 text = true

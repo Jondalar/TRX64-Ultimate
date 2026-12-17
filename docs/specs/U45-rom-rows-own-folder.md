@@ -1,7 +1,8 @@
 # U45 — trx64u's ROM rows: the core's own roms folder and the file selector
 
-**Status:** 🔨 spec 2026-12-17 (issues #48, #49, Alex); branch `u45-rom-rows-own-folder`. Built in two steps (§3 D7, Alex): #48 now (D1, D4
-on the rows as they are), #49 (D2, D3) with the SDK release that lets a library keep a file row's path (asked of MultiCore 2026-12-17).
+**Status:** 🔨 spec 2026-12-17 (issues #48, #49, Alex); branch `u45-rom-rows-own-folder`. Built in two steps (§3 D7, Alex): step 1 (#48:
+D1, D4 on the rows as they are) built 2026-12-17, emulator S2 and S3 of step 1 ok; open: S1 (branch run), S4 (board). Step 2 (#49: D2, D3)
+with the SDK release that lets a library keep a file row's path (asked of MultiCore 2026-12-17).
 **Repo:** TRX64-Ultimate: `software/trx64u/base/menu.toml`, `trx64u_ops.cc`, `trx64u_ops.h`, `lib_trx64u.cc` (the operations' table),
 `base/ops_trx64u.txt` (the golden), `software/trx64u/tools/emu_ops.py` (the emulator test), the docs that name `/flash/roms`.
 
@@ -69,6 +70,24 @@ die ROM-Datei manuell auswählen will, dann muss ich sie mit der Hand den Pfad e
 
 ## 5. History
 
+- **2026-12-17:** step 1 built (`trx64u_ops.cc`). `rom_dir` is `ctx.core_folder("roms")` (the folder `rom_own_dir` names); `rom_path` takes a
+  path as it is and reads a bare name there. The six lists (`state_roms_*`) name the files of that folder of the role's size by their bare
+  names (a pick row's value holds 66 characters, picklist.h; the row shows the short name), with a note when the core has no roms folder. A
+  bare name is read there by `fx_roms`, the drive ROM of `fx_drive_misc` and the JiffyDOS files; without a roms folder it is no file: the
+  built-in ROM runs (a JiffyDOS row: "stock (refused)") and the message says why. F3 "Set as 1541 ROM" (`drive.set_rom_store`, size 16 or
+  32 KB) and "Set as JiffyDOS Kernal / 1541 ROM" (size and reset vector) check the file as before and store its path through
+  `settings.set`, which takes at most 63 characters (`settings_ops.cc` set_args): a longer path is refused with the reason, the row
+  unchanged. Nothing is copied. "Set as Kernal / BASIC / char ROM" (`c64.set_rom`) stored the path already: unchanged. `fx_romset` and
+  "Reload ROMs" join what the ROM rows and the drive row say (`roms_and_drive`). No operation or state came or went. Comments fixed
+  (`menu.toml` F3 and JiffyDOS rows, `desc.toml` ROM names), U42 §2 marked. Checks: the app builds and links in `u64-build-env` on SDK
+  0.6.3 and `trx64u.cor` packs and passes `cor_pack.py check`; `rtl_check.py lint-src`, ruff and `py_compile` clean. Emulator (ue2emu
+  starts the core from its `.cor`, so its roms folder is `/Usb0/cores/trx64u/roms`, holding the four start ROMs and the three k11 test
+  files): the ops list 438 lines, 0 missing / 0 extra (S2); `u45_checks` (each list is the folder's files of its size; "Kernal ROM"
+  `jk.bin` by bare name at once, empty again the built-in; "ROM for 1541 mode" `jd1541.bin` by bare name; F3 "Set as 1541 ROM" refuses an
+  8 KB file and a 73-character path with the row unchanged, keeps a right file's path, the drive runs it) and `k11_checks` (U42 S1-S4 with
+  the JiffyDOS KERNAL by bare name and the 1541 by path; F3 "Set as JiffyDOS Kernal" stores the path): every line ok (S3 step 1).
+  Negative control: `rom_dir` pointed at the flash's old folder, the test fails at the first list (`basic.bin`, `kernal.bin` there, not
+  the folder's `jk.bin`, `jkbad.bin`; exit 2). Not covered by the emulator: a core without its `.cor` (the test starts it from the `.cor`).
 - **2026-12-17:** the build stopped at D3 before any change: SDK 0.6.3 has no text write for a library (D7). Alex: ask MultiCore for one,
   build #48 now (step 1). Asked MultiCore the same day.
 - **2026-12-17:** spec; issues #48 and #49.

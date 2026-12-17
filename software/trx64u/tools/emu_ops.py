@@ -23,22 +23,25 @@ The run, in a work directory made for it (--work: a new or empty directory, else
    runs as a copy with record 3's heap word and an app.bin as an .app of record 3 (no symbols, no hooks): the emulator runs the
    image the bundle carries.
  - The stick: cores/<id>.cor, and the core folder's ROMs cores/<id>/roms/{basic,kernal,chars,1541-ii}.bin from the emulator's ROM
-   folder (copied into the work directory). The SD card: an empty FAT volume, built by a first short ue2emu run with --usb-dir
-   (ue2emu builds a volume from a directory only for a stick; --sd takes an image).
+   folder (copied into the work directory), with the three JiffyDOS test ROMs beside them (U45: a bare name is read there). The SD
+   card: an empty FAT volume, built by a first short ue2emu run with --usb-dir (ue2emu builds a volume from a directory only for a
+   stick; --sd takes an image).
  - ue2emu headless at full speed, the hand-over page naming /Usb0/cores/<id>.cor: the application reads records 6, 7 and 8 from
    there. The control port (docs/specs/S08) and the forwards of the guest's TCP 80 (REST) and 4312 (the monitor library's TRX64
    runtime server) are on free ports of 127.0.0.1.
  - It waits for READY. from the C64 the application started (wait_ready: ue2emu's C64 shows READY. before the core's start) and
    prints the screen with the times of the steps; exports the list (when the service asks for a token, as it does when the core
    folder exists, POST /v1/ui/grant gets one); sends a JSON-RPC ping over WebSocket to TCP 4312 and prints the answer; runs the
-   JiffyDOS checks (U42, k11_checks: test ROMs made from the emulator's own on the stick's k11/, the ROM set across menu Resets, the
-   C64 reading the KERNAL and the drive's ROM back; a failure is exit 2); ends ue2emu
+   ROM row checks (U45 step 1, u45_checks: the rows' lists name the files of the core's own roms folder, a bare name is read there,
+   F3 "Set as 1541 ROM" stores the file's path) and the JiffyDOS checks (U42, k11_checks: test ROMs made from the emulator's own on the
+   stick's k11/ and in the roms folder, the ROM set across menu Resets, the C64 reading the KERNAL and the drive's ROM back); a failure
+   is exit 2; ends ue2emu
    (control `quit`, then its process group) and prints the lines of its log that show the start: the image, the hand-over, the
    core identified, the libraries loaded, the menu's refusals, the files written, the monitor's server, a halt, the time emulated.
  - It writes the list to --out (else stdout). --check compares the list with the golden as sets of lines (blank and # lines of the
    golden left out, as descrec.py's load_ops does).
 Everything but the list goes to stderr. Exit 0: done (and the list equals the golden); 1: the list differs from the golden; 2: no
-list, no ping answer or a JiffyDOS check failed (the reason, and the end of ue2emu's log).
+list, no ping answer, a ROM row or a JiffyDOS check failed (the reason, and the end of ue2emu's log).
 Defaults: --ue2emu $UE2EMU, else ~/Development/u64-emulator/target/release/ue2emu; --roms $UE2EMU_ROMS, else
 ~/Development/u64-emulator/firmware/1541ultimate/roms; --timeout 300, the seconds from ue2emu's start to the ping's answer (ue2emu
 gets --max-seconds of that plus 60, so it ends by itself when this script cannot end it).
@@ -620,8 +623,9 @@ def k11_sum(data):
     return sum(data), a, c
 
 
-def k11_files(roms, stick):
-    """The test ROMs on the stick (/Usb0/k11/); the stock bytes at the two marker places."""
+def k11_files(roms, stick, own):
+    """The test ROMs on the stick (/Usb0/k11/) and the same three in the core's own roms folder `own` (U45: a bare name is read there); the stock bytes
+    at the two marker places."""
     k = open(os.path.join(roms, "kernal.901227-03.bin"), "rb").read()
     d = open(os.path.join(roms, "1541-ii.bin"), "rb").read()
     ko, do = K11_KAT - 0xE000, K11_DAT - (0x10000 - len(d))
@@ -636,78 +640,155 @@ def k11_files(roms, stick):
     dj = d[:do] + K11_DMARK + bytes(pay) + d[do + 16:]
     if owe or k11_sum(dj) != k11_sum(d):
         raise Failed("k11: the marked 1541 ROM does not keep the stock ROM's sum (%r, %r)" % (k11_sum(dj), k11_sum(d)))
-    os.makedirs(os.path.join(stick, K11_DIR))
+    long_dir = os.path.join(stick, K11_DIR, U45_LONG)
+    os.makedirs(long_dir)
     for name, data in (("jk.bin", k[:ko] + K11_KMARK + k[ko + 4:]), ("jkbad.bin", k[:0x1FFC] + b"\0\0" + k[0x1FFE:]),
                        ("jd1541.bin", dj)):
-        with open(os.path.join(stick, K11_DIR, name), "wb") as f:
-            f.write(data)
+        for where in (os.path.join(stick, K11_DIR), own):
+            with open(os.path.join(where, name), "wb") as f:
+                f.write(data)
+    with open(os.path.join(long_dir, "jd1541.bin"), "wb") as f:
+        f.write(dj)
     return k[ko:ko + 4], d[do:do + 4]
 
 
-def k11_checks(rest, ctl, stock_k, stock_d):
-    """S1-S4 and the moment (Alex 2026-12-16, T185 D3): a choice changes nothing until the menu's Reset (machine.cold_reset), not even when another
-    row's live apply runs in between; after it the set runs. Standard runs the stock ROMs, JiffyDOS both files, a refused KERNAL leaves the stock
-    one with the note, F3's operation refuses it, back to Standard (at the reset) the stock ROMs again."""
-    def op(name, want_ok=True, **a):
-        j = rest.post("/v1/ops/%s?%s" % (name, urllib.parse.urlencode(a)))
+class Bench:
+    """The application and the C64 as the checks drive them: operations through REST, BASIC lines typed, memory read, the bytes at the two marker places,
+    the menu's Reset. `tag` heads every line and failure."""
+
+    def __init__(self, rest, ctl, tag):
+        self.rest, self.ctl, self.tag = rest, ctl, tag
+
+    def op(self, name, want_ok=True, **a):
+        j = self.rest.post("/v1/ops/%s?%s" % (name, urllib.parse.urlencode(a)))
         if bool(j.get("code", 0) == 0) != want_ok:
-            raise Failed("k11: %s %s: %s (wanted %s)" % (name, a, j, "success" if want_ok else "a refusal"))
+            raise Failed("%s: %s %s: %s (wanted %s)" % (self.tag, name, a, j, "success" if want_ok else "a refusal"))
         return j
 
-    def basic(line):
-        ctl.cmd("type " + line)
-        ctl.cmd("key return")
-        ctl.cmd("wait 1500")
-        screen = ctl.c64_screen()
-        if any("ERROR" in l for l in screen):
-            raise Failed("k11: %r gave an error:\n%s" % (line, "\n".join("  |" + l for l in screen if l.strip())))
+    def setting(self, key):
+        return self.op("settings.get", key=key).get("msg", "")
 
-    def mem(addr):
-        j = op("machine.read_mem", address=addr, length=4)
+    def state(self, name):
+        return self.rest.get("/v1/state/%s" % name).get("value") or ""
+
+    def basic(self, line):
+        self.ctl.cmd("type " + line)
+        self.ctl.cmd("key return")
+        self.ctl.cmd("wait 1500")
+        screen = self.ctl.c64_screen()
+        if any("ERROR" in l for l in screen):
+            raise Failed("%s: %r gave an error:\n%s" % (self.tag, line, "\n".join("  |" + l for l in screen if l.strip())))
+
+    def mem(self, addr):
+        j = self.op("machine.read_mem", address=addr, length=4)
         return base64.b64decode(j.get("data", ""))
 
-    def kernal():
-        basic("fori=0to3:poke828+i,peek(%d+i):next" % K11_KAT)
-        return mem(828)
+    def kernal(self):
+        self.basic("fori=0to3:poke828+i,peek(%d+i):next" % K11_KAT)
+        return self.mem(828)
 
-    def drive():                                                    # GET# is no direct command: a program of two lines
-        basic('1open15,8,15,"m-r"+chr$(%d)+chr$(%d)+chr$(4)' % (K11_DAT & 0xFF, K11_DAT >> 8))
-        basic("2fori=0to3:get#15,a$:poke832+i,asc(a$+chr$(0)):next:close15")
-        basic("run")
-        return mem(832)
+    def drive(self):                                                # GET# is no direct command: a program of two lines
+        self.basic('1open15,8,15,"m-r"+chr$(%d)+chr$(%d)+chr$(4)' % (K11_DAT & 0xFF, K11_DAT >> 8))
+        self.basic("2fori=0to3:get#15,a$:poke832+i,asc(a$+chr$(0)):next:close15")
+        self.basic("run")
+        return self.mem(832)
 
-    def note():
-        return rest.get("/v1/state/c64.jiffy").get("value") or ""
+    def note(self):
+        return self.state("c64.jiffy")
 
-    def expect(what, got, want):
-        say("k11: %-62s %s" % (what, "ok" if got == want else "WRONG: %r, wanted %r" % (got, want)))
+    def expect(self, what, got, want):
+        say("%s: %-62s %s" % (self.tag, what, "ok" if got == want else "WRONG: %r, wanted %r" % (got, want)))
         if got != want:
-            raise Failed("k11: %s: %r, wanted %r (the row In use: %r)" % (what, got, want, note()))
+            raise Failed("%s: %s: %r, wanted %r (the row In use: %r)" % (self.tag, what, got, want, self.note()))
 
-    def reset():
+    def drive_reset(self):
+        """ue2emu takes a new drive ROM only at a drive reset that begins after the ROM went in (c64-bridge drive.rs `update`: the power cycle on the
+        rising reset edge with `rom_pending`); the board's drive runs from the DDR window and needs none (U42 S5). One drive reset, as the drive's own task
+        "Reset Drive"."""
+        self.op("drive.reset", slot="iec:drive_a")
+        self.ctl.cmd("wait 2000")
+
+    def reset(self):
         """The menu's Reset (task "Reset": machine.cold_reset), then the C64's start screen: the banner's BYTES FREE and READY., none of our lines.
         Through the alias PUT /v1/machine:reboot with the token: POST /v1/ops/machine.cold_reset asks in the menu first (rest.cc D18), the alias
         takes the token as the person's consent (serve_alias, T268 D2)."""
-        j = rest.post("/v1/machine:reboot", "PUT")
+        j = self.rest.post("/v1/machine:reboot", "PUT")
         if j.get("code", 0) != 0 or j.get("errors"):
-            raise Failed("k11: PUT /v1/machine:reboot: %s" % j)
+            raise Failed("%s: PUT /v1/machine:reboot: %s" % (self.tag, j))
         for _ in range(100):
-            ctl.cmd("wait 200")
-            screen = ctl.c64_screen()
+            self.ctl.cmd("wait 200")
+            screen = self.ctl.c64_screen()
             if any("BYTES FREE" in l for l in screen) and "READY." in screen and not any(l.startswith(("RUN", "FORI", "1OPEN")) for l in screen):
-                # ue2emu takes a new drive ROM only at a drive reset that begins after the ROM went in (c64-bridge drive.rs `update`: the
-                # power cycle on the rising reset edge with `rom_pending`); the menu's Reset holds the drive in reset ("Resets when C64
-                # resets") from before the put to the release, so that edge never comes. The board's drive runs from the DDR window and
-                # needs none (S5). One drive reset here, as the drive's own task "Reset Drive".
-                op("drive.reset", slot="iec:drive_a")
-                ctl.cmd("wait 2000")
+                # the menu's Reset holds the drive in reset ("Resets when C64 resets") from before the put to the release, so ue2emu's edge never comes
+                self.drive_reset()
                 return
-        raise Failed("k11: no start screen after the reset:\n%s" % "\n".join("  |" + l for l in screen if l.strip()))
+        raise Failed("%s: no start screen after the reset:\n%s" % (self.tag, "\n".join("  |" + l for l in screen if l.strip())))
 
+
+# ---- U45 step 1: the ROM rows read the core's own roms folder, F3 stores a path (docs/specs/U45-rom-rows-own-folder.md S3, D1, D4) -----------------
+# The emulator starts the core from its .cor (the hand-over names /Usb0/cores/<id>.cor), so the core has its own roms folder, /Usb0/cores/<id>/roms: the
+# start's four ROMs and k11's three test files. A core without a .cor (no roms folder) is not started by this test.
+U45_LONG = "a-folder-whose-name-makes-the-path-longer-than-a-row"       # the stick's k11/<this>/jd1541.bin: a path of more than 63 characters
+U45_LISTS = (("c64.roms_kernal", ("", "Built-in"), 8192), ("c64.roms_basic", ("", "Built-in"), 8192), ("c64.roms_char", ("", "Built-in"), 4096),
+             ("drive.roms_1541", ("1541.rom", "Built-in"), 16384), ("c64.roms_jiffy", ("", "None"), 8192), ("drive.roms_jiffy1541", ("", "None"), 16384))
+
+
+def u45_lists(own):
+    """What each ROM row's list has to offer: its first row, then the files of the own roms folder of the role's size by name (the 1541's 32 KB size has none)."""
+    sizes = {}
+    for n in os.listdir(own):
+        sizes.setdefault(os.path.getsize(os.path.join(own, n)), set()).add(n)
+    return {state: (first, sizes.get(size, set()) - {first[0]}) for state, first, size in U45_LISTS}
+
+
+def u45_checks(rest, ctl, own, stock_k, stock_d):
+    """S3 of step 1: each row's list names the own folder's files of its size, by name; a bare name is read from that folder ("Kernal ROM" at once, "ROM for
+    1541 mode" at the drive's next reset); F3 "Set as 1541 ROM" stores the file's path (nothing copied) and refuses a file of a wrong size or a path the row
+    cannot take, the row unchanged. The JiffyDOS rows' bare names and F3 are in k11_checks."""
+    b = Bench(rest, ctl, "u45")
+    for state, (first, names) in sorted(u45_lists(own).items()):
+        rows = [l.split("\t") for l in b.state(state).splitlines() if l.strip()]
+        b.expect("D1 %s: the first row" % state, tuple(rows[0][:2]) if rows else None, first)
+        b.expect("D1 %s: the own roms folder's files" % state, sorted(r[0] for r in rows[1:]), sorted(names))
+    b.op("settings.set", key="Kernal ROM", value="jk.bin")
+    b.expect("D1 Kernal ROM jk.bin (a bare name): its marker at once", b.kernal(), K11_KMARK)
+    b.op("settings.set", key="Kernal ROM", value="")
+    b.expect("D1 Kernal ROM empty: the built-in KERNAL at once", b.kernal(), stock_k)
+    b.op("settings.set", key="ROM for 1541 mode", value="jd1541.bin")
+    b.drive_reset()
+    b.expect("D1 ROM for 1541 mode jd1541.bin (a bare name): its marker", b.drive(), K11_DMARK)
+    b.op("settings.set", key="ROM for 1541 mode", value="1541.rom")
+    b.drive_reset()
+    b.expect("D1 ROM for 1541 mode 1541.rom: the built-in ROM", b.drive(), stock_d)
+    usb = "/Usb0/%s/" % K11_DIR
+    b.op("drive.set_rom_store", want_ok=False, path=usb + "jk.bin")
+    b.expect("D4 F3 Set as 1541 ROM refuses an 8 KB file, the row unchanged", b.setting("ROM for 1541 mode"), "1541.rom")
+    long_path = usb + U45_LONG + "/jd1541.bin"
+    msg = b.op("drive.set_rom_store", want_ok=False, path=long_path).get("msg", "")
+    b.expect("D4 F3 refuses a path of %d characters, the row unchanged" % len(long_path), (b.setting("ROM for 1541 mode"), "63 characters" in msg),
+             ("1541.rom", True))
+    msg = b.op("drive.set_rom_store", path=usb + "jd1541.bin").get("msg", "")
+    b.expect("D4 F3 Set as 1541 ROM: the row holds the file's path", b.setting("ROM for 1541 mode"), usb + "jd1541.bin")
+    b.expect("D4 F3 Set as 1541 ROM: nothing copied (the message)", msg, "jd1541.bin is the ROM for 1541 mode")
+    b.drive_reset()
+    b.expect("D4 F3 Set as 1541 ROM: the file's marker", b.drive(), K11_DMARK)
+    b.op("settings.set", key="ROM for 1541 mode", value="1541.rom")
+    b.drive_reset()
+    b.expect("D4 back to 1541.rom: the built-in ROM", b.drive(), stock_d)
+
+
+# ---- U42: JiffyDOS, the ROM set (continued) -----------------------------------------------------------------------------------------------------
+def k11_checks(rest, ctl, stock_k, stock_d):
+    """S1-S4 and the moment (Alex 2026-12-16, T185 D3): a choice changes nothing until the menu's Reset (machine.cold_reset), not even when another
+    row's live apply runs in between; after it the set runs. Standard runs the stock ROMs, JiffyDOS both files, a refused KERNAL leaves the stock
+    one with the note, F3's operation refuses it, back to Standard (at the reset) the stock ROMs again. U45: the KERNAL file by its bare name in the
+    core's own roms folder, the 1541 file by its path on the stick; F3 stores the path."""
+    b = Bench(rest, ctl, "k11")
+    op, kernal, drive, note, expect, reset = b.op, b.kernal, b.drive, b.note, b.expect, b.reset
     usb = "/Usb0/%s/" % K11_DIR
     expect("S1 Standard: KERNAL $%04X" % K11_KAT, kernal(), stock_k)
     expect("S1 Standard: drive ROM $%04X (M-R)" % K11_DAT, drive(), stock_d)
-    op("settings.set", key="JiffyDOS Kernal", value=usb + "jk.bin")
+    op("settings.set", key="JiffyDOS Kernal", value="jk.bin")
     op("settings.set", key="JiffyDOS 1541 ROM", value=usb + "jd1541.bin")
     msg = op("settings.set", key="ROM Set", value="JiffyDOS").get("msg", "")
     expect("D3 ROM set JiffyDOS: the message names the reset", msg.endswith("(takes effect at the next reset)"), True)
@@ -718,7 +799,7 @@ def k11_checks(rest, ctl, stock_k, stock_d):
     expect("D3 before the reset: drive ROM stock (M-R)", drive(), stock_d)
     expect("D3 before the reset: the row In use", note(), "JiffyDOS at the next reset")
     reset()
-    expect("S2 JiffyDOS after the reset: the KERNAL file's marker", kernal(), K11_KMARK)
+    expect("S2 JiffyDOS after the reset: the KERNAL marker (by bare name)", kernal(), K11_KMARK)
     expect("S3 JiffyDOS after the reset: the 1541 file's marker (M-R)", drive(), K11_DMARK)
     expect("S3 the row In use", note(), "Kernal JiffyDOS, 1541 JiffyDOS")
     op("settings.set", key="JiffyDOS Kernal", value=usb + "jkbad.bin")
@@ -729,7 +810,9 @@ def k11_checks(rest, ctl, stock_k, stock_d):
     expect("S4 the row In use says so", note().split(",")[0], "Kernal stock (refused)")
     op("c64.set_jiffy_kernal", want_ok=False, path=usb + "jkbad.bin")
     say("k11: %-62s ok" % "S4 F3 Set as JiffyDOS Kernal refuses it")
-    op("c64.set_jiffy_kernal", path=usb + "jk.bin")
+    msg = op("c64.set_jiffy_kernal", path=usb + "jk.bin").get("msg", "")
+    expect("U45 D4 F3 Set as JiffyDOS Kernal: the row holds the path", b.setting("JiffyDOS Kernal"), usb + "jk.bin")
+    expect("U45 D4 F3 Set as JiffyDOS Kernal: nothing copied (the message)", msg, "jk.bin is the JiffyDOS Kernal (at the next reset)")
     reset()
     expect("S2 F3 Set as JiffyDOS Kernal, the reset: the marker", kernal(), K11_KMARK)
     op("settings.set", key="ROM Set", value="Standard")
@@ -761,7 +844,7 @@ def run(args, work, state):
         shutil.copyfile(os.path.join(roms, src), os.path.join(core, dst))
     with open(os.path.join(stick, "cores", cid + ".cor"), "wb") as f:      # the bytes checked above, whatever the file holds by now
         f.write(cor)
-    stock_k, stock_d = k11_files(roms, stick)
+    stock_k, stock_d = k11_files(roms, stick, core)
 
     base = [args.ue2emu, "run"] + BOARD + ["--firmware", image, "--roms", roms, "--c64-roms", roms]
     sd = make_sd(base, work)
@@ -786,6 +869,8 @@ def run(args, work, state):
     state["lines"], state["ops"], state["states"] = export(rest)
     answer = ping(mon_port, deadline)
     say("ping (TCP 4312 at 127.0.0.1:%d), %.1f s after ue2emu's start: %s" % (mon_port, time.time() - t0, answer))
+    u45_checks(rest, ctl, core, stock_k, stock_d)
+    say("u45: ROM row checks done, %.1f s after ue2emu's start" % (time.time() - t0))
     k11_checks(rest, ctl, stock_k, stock_d)
     say("k11: JiffyDOS checks done, %.1f s after ue2emu's start" % (time.time() - t0))
 

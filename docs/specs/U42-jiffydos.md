@@ -24,11 +24,12 @@ K11's code, ported by a three-way merge of d13ddfc onto our files and by hand wh
 is Gideon's 1541 only (Kawari's K1.8 made theirs a 1541 or a 1581, `mm_drive`), so there is no "JiffyDOS 1581 ROM" row, no 1581 F3 action
 and no 1581 in the row "In use". The rest as K11:
 - F5 > C64, section JiffyDOS (`trx64u.cfg`): "ROM set" (Standard / JiffyDOS, default Standard; T185 D4), "JiffyDOS Kernal" (8 KB) and
-  "JiffyDOS 1541 ROM" (16 or 32 KB), each a file of the ROM folder or a path, first choice "None"; the state row "In use" (what the KERNAL
-  and the 1541 run, "JiffyDOS", "stock" or "stock (refused)", and what the next reset changes), hidden while Standard is in force and
-  stays so (T185 D5).
+  "JiffyDOS 1541 ROM" (16 or 32 KB), each a file of the ROM folder (since U45 step 1 the core's own roms folder) or a path, first choice
+  "None"; the state row "In use" (what the KERNAL and the 1541 run, "JiffyDOS", "stock" or "stock (refused)", and what the next reset
+  changes), hidden while Standard is in force and stays so (T185 D5).
 - F3: "Set as JiffyDOS Kernal" on an 8 KB `.bin` / `.64c`, "Set as JiffyDOS 1541 ROM" on a 16 or 32 KB `.rom` / `.bin`: the file is
-  checked, copied into `/flash/roms` (where that is not writable its own path is stored) and its name stored in the row.
+  checked, copied into the flash's ROM folder (where that is not writable its own path is stored) and its name stored in the row. U45 step 1:
+  nothing is copied, the file's path is stored.
 - At the next reset (Q2): "ROM set" has `when = "reset"`, so the base draws its ring on it and runs its apply `c64.fx_romset` at the start
   and at each menu Reset with the machine held. That apply takes the set and both file rows into force (`jiffy_set`, `jiffy_file`), then
   puts the KERNAL and the drive ROM of that set. The file rows are texts, live in the record whatever `when` says and without ring
