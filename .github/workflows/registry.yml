@@ -25,7 +25,7 @@ jobs:
     if: ${{ github.event_name == 'workflow_dispatch' || !github.event.release.prerelease }}
     permissions:
       contents: read
-    uses: trx64-mc/registry/.github/workflows/publish-entry.yml@d7420ea10abfd76618462859371049f34ea980a4
+    uses: trx64-mc/registry/.github/workflows/publish-entry.yml@2a65fdb24316138cc145cf82806926863e7ccc28
     with:
       release: ${{ github.event.release.tag_name || inputs.tag }}
       maintainer: Jondalar
