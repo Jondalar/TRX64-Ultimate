@@ -75,7 +75,7 @@ die ROM-Datei manuell auswählen will, dann muss ich sie mit der Hand den Pfad e
   SHA-256 as GitHub's digest and the release's SHA256SUMS; `VERSION`'s hashes). `fetch_sdk.sh --release`, the app's build and link in
   `u64-build-env`, `trx64u.cor` packs (ops and heap checks) and passes `cor_pack.py check`; `rtl_check.py lint-src` and `check` (42 blocks, 142
   properties), the monitor gate test (41 checks), ruff and `py_compile` clean. Emulator: `u45_checks` and `k11_checks` every line ok; the ops
-  list 439 lines, 0 missing, 1 not in the golden: the base's `config.load_job` (T312, SDK 0.6.4); the golden is not changed (Alex). Found: the
+  list 439 lines, 0 missing, 1 not in the golden: the base's `config.load_job` (T312, SDK 0.6.4), which the golden now lists (S2). Found: the
   base adds the rows "ROM BASIC", "ROM KERNAL", "ROM CHAR", "ROM 1541 drive" (T311, `romfind.cc` `rom_choice_extend`); they exist
   (`settings.get`) but stand in no tab of our menu (every settings tab names its groups; the rows have no group and no apply, `menutree.cc`),
   and no `hide` reaches them (`contrib.cc` hides contributed and `base.*` rows only). A choice set through REST acts at once and is what

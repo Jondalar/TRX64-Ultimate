@@ -21,6 +21,7 @@ op	media.flush_for_core
 op	media.persist_apply	value:int:0:1:0:
 op	config.save	name:string:0:0:32:
 op	config.load	name:string:0:0:32:
+op	config.load_job	name:string:0:0:32:	next:bool:0:1:0:	token:int:0:2147483647:0:
 op	picture.apply	value:int:0:10:0:
 op	scale.apply	value:int:0:2:0:
 op	smooth.apply	value:int:0:1:0:
