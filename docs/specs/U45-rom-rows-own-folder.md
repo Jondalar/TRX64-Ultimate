@@ -2,8 +2,9 @@
 
 **Status:** 🔨 spec 2026-12-17 (issues #48, #49, Alex); branch `u45-rom-rows-own-folder`. Built in two steps (§3 D7, Alex): step 1 (#48:
 D1, D4 on the rows as they are) built 2026-12-17, emulator S2 and S3 of step 1 ok, branch run 50081940486 green (S1); PR #50 (on `integration`, 4f002b6); open: S4 (board). Step 2 (#49: D2, D3) on
-branch `u45-step2-file-rows`: SDK 0.6.6 (MultiCore T323, `SvcSettings::set_text`) pinned 2026-12-18, built, emulator run (phase A, §5); the
-rows themselves wait for Alex's decisions on the findings.
+branch `u45-step2-file-rows`: SDK 0.6.6 (MultiCore T323, `SvcSettings::set_text`) pinned 2026-12-18; the six file rows built 2026-12-18
+(§3 D8), emulator S2 and S3 ok; **blocked:** the SDK's pack check (`cor_pack.py --ops`, `descrec.py check_ops`) refuses a file row's
+operation, which the base's run-time check asks for (§3 D8, F1): MultiCore's fix needed (Alex); open: S1 (branch run), S4.
 **Repo:** TRX64-Ultimate: `software/trx64u/base/menu.toml`, `trx64u_ops.cc`, `trx64u_ops.h`, `lib_trx64u.cc` (the operations' table),
 `base/ops_trx64u.txt` (the golden), `software/trx64u/tools/emu_ops.py` (the emulator test), the docs that name `/flash/roms`.
 
@@ -60,6 +61,31 @@ die ROM-Datei manuell auswählen will, dann muss ich sie mit der Hand den Pfad e
   - **Step 2 (#49):** D2 and D3 when MultiCore has published an SDK whose settings group writes a text (asked 2026-12-17: an entry
     `set_text` appended to the table; Alex: MultiCore builds it, after its #377, and says when an SDK release carries it) and the pin has moved: SDK 0.6.6 carries it (T323), pinned 2026-12-18. Kawari's trx64uk takes both steps 1:1.
 
+- **D8 Step 2 as built (2026-12-18), where it differs from or adds to D2-D4.**
+  - The operations, one per row: "Kernal ROM" `c64.set_kernal_rom`, "Basic ROM" `c64.set_basic_rom`, "Char ROM" `c64.set_char_rom`, "ROM for
+    1541 mode" `drive.set_1541_rom`, "JiffyDOS Kernal" `c64.set_jiffy_kernal`, "JiffyDOS 1541 ROM" `drive.set_jiffy_rom` (the last two keep the
+    names of their F3 operations). Gone: `c64.fx_roms` (no row's apply; `fx_roms` stays as the function `fx_romset`, "Reload ROMs" and the
+    three rows call), `c64.fx_jiffy_file`, `drive.set_rom_store`, `c64.set_rom` and the six states `c64.roms_*`, `drive.roms_*`.
+    `drive.fx_misc` stays for the other drive rows. Their argument is a string `path` (519 characters), not a path argument: the registry
+    refuses an empty path argument (`ops.cc`), and "No file" passes "" (`menuctl.cc` `pick_take`); `desc_check.cc` asks for a string.
+  - D4 covers "Set as Kernal / BASIC / char ROM" too: `c64.set_rom` went through `settings.set` (63 characters) and then called
+    `c64.fx_roms`, which no row names any more; every "Set as ..." binds its row's operation (as MultiCore's C128: "Use as JiffyDOS C64 ROM"
+    is `c128.use_jiffy_c64`, the row's operation). F3 "Set as 1541 ROM" checks the reset vector now (the row's check).
+  - A bare name given to the operation (REST, a staged `.cfg` line) is checked in the own roms folder and kept as it is (D1).
+  - A file row has no default (`descrec.py`): "ROM for 1541 mode" loses "1541.rom"; a `.cfg` that holds it, read at the start or by "Load
+    settings", still runs the built-in ROM (`fx_drive_misc`); a staged `.cfg` line runs the operation, which takes it when the roms folder
+    has a `1541.rom` (the file the start finds first) and refuses it otherwise, the row unchanged. An empty row reads "Not selected" (the SDK's text for kind 3, `menuctl.cc`), not "Built-in" / "None"; "No file" says
+    "<row>: no file (the built-in ROM)". The JiffyDOS rows have `when = "reset"` (as the C128's); the base draws its ring on a choice row only.
+  - The base keeps a file row's text without its operation in "Load settings" (F3 on a `.cfg`, `settings_ops.cc` `load_item`) and
+    "Discard": "Kernal / Basic / Char ROM" from such a `.cfg` come in at the next reset (`fx_romset`), "ROM for 1541 mode" at once (the drive
+    rows' live apply `drive.fx_misc` reads it). A `.cfg` beside a program is loaded before the run's reset, which takes them in.
+  - `setlists.py` leaves file and folder rows out (they have no values).
+  - F1 (found): SDK 0.6.6's `descrec.py` `check_ops` (`_setting_problem`, used by `cor_pack.py pack` and `check` with `--ops`) asks every
+    `core_setting`'s operation for one int or enum `value`, a file row's too, while the base at run time (`desc_check.cc`) asks a file row's
+    for one string `path`. Both cannot hold: `pack_cor.sh` stops with "6 problem(s) against the application's operations". MultiCore's C128
+    has file rows but no ops golden, so this check never ran on one (their main and integration of 2026-12-18 unchanged). The fix is
+    MultiCore's (`check_ops`: a file row's operation takes one string `path`); not asked (Alex's go).
+
 ## 4. Checks
 
 | # | What | How |
@@ -71,6 +97,24 @@ die ROM-Datei manuell auswählen will, dann muss ich sie mit der Hand den Pfad e
 
 ## 5. History
 
+- **2026-12-18:** step 2 built (D2, D3, D4; D8): the six rows `file = true` with their own operations (`trx64u_ops.cc` `rom_row`: the check,
+  `set_text` behind `SVC_HAS`, then `fx_roms` / `fx_drive_misc`, the JiffyDOS rows nothing), F3's "Set as ..." bound to them, the pick lists
+  and states gone, `jiffy_file` and the drive's last-ROM buffers 128 characters, `c64_set_rom` (`c64core.cc`) gone, `setlists.py` skips
+  file rows. The golden 433 lines (4 operations added, 4 operations and 6 states removed, 2 operations changed to a string `path`). Checks: `fetch_sdk.sh
+  --release`; the app builds and links in `u64-build-env` (bitstream of `fw-bit-c64u-2cb4558165227250`, commit 4070f777), but `trx64u.cor`
+  does not pack on the pinned SDK: F1. With `descrec.py` patched in a copy mounted over the SDK's `tools/` for the probe (a file row's
+  operation checked for one string `path`; the `.sdk` itself untouched) it packs (symcheck, `--ops`, heap 0x935340) and passes `cor_pack.py
+  check`, sha256 b7a570fb...3e73; `rtl_check.py lint-src` (68 files), ruff (CI's selection) and `py_compile` clean. Emulator on that `.cor`:
+  the ops list 433 lines (215 operations, 218 states), 0 missing / 0 extra (S2); `u45_checks` 50 lines ok (each row empty at the start;
+  a wrong size refused for all six and a missing reset vector for the four KERNAL and drive rows, the row unchanged; each set by path
+  through REST kept, the text the path; Kernal, Basic, Char markers at once, the 1541's at the drive's reset; "" clears each row and the
+  built-in ROMs run again; a bare name through the operation; `old.cfg` through "Load settings": the 1541 at once, the KERNAL at the reset;
+  `std.cfg`'s "1541.rom" the built-in ROM; F3: an 8 KB file refused, a 73-character path refused by REST `settings.set` and kept by F3, a
+  141-character one refused ("127 characters"); F3 "Set as Kernal ROM" at once) and `k11_checks` 25 lines ok (S4's refused KERNAL now
+  reaches the row through a `.cfg`: the operation refuses it). Negative control: the operation without `set_text` fails the test at the
+  first path ("the row could not keep the path", exit 2); restored, the rebuilt `.cor` is b7a570fb...3e73 again. The menu in the emulator
+  (PNGs): F5 > C64 with the six rows, RETURN on "JiffyDOS Kernal" opens the selector at the stick ("No file" on top), a 3.9 MB file refused
+  with the reason, `k11/jk.bin` taken (the row reads `jk.bin`, the text `/usb0/k11/jk.bin`), "No file" on "Kernal ROM" clears it.
 - **2026-12-18:** step 2, phase A (facts, no row changed): `sdk.pin` 0.6.6 (release `sdk-0.6.6`, MultiCore main 5e6bd9df, base 4.3; tarball
   SHA-256 as GitHub's digest and the release's SHA256SUMS; `VERSION`'s hashes). `fetch_sdk.sh --release`, the app's build and link in
   `u64-build-env`, `trx64u.cor` packs (ops and heap checks) and passes `cor_pack.py check`; `rtl_check.py lint-src` and `check` (42 blocks, 142
