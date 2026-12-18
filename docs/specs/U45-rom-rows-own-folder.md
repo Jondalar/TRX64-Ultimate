@@ -1,8 +1,9 @@
 # U45 — trx64u's ROM rows: the core's own roms folder and the file selector
 
 **Status:** 🔨 spec 2026-12-17 (issues #48, #49, Alex); branch `u45-rom-rows-own-folder`. Built in two steps (§3 D7, Alex): step 1 (#48:
-D1, D4 on the rows as they are) built 2026-12-17, emulator S2 and S3 of step 1 ok, branch run 50081940486 green (S1); PR #50; open: S4 (board). Step 2 (#49: D2, D3)
-with the SDK release that lets a library keep a file row's path (asked of MultiCore 2026-12-17).
+D1, D4 on the rows as they are) built 2026-12-17, emulator S2 and S3 of step 1 ok, branch run 50081940486 green (S1); PR #50 (on `integration`, 4f002b6); open: S4 (board). Step 2 (#49: D2, D3) on
+branch `u45-step2-file-rows`: SDK 0.6.6 (MultiCore T323, `SvcSettings::set_text`) pinned 2026-12-18, built, emulator run (phase A, §5); the
+rows themselves wait for Alex's decisions on the findings.
 **Repo:** TRX64-Ultimate: `software/trx64u/base/menu.toml`, `trx64u_ops.cc`, `trx64u_ops.h`, `lib_trx64u.cc` (the operations' table),
 `base/ops_trx64u.txt` (the golden), `software/trx64u/tools/emu_ops.py` (the emulator test), the docs that name `/flash/roms`.
 
@@ -57,7 +58,7 @@ die ROM-Datei manuell auswählen will, dann muss ich sie mit der Hand den Pfad e
     of the role's size (the library reaches it as `ctx->core_folder("roms")`, the same folder as `rom_own_dir`), a bare name is read
     there, F3 "Set as ..." checks the file and stores its path, nothing is copied. "Enter manually" stays until step 2.
   - **Step 2 (#49):** D2 and D3 when MultiCore has published an SDK whose settings group writes a text (asked 2026-12-17: an entry
-    `set_text` appended to the table; Alex: MultiCore builds it, after its #377, and says when an SDK release carries it) and the pin has moved. Kawari's trx64uk takes both steps 1:1.
+    `set_text` appended to the table; Alex: MultiCore builds it, after its #377, and says when an SDK release carries it) and the pin has moved: SDK 0.6.6 carries it (T323), pinned 2026-12-18. Kawari's trx64uk takes both steps 1:1.
 
 ## 4. Checks
 
@@ -70,6 +71,17 @@ die ROM-Datei manuell auswählen will, dann muss ich sie mit der Hand den Pfad e
 
 ## 5. History
 
+- **2026-12-18:** step 2, phase A (facts, no row changed): `sdk.pin` 0.6.6 (release `sdk-0.6.6`, MultiCore main 5e6bd9df, base 4.3; tarball
+  SHA-256 as GitHub's digest and the release's SHA256SUMS; `VERSION`'s hashes). `fetch_sdk.sh --release`, the app's build and link in
+  `u64-build-env`, `trx64u.cor` packs (ops and heap checks) and passes `cor_pack.py check`; `rtl_check.py lint-src` and `check` (42 blocks, 142
+  properties), the monitor gate test (41 checks), ruff and `py_compile` clean. Emulator: `u45_checks` and `k11_checks` every line ok; the ops
+  list 439 lines, 0 missing, 1 not in the golden: the base's `config.load_job` (T312, SDK 0.6.4); the golden is not changed (Alex). Found: the
+  base adds the rows "ROM BASIC", "ROM KERNAL", "ROM CHAR", "ROM 1541 drive" (T311, `romfind.cc` `rom_choice_extend`); they exist
+  (`settings.get`) but stand in no tab of our menu (every settings tab names its groups; the rows have no group and no apply, `menutree.cc`),
+  and no `hide` reaches them (`contrib.cc` hides contributed and `base.*` rows only). A choice set through REST acts at once and is what
+  "Built-in" means for us: "ROM KERNAL" = `jk.bin` with "Kernal ROM" empty runs `jk.bin`, also after the menu's Reset (our empty row calls
+  `machine.put_builtin_rom`, which scans with the choice, `boot.cc`); "Kernal ROM" set wins; Auto runs the stock one again. T287: the menu
+  reads no joystick line unless the host hands over "Joystick in menus" On (the log: `menus: joystick off`).
 - **2026-12-17:** step 1: branch run 50081940486 (de766be7) green: lint, the `.cor`, the emulator test (S1). PR #50.
 - **2026-12-17:** step 1 built (`trx64u_ops.cc`). `rom_dir` is `ctx.core_folder("roms")` (the folder `rom_own_dir` names); `rom_path` takes a
   path as it is and reads a bare name there. The six lists (`state_roms_*`) name the files of that folder of the role's size by their bare
