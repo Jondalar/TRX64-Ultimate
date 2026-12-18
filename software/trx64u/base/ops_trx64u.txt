@@ -21,6 +21,7 @@ op	media.flush_for_core
 op	media.persist_apply	value:int:0:1:0:
 op	config.save	name:string:0:0:32:
 op	config.load	name:string:0:0:32:
+op	config.load_job	name:string:0:0:32:	next:bool:0:1:0:	token:int:0:2147483647:0:
 op	picture.apply	value:int:0:10:0:
 op	scale.apply	value:int:0:2:0:
 op	smooth.apply	value:int:0:1:0:
@@ -100,7 +101,6 @@ op	dma.write	address:int:0:65535:0:	data:blob:0:0:0:
 op	dma.kernal	data:blob:0:0:0:
 op	c64.run_t64	path:path:0:0:519:	index:int:0:255:0:
 op	c64.dma_t64	path:path:0:0:519:	index:int:0:255:0:
-op	c64.set_rom	path:path:0:0:519:	which:int:0:2:0:
 op	c64.remove_cart
 op	c64.service
 op	c64.type_script	text:string:0:0:63:
@@ -185,7 +185,6 @@ op	dma.reu	offset:int:0:16777215:0:	data:blob:0:0:0:
 op	dma.power_off
 op	ui.fx	value:int:-2000:2000:0:
 op	c64.fx_io	value:int:-2000:2000:0:
-op	c64.fx_roms	value:int:-2000:2000:0:
 op	u64.fx_power	value:int:-2000:2000:0:
 op	drive.fx_misc	value:int:-2000:2000:0:
 op	reu.load	path:path:0:0:519:
@@ -193,11 +192,13 @@ op	reu.preload	path:path:0:0:519:
 op	drive.insert_blank
 op	drive.swap
 op	machine.after_roms
-op	drive.set_rom_store	path:path:0:0:519:
-op	c64.set_jiffy_kernal	path:path:0:0:519:
-op	drive.set_jiffy_rom	path:path:0:0:519:
+op	c64.set_kernal_rom	path:string:0:0:519:
+op	c64.set_basic_rom	path:string:0:0:519:
+op	c64.set_char_rom	path:string:0:0:519:
+op	drive.set_1541_rom	path:string:0:0:519:
+op	c64.set_jiffy_kernal	path:string:0:0:519:
+op	drive.set_jiffy_rom	path:string:0:0:519:
 op	c64.fx_romset	value:int:-2000:2000:0:
-op	c64.fx_jiffy_file	value:int:-2000:2000:0:
 op	drive.unlink
 op	c64.load_kernal	path:path:0:0:519:
 op	drive.run_disk	slot:slot:0:0:31:	path:path:0:0:519:
@@ -420,12 +421,6 @@ state	reu.on
 state	c64.port_taken
 state	c64.cartridge
 state	c64.cartridge_path
-state	c64.roms_kernal
-state	c64.roms_basic
-state	c64.roms_char
-state	drive.roms_1541
-state	c64.roms_jiffy
-state	drive.roms_jiffy1541
 state	c64.jiffy
 state	c64.jiffy_std
 state	machine.pause_label

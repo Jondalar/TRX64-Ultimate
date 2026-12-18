@@ -25,15 +25,15 @@ is Gideon's 1541 only (Kawari's K1.8 made theirs a 1541 or a 1581, `mm_drive`), 
 and no 1581 in the row "In use". The rest as K11:
 - F5 > C64, section JiffyDOS (`trx64u.cfg`): "ROM set" (Standard / JiffyDOS, default Standard; T185 D4), "JiffyDOS Kernal" (8 KB) and
   "JiffyDOS 1541 ROM" (16 or 32 KB), each a file of the ROM folder (since U45 step 1 the core's own roms folder) or a path, first choice
-  "None"; the state row "In use" (what the KERNAL and the 1541 run, "JiffyDOS", "stock" or "stock (refused)", and what the next reset
+  "None" (U45 step 2: file rows, the SDK's file selector, "No file" clears them; their operation checks the file and keeps its path); the state row "In use" (what the KERNAL and the 1541 run, "JiffyDOS", "stock" or "stock (refused)", and what the next reset
   changes), hidden while Standard is in force and stays so (T185 D5).
 - F3: "Set as JiffyDOS Kernal" on an 8 KB `.bin` / `.64c`, "Set as JiffyDOS 1541 ROM" on a 16 or 32 KB `.rom` / `.bin`: the file is
   checked, copied into the flash's ROM folder (where that is not writable its own path is stored) and its name stored in the row. U45 step 1:
-  nothing is copied, the file's path is stored.
+  nothing is copied, the file's path is stored. U45 step 2: F3 is the row's operation (`c64.set_jiffy_kernal`, `drive.set_jiffy_rom`).
 - At the next reset (Q2): "ROM set" has `when = "reset"`, so the base draws its ring on it and runs its apply `c64.fx_romset` at the start
   and at each menu Reset with the machine held. That apply takes the set and both file rows into force (`jiffy_set`, `jiffy_file`), then
   puts the KERNAL and the drive ROM of that set. The file rows are texts, live in the record whatever `when` says and without ring
-  (T187 D9); their apply `c64.fx_jiffy_file` does nothing. `fx_roms` and `fx_drive_misc` (and "Reload ROMs, reset") read only the set in
+  (T187 D9); their apply `c64.fx_jiffy_file` does nothing (U45 step 2: file rows without ring, whose operation keeps the path only). `fx_roms` and `fx_drive_misc` (and "Reload ROMs, reset") read only the set in
   force, so the live apply of another ROM row does not pull a new set in early.
 - The check of a file: its size, and its reset vector (`$FFFC`) points into the ROM's own place ($E000 for 8 KB, $C000 for 16 KB, $8000
   for 32 KB). A missing or refused file: the normal ROM of that role ("Kernal ROM", "ROM for 1541 mode"), and the message says why.

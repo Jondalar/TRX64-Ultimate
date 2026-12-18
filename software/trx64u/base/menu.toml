@@ -854,14 +854,15 @@ ext = ".dnp"
   bind = [ { arg = "path", file = true }, { arg = "drive", int = 3 } ]
   show_state = "reu.mp3.d == DNP"
 
-# a ROM file picked in the browser (16 or 32 KB, the operation checks): its path stored as "ROM for 1541 mode" (U45: nothing copied), the drive takes it
-# now; "Set as JiffyDOS 1541 ROM" (U42) stores its path as that row, used while the ROM set is JiffyDOS, from the next reset
+# a ROM file picked in the browser: "Set as 1541 ROM" and "Set as JiffyDOS 1541 ROM" (U42) are the operations of the rows "ROM for 1541 mode" and "JiffyDOS
+# 1541 ROM" with the file's path (U45 D4: the row's check, its path kept, nothing copied): the drive takes the first at once, the second from the next reset
+# while the ROM set is JiffyDOS
 [[filetype]]
 ext = ".rom"
   [[filetype.action]]
   label = "Set as 1541 ROM"
   key = "S"
-  op = "drive.set_rom_store"
+  op = "drive.set_1541_rom"
   bind = [ { arg = "path", file = true } ]
   [[filetype.action]]
   label = "Load drive ROM"
@@ -942,25 +943,26 @@ ext = ".vpl"
   op = "u64.set_palette"
   bind = [ { arg = "name", file = true } ]
 
+# U45 D4: every "Set as ..." is the operation of its ROM row with the file's path (the row's check, the path kept, nothing copied)
 [[filetype]]
 ext = ".bin"
   [[filetype.action]]
   label = "Set as Kernal ROM"
   key = "K"
-  op = "c64.set_rom"
-  bind = [ { arg = "path", file = true }, { arg = "which", int = 0 } ]
+  op = "c64.set_kernal_rom"
+  bind = [ { arg = "path", file = true } ]
   size_in = [8192]
   [[filetype.action]]
   label = "Set as BASIC ROM"
   key = "B"
-  op = "c64.set_rom"
-  bind = [ { arg = "path", file = true }, { arg = "which", int = 1 } ]
+  op = "c64.set_basic_rom"
+  bind = [ { arg = "path", file = true } ]
   size_in = [8192]
   [[filetype.action]]
   label = "Set as char ROM"
   key = "G"
-  op = "c64.set_rom"
-  bind = [ { arg = "path", file = true }, { arg = "which", int = 2 } ]
+  op = "c64.set_char_rom"
+  bind = [ { arg = "path", file = true } ]
   size_in = [4096]
   [[filetype.action]]
   label = "Load Kernal"
@@ -993,8 +995,8 @@ ext = ".64c"
   [[filetype.action]]
   label = "Set as Kernal ROM"
   key = "K"
-  op = "c64.set_rom"
-  bind = [ { arg = "path", file = true }, { arg = "which", int = 0 } ]
+  op = "c64.set_kernal_rom"
+  bind = [ { arg = "path", file = true } ]
   size_in = [8192]
   [[filetype.action]]
   label = "Load Kernal"
@@ -2449,66 +2451,48 @@ default = 0
 when = "live"
 apply = "c64.fx_io"
 
-[[core_setting]]
-group = "Machine"
-key = "Kernal ROM"
-text = true
-pick = "c64.roms_kernal"
-empty = "Built-in"
-default = ""
-maxlen = 60
-apply = "c64.fx_roms"
+[[core_setting]]                   # U45 D2 (#49): the six ROM rows are file rows (the SDK's kind 3): RETURN opens the file selector, "No file" clears the row.
+group = "Machine"                  # Each row's operation checks the file (size; a KERNAL and a drive ROM also the reset vector), refuses a wrong one and keeps
+key = "Kernal ROM"                 # a right one's path (trx64u_ops.cc rom_row, D3); this row, Basic, Char and the 1541 take it at once. Empty: the built-in ROM.
+file = true
+apply = "c64.set_kernal_rom"
 
 [[core_setting]]
 group = "Machine"
 key = "Basic ROM"
-text = true
-pick = "c64.roms_basic"
-empty = "Built-in"
-default = ""
-maxlen = 60
-apply = "c64.fx_roms"
+file = true
+apply = "c64.set_basic_rom"
 
 [[core_setting]]
 group = "Machine"
 key = "Char ROM"
-text = true
-pick = "c64.roms_char"
-empty = "Built-in"
-default = ""
-maxlen = 60
-apply = "c64.fx_roms"
+file = true
+apply = "c64.set_char_rom"
 
 [[core_setting]]                   # U42 (Kawari's K11, MultiCore T185's form): the ROM set; Standard is the default and stays it until the person changes it
 group = "JiffyDOS"                 # (T185 D4). The rows take effect at the next reset (Alex 2026-12-16, T185 D3): the base marks this row with its ring
-key = "ROM Set"                    # and runs its apply at the start and at each reset, which takes the two file rows in too. Those are texts, which the
-                                   # record keeps live whatever `when` says (descrec.py: a text's time code is its kind) and which carry no ring (T187
-                                   # D9): their apply c64.fx_jiffy_file does nothing.
+key = "ROM Set"                    # and runs its apply at the start and at each reset, which takes the two file rows in too. Those are file rows (U45
+                                   # D2): their operation checks the file and keeps its path, nothing comes in before the reset; the base draws its ring
+                                   # on a choice row only (menuctl.cc), so they have none.
 label = "ROM set"
 list = "rom_set"
 default = 0
 when = "reset"
 apply = "c64.fx_romset"
 
-[[core_setting]]                   # U42: the person's JiffyDOS KERNAL (8 KB): a file of the core's roms folder (U45), a path, or F3 "Set as JiffyDOS Kernal"; used while the set is JiffyDOS, from the next reset
+[[core_setting]]                   # U42: the person's JiffyDOS KERNAL (8 KB), a file row (U45 D2) or F3 "Set as JiffyDOS Kernal"; used while the set is JiffyDOS, from the next reset
 group = "JiffyDOS"
 key = "JiffyDOS Kernal"
-text = true
-pick = "c64.roms_jiffy"
-empty = "None"
-default = ""
-maxlen = 60
-apply = "c64.fx_jiffy_file"
+file = true
+when = "reset"
+apply = "c64.set_jiffy_kernal"
 
 [[core_setting]]                   # U42: drive A's JiffyDOS 1541 ROM (16 or 32 KB), as the row above, or F3 "Set as JiffyDOS 1541 ROM"
 group = "JiffyDOS"
 key = "JiffyDOS 1541 ROM"
-text = true
-pick = "drive.roms_jiffy1541"
-empty = "None"
-default = ""
-maxlen = 60
-apply = "c64.fx_jiffy_file"
+file = true
+when = "reset"
+apply = "drive.set_jiffy_rom"
 
 [[core_setting]]
 group = "Hardware"
@@ -2581,15 +2565,11 @@ unit = ""
 default = 27
 apply = "drive.fx_misc"
 
-[[core_setting]]
+[[core_setting]]                   # U45 D2: a file row, as "Kernal ROM"; drive A takes it at once. Empty: the built-in ROM (until U45 step 2 the default "1541.rom")
 group = "Drive_extras"
 key = "ROM for 1541 mode"
-text = true
-pick = "drive.roms_1541"
-empty = "Built-in"
-default = "1541.rom"
-maxlen = 60
-apply = "drive.fx_misc"
+file = true
+apply = "drive.set_1541_rom"
 
 [[core_setting]]
 group = "Cartridge"

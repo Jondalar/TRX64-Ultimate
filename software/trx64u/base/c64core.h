@@ -20,7 +20,6 @@ int c64_dma(CoreCtx *c, const OpArgs &a, OpOut &o);
 int c64_dma_write(CoreCtx *c, const OpArgs &a, OpOut &o);
 int c64_run_t64(CoreCtx *c, const OpArgs &a, OpOut &o);
 int c64_dma_t64(CoreCtx *c, const OpArgs &a, OpOut &o);
-int c64_set_rom(CoreCtx *c, const OpArgs &a, OpOut &o);
 int c64_remove_cart(CoreCtx *c, const OpArgs &a, OpOut &o);
 int c64_service(CoreCtx *c, const OpArgs &a, OpOut &o);
 int c64_type(CoreCtx *c, const OpArgs &a, OpOut &o);

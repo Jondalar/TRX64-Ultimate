@@ -698,23 +698,6 @@ int c64_dma_write(CoreCtx *, const OpArgs &a, OpOut &o)
     return OPE_OK;
 }
 
-// "Set as Kernal / BASIC / Char ROM": the file becomes the setting (so every start takes it) and goes into the machine at once
-int c64_set_rom(CoreCtx *, const OpArgs &a, OpOut &o)
-{
-    static const char *const keys[3] = { "Kernal ROM", "Basic ROM", "Char ROM" };
-    int w = a.i(1);
-    OpIn in[2] = { in_str("key", keys[w]), in_str("value", a.s(0)) };
-    if (op_call("settings.set", in, 2, o.msg, o.msglen) != OPE_OK) {
-        return OPE_FAILED;
-    }
-    OpIn v[1] = { in_int("value", 0) };
-    if (op_call("c64.fx_roms", v, 1, o.msg, o.msglen) != OPE_OK) {
-        return OPE_FAILED;
-    }
-    snprintf(o.msg, o.msglen, "%s is now %s (the machine restarts on RESET)", keys[w], a.s(0));
-    return OPE_OK;
-}
-
 // ---- the cartridge (the export "c64cart") --------------------------------------------------------------------------------------------------------
 // The .crt at `path` placed and the machine reset into it (c64cart.run); the program that ran is gone with it. 0, or the reason.
 static int cart_run(const char *path, char *msg, int msglen)
