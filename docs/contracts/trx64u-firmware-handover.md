@@ -7,7 +7,7 @@ table, §2 the version, §7 the start file, §8 what the bitstream offers an app
 made the same text again. §7 and §8 amended 2026-11-24 by both sides on Alex's go (MultiCore T239.3 D37: the way back
 from a large core).
 §1, §2, §5 and §10 amended 2026-11-24 by both sides on Alex's decision (MultiCore T239.3 D21, D44 and D46, step P1-8:
-TRX64-Ultimate builds, tests and delivers `trx64u.cor` and `trx64g.cor`, MultiCore's package takes them by their SHA-256).
+TRX64-Ultimate builds, tests and delivers `trx64u.cor`, MultiCore's package takes it by its SHA-256; `trx64g.cor` left the package, T285).
 §10 rewritten 2026-11-24 by both sides on Alex's go ("Yes, you may!", translated): T230's target split (the features of
 `trx64u` as generic modules of MultiCore) is replaced by the split of MultiCore T239.3 D21 and D44.
 §1 and §2 amended 2026-11-25 (T261 D5, agreed with TRX64-Ultimate session 2026-11-25): `trx64u.cor` is the asset `trx64u.cor` of
@@ -21,7 +21,7 @@ Changing it needs both sides and Alex. The same text, byte for byte, is in `TREX
 | Area | TRX64-Ultimate | TRX64U-MultiCore |
 |---|---|---|
 | Bitstream (`c64_basic.bit`, the monolith) | builds it; what it offers an application is §8 | reads it from the package, never builds it |
-| Gideon's application (`ultimate.app`, the core `trx64g`) | builds it, its settings (§4), its behaviour; packs it with the bitstream into `trx64g.cor` (T239.3 D46) | takes `trx64g.cor` by its SHA-256 into the package, changes no byte |
+| Gideon's application (`ultimate.app`, the core `trx64g`) | builds it, its settings (§4), its behaviour; no `trx64g.cor` goes into MultiCore's package since 2026-12-04 (T285) | takes no `trx64g.cor` into the package |
 | The firmware's version | `APPL_VERSION_NUMBER` (`software/application/versions.h` of the application), set by hand per release; the releases | shows it in the boot menu (§2) |
 | Package `trx64-ultimate` (§1, §2) | its CI alone publishes it, with `manifest.json` `"version"` | reads `<branch>-<sha8>` |
 | Package `trx64u-multicore` | never writes it | its CI alone publishes it |
@@ -43,7 +43,7 @@ Changing it needs both sides and Alex. The same text, byte for byte, is in `TREX
   (packages built before that commit have no such field). A package between two releases repeats the last
   release's number: the field names the release line, not this package; the release is the Gitea release
   `trx64-<branch>-<sha8>` of that package version.
-- TRX64U-MultiCore packs the `.cor` files of the other cores. `trx64u.cor` and `trx64g.cor` it does not pack: TRX64-Ultimate builds, tests and delivers both (T239.3 D21, D46) as files of one version of its generic package `trx64-ultimate`, and MultiCore's package takes each by its SHA-256.
+- TRX64U-MultiCore packs the `.cor` files of the other cores. `trx64u.cor` it does not pack: TRX64-Ultimate builds, tests and delivers it (T239.3 D21) as a file of one version of its generic package `trx64-ultimate`, and MultiCore's package takes it by its SHA-256. `trx64g.cor` is not taken any more (T285, Alex 2026-12-04).
 - Neither side pushes into the other's CI. ADR-0058 of TRX64-Ultimate stands: MultiCore loads TRX64 Ultimate's
   firmware, it does not build it.
 - **The package namespace is split** (Alex, 2026-10-31). `trx64-ultimate` is written by TRX64-Ultimate's CI
@@ -78,8 +78,7 @@ Changing it needs both sides and Alex. The same text, byte for byte, is in `TREX
     pre-release (names `^[a-z0-9_]+\.u2a$`, size 1 to 64 MiB in ASCII digits). MultiCore fetches each, checks size and SHA-256, and puts it into its package unchanged beside the `.cor`.
     There is no `online.u2a` since base 4.0: online is a library linked into `trx64u.cor` (T239.3 D58).
     Refused: a Gitea-form pin with `U2A`, a name twice (in one pin or across pins), and the names MultiCore's own build makes (`unzip.u2a`, `miniz.u2a`, `testlib.u2a`).
-  - `trx64g` — NAME "TRX64 Ultimate (Gideon app)", file `trx64g.cor`: TRX64-Ultimate's bitstream with its own
-    application, packed by TRX64-Ultimate (T239.3 D46). The pin names the finished file as for `trx64u`.
+  - `trx64g` — NAME "TRX64 Ultimate (Gideon app)", file `trx64g.cor`: no pin since T285 (2026-12-04); MultiCore's package does not carry it.
 
 ## 3. The hand-over block
 
@@ -101,6 +100,14 @@ Changing it needs both sides and Alex. The same text, byte for byte, is in `TREX
   still valid for them and they start plain. Further fields follow the same rule: `safe_sum` (T224 D2),
   `hostver_sum` / `host_version` (T221), and the "menu requested" marker at `HANDOVER_MENU_OFFSET` `0xFF8` (T135),
   outside the struct; all in `handover.h`.
+- **MultiCore T287 (0.3.4; agreed by TRX64-Ultimate 2026-12-18): `joymenu_sum`**, the last word of the struct, after
+  `host_version[24]`. It carries the host's F8 setting `Joystick in menus`: nonzero and equal to `handover_joymenu_sum()`
+  (`0x4A6F7953 ^ sum ^ id_sum`, 1 when that is 0) means **On**; 0, any other value, an invalid block or a block from an older
+  host (which has no such word) means **Off**, the default. Read it only through `handover_joymenu()`. Outside `handover_sum()`
+  and every earlier check word like `safe_sum`, so an older reader stays valid. Reference: MultiCore
+  `coreapp/src/handover.h` / `.cc`. What the reader does with it: Off - the menu of the core takes no joystick, mouse or paddle
+  line as a menu key (keyboard only: the native matrix, P7, USB); On - as before. A running test that switches the joystick off
+  for its own run keeps it off whatever this says.
 - **The address stays.** TRX64-Ultimate verified on 2026-10-30 that nothing in its boot path writes it before
   `main`: the boot ROM's `test_access()` is defined but never called, the DDR2 calibrator writes only
   `0x00000100` and `0x00010000`, the application's linker region is `ORIGIN 0x00030000, LENGTH 0xE60000`, and
@@ -164,6 +171,10 @@ Changing it needs both sides and Alex. The same text, byte for byte, is in `TREX
 - Text, one item per line: `TRXSTART1`, `cor=<the .cor path>`, `config=<name>` ("" = plain start, at most
   `HANDOVER_CONFIG_MAX` characters), `safe=0|1` (`startfile_format()` / `startfile_parse()` in MultiCore's
   `host-app/software/hostapp/handover.cc`).
+  **T287:** a further line `joymenu=0|1` - the same value as `joymenu_sum` above, for the large core whose hand-over
+  page does not survive the bitstream change (this file is the only carrier there: the page of a large core's start has no tail
+  fields). A reader that does not know the line skips it; a file without it means Off. `startfile_format()` /
+  `startfile_parse()` in `coreapp/src/handover.cc` write and read it.
 - The generic coreapp (`coreapp/src/start.cc` `start_file_take()`) reads it once at its start. It takes it only
   for its own start. With a valid hand-over page, `cor=` must be the page's `path[]`. Without one it looks for the
   file on `/SD`, `/USB0`, `/USB1` and takes it only when `cor=` names a `.cor` whose core folder is its own
@@ -243,7 +254,7 @@ code; the generic coreapp's use of each is MultiCore T104.2.
 
 - **TRX64-Ultimate owns** the bitstream, `trx64u`'s TOML A and TOML B, its menu and the code of its features (the
   Timewarp ring, the monitor, the U64 registers, UCI). It builds them with MultiCore's SDK as `trx64u`'s app and
-  libraries. MultiCore's package takes `trx64u.cor` and `trx64g.cor` unchanged, by their SHA-256 (T239.3 P1-8, D46).
+  libraries. MultiCore's package takes `trx64u.cor` unchanged, by its SHA-256 (T239.3 P1-8); `trx64g.cor` is out of it (T285).
 - **MultiCore owns** the host, the base (the service, the API, the generic modules) and the SDK, each versioned
   (base API x.y, SDK x.y.z).
 - A feature change on TRX64-Ultimate's side is TRX64-Ultimate's own change, made against the SDK version it pins.

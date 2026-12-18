@@ -44,6 +44,13 @@ releases go into the registry. No pre-release stuff." The registry refuses pre-r
 
 ## 4. History
 
+- **2026-12-18:** MultiCore T239.4.6 (Alex): an entry carries `listed` (hidden, test, stable); `publish-entry.yml` takes it from
+  trx64-mc/registry 2a65fdb2 on, an id not named is stable. trx64u is stable (only releases go into the registry: Alex 2026-12-14, MultiCore T239.4.5 D13), so
+  `registry.yml` passes no `listed`. The pin moved to `2a65fdb2` the same day (Alex: "Wir sind Client vom Workflow, wenn der sich
+  ändert, müssen wir nachziehen"): MultiCore had put `publish-entry.yml@2a65fdb2` into this repository's allowed actions; the three
+  actions it calls that were not allowed (`actions/checkout@3d3c42e5`, `actions/download-artifact@9000827c`,
+  `actions/upload-artifact@cf430e03`; `sha_pinning_required`, selected actions) were added. Its jobs ask `contents: read`, as the caller
+  gives, and take the same secrets. Not run yet: the next published release runs it.
 - **2026-12-15:** `tools/release_trx64u.sh --publish` published v0.4.2; its `release: published` started run 49443075909 (success),
   `publish-entry.yml` at `d7420ea1` signed the entry and opened registry PR #15 "trx64u 0.4.2 (v0.4.2)" as `trx64-mc-publisher`: url
   the release's `trx64u.cor`, SHA-256 6da82473… and size 3961201 as the release, state maintained, idcode 0362c093; the registry's

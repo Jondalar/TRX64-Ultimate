@@ -408,6 +408,8 @@ jobs:
           path: software/trx64u/.sdk/release
           key: sdk-release-${{ hashFiles('software/trx64u/sdk.pin') }}
       - name: Lint
+        env:
+          GH_TOKEN: ${{ github.token }}   # fetch_sdk.sh --release reads the builds repository's API: without a token the runner's shared limit answers 403 (run 50311584089)
         run: ci/lint.sh "$GROUP"
 
   # the bitstream lane, step 2: the benches of ci/sims.txt, on demand only ("[sims]", the dispatch input, integration; no tag, U35). U34
@@ -585,6 +587,8 @@ jobs:
       - name: 3 What has changed
         run: ci/lane.sh "$LANE" changed
       - name: 6 Build (the SDK of the pinned release, our libraries and the sub-apps trex_crt and online)
+        env:
+          GH_TOKEN: ${{ github.token }}   # fetch_sdk.sh --release: the builds repository's API, as the Lint step
         run: ci/lane.sh "$LANE" build
       - name: 11 Package (the app linked with the TOML A and B, symbol check, the .cor with this commit's bitstream, its ops and heap checks)
         run: ci/lane.sh "$LANE" package
