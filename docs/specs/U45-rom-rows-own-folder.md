@@ -1,9 +1,7 @@
 # U45 — trx64u's ROM rows: the core's own roms folder and the file selector
 
-**Status:** 🔨 spec 2026-12-17 (issues #48, #49, Alex); branch `u45-rom-rows-own-folder`. Built in two steps (§3 D7, Alex): step 1 (#48:
-D1, D4 on the rows as they are) built 2026-12-17, emulator S2 and S3 of step 1 ok, branch run 50081940486 green (S1); PR #50 (on `integration`, 4f002b6); open: S4 (board). Step 2 (#49: D2, D3) on
-branch `u45-step2-file-rows`: SDK 0.6.7 pinned 2026-12-18 (0.6.6: MultiCore T323, `SvcSettings::set_text`; 0.6.7: their fix of F1); the
-six file rows built 2026-12-18 (§3 D8), packed on 0.6.7, emulator S2 and S3 ok; open: S1 (branch run), S4 (board).
+**Status:** ✅ done 2026-12-18: step 1 (#48, PR #50) and step 2 (#49, PR #51) on `integration`, SDK 0.6.7; board S4 passed
+(Alex). Release v0.4.3 next.
 **Repo:** TRX64-Ultimate: `software/trx64u/base/menu.toml`, `trx64u_ops.cc`, `trx64u_ops.h`, `lib_trx64u.cc` (the operations' table),
 `base/ops_trx64u.txt` (the golden), `software/trx64u/tools/emu_ops.py` (the emulator test), the docs that name `/flash/roms`.
 
@@ -97,6 +95,10 @@ die ROM-Datei manuell auswählen will, dann muss ich sie mit der Hand den Pfad e
 
 ## 5. History
 
+- **2026-12-18:** S4 passed: Alex, 2026-12-18, on the board with `trx64u-u45b` (integration c467a06, SDK 0.6.7): "passt alles" to the list: the selector on "JiffyDOS Kernal" and "JiffyDOS 1541 ROM"
+  from `/SD/cores/trx64u-u45b/roms/`, the wrong file refused with the row unchanged, ROM set JiffyDOS after the reset, "Kernal ROM"'s
+  selector and "No file", and U42 S5/S6. PR #51 merged (c467a06; integration run 50311584089 green on its rerun), PR #52 (contract T287,
+  registry pin, the CI token) merged (bb3cbf4).
 - **2026-12-18:** Alex accepts MultiCore's T287 ("Joystick in menus", the host's F8 setting, Off by default) that the pin brings into
   trx64u's menu (0.6.5, `run.cc`): `docs/contracts/trx64u-firmware-handover.md` takes MultiCore's text with "Proposal" struck on both
   sides (and its T285 lines: `trx64g.cor` left MultiCore's package 2026-12-04).

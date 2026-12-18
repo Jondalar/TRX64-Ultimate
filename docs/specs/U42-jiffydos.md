@@ -1,7 +1,7 @@
 # U42 — JiffyDOS in trx64u: the switch "ROM set" (Standard / JiffyDOS), ported 1:1 from Kawari's K11
 
-**Status:** 🔨 built 2026-12-16 on branch `u42-jiffydos` from Kawari's K11 (d13ddfc), branch run 49748765464 green (S1-S4 ok); on
-`integration` (PR #44, 2026-12-16); open: the board (S5, S6).
+**Status:** ✅ done 2026-12-18: on `integration` (PR #44), the files read from the core's own roms folder since U45; board S1-S6
+passed (S5, S6 on 2026-12-18, Alex).
 **Repo:** TRX64-Ultimate: `software/trx64u/base/` (`trx64u_ops.cc`, `menu.toml`, `lib_trx64u.cc`, `trx64u_ops.h`, `ops_trx64u.txt`),
 `software/trx64u/tools/emu_ops.py` (the emulator test), the docs. No gateware change.
 **Source (read only):** TRX64-Ultimate-Kawari K11 (`docs/specs/K11-jiffydos.md`; the code d13ddfc on their main, CI run 49746165097
@@ -62,6 +62,9 @@ the new ops and states.
 
 ## 5. Status and history (newest first)
 
+- **2026-12-18:** S5 and S6 passed: Alex, 2026-12-18, on the board with `trx64u-u45b` (integration c467a06, SDK 0.6.7): "passt alles" to the list that named S5 (`LOAD"$",8` and a program load with
+  JiffyDOS, faster than Standard) and S6 (the same with Turbo control Manual, the highest speed), the JiffyDOS files chosen with U45's
+  selector.
 - **2026-12-17:** board, the core of `integration` a273ee8: with the C128 core's `jiffydos_c64.bin` and `jiffydos_1541.bin` (put
   into `/flash/roms`, the only folder the rows list: U45, issues #48 and #49) and the set JiffyDOS, the JiffyDOS KERNAL is up after the
   reset (its READY screen). S5's loads and S6 open.
