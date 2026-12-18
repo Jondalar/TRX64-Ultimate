@@ -77,7 +77,7 @@ key = "F5"                       # the core's short title ("C64") names it
   id = "machine"
   name = "C64"
   widget = "settings"
-  groups = ["Machine", "Drive_A", "Drive_extras", "Hardware"]
+  groups = ["Machine", "JiffyDOS", "Drive_A", "Drive_extras", "Hardware"]     # U42: JiffyDOS, the ROM set and its files
   ui = { sections = true }
   n = 1
   [[area.tab]]                    # Recording stands last: a node lands at the end of its tab, so Save frame and Save the ring stay in their section
@@ -704,15 +704,6 @@ ext = ".u2a"
   closes_menu = false
 
 [[filetype]]
-ext = ".cfw"
-  [[filetype.action]]
-  label = "Run update"
-  key = "R"
-  op = "update.run_record"
-  bind = [ { arg = "path", file = true } ]
-  closes_menu = true
-
-[[filetype]]
 ext = ".d64"
 inner_ext = ".prg"
   [[filetype.action]]
@@ -863,19 +854,27 @@ ext = ".dnp"
   bind = [ { arg = "path", file = true }, { arg = "drive", int = 3 } ]
   show_state = "reu.mp3.d == DNP"
 
-# a ROM file picked in the browser (16 or 32 KB, the operation checks): copied to /flash/roms, stored as "ROM for 1541 mode", the drive takes it now
+# a ROM file picked in the browser: "Set as 1541 ROM" and "Set as JiffyDOS 1541 ROM" (U42) are the operations of the rows "ROM for 1541 mode" and "JiffyDOS
+# 1541 ROM" with the file's path (U45 D4: the row's check, its path kept, nothing copied): the drive takes the first at once, the second from the next reset
+# while the ROM set is JiffyDOS
 [[filetype]]
 ext = ".rom"
   [[filetype.action]]
   label = "Set as 1541 ROM"
   key = "S"
-  op = "drive.set_rom_store"
+  op = "drive.set_1541_rom"
   bind = [ { arg = "path", file = true } ]
   [[filetype.action]]
   label = "Load drive ROM"
   key = "L"
   op = "drive.set_rom"
   bind = [ { arg = "slot", str = "iec:drive_a" }, { arg = "path", file = true } ]
+  size_in = [16384, 32768]
+  [[filetype.action]]
+  label = "Set as JiffyDOS 1541 ROM"
+  key = "Y"
+  op = "drive.set_jiffy_rom"
+  bind = [ { arg = "path", file = true } ]
   size_in = [16384, 32768]
 
 # A cartridge stays in the port until "Remove Cartridge": the Reset task starts it again (c64_cart.cc)
@@ -944,25 +943,26 @@ ext = ".vpl"
   op = "u64.set_palette"
   bind = [ { arg = "name", file = true } ]
 
+# U45 D4: every "Set as ..." is the operation of its ROM row with the file's path (the row's check, the path kept, nothing copied)
 [[filetype]]
 ext = ".bin"
   [[filetype.action]]
   label = "Set as Kernal ROM"
   key = "K"
-  op = "c64.set_rom"
-  bind = [ { arg = "path", file = true }, { arg = "which", int = 0 } ]
+  op = "c64.set_kernal_rom"
+  bind = [ { arg = "path", file = true } ]
   size_in = [8192]
   [[filetype.action]]
   label = "Set as BASIC ROM"
   key = "B"
-  op = "c64.set_rom"
-  bind = [ { arg = "path", file = true }, { arg = "which", int = 1 } ]
+  op = "c64.set_basic_rom"
+  bind = [ { arg = "path", file = true } ]
   size_in = [8192]
   [[filetype.action]]
   label = "Set as char ROM"
   key = "G"
-  op = "c64.set_rom"
-  bind = [ { arg = "path", file = true }, { arg = "which", int = 2 } ]
+  op = "c64.set_char_rom"
+  bind = [ { arg = "path", file = true } ]
   size_in = [4096]
   [[filetype.action]]
   label = "Load Kernal"
@@ -977,14 +977,26 @@ ext = ".bin"
   op = "drive.set_rom"
   bind = [ { arg = "slot", str = "iec:drive_a" }, { arg = "path", file = true } ]
   size_in = [16384, 32768]
+  [[filetype.action]]
+  label = "Set as JiffyDOS Kernal"
+  key = "J"
+  op = "c64.set_jiffy_kernal"
+  bind = [ { arg = "path", file = true } ]
+  size_in = [8192]
+  [[filetype.action]]
+  label = "Set as JiffyDOS 1541 ROM"
+  key = "Y"
+  op = "drive.set_jiffy_rom"
+  bind = [ { arg = "path", file = true } ]
+  size_in = [16384, 32768]
 
 [[filetype]]
 ext = ".64c"
   [[filetype.action]]
   label = "Set as Kernal ROM"
   key = "K"
-  op = "c64.set_rom"
-  bind = [ { arg = "path", file = true }, { arg = "which", int = 0 } ]
+  op = "c64.set_kernal_rom"
+  bind = [ { arg = "path", file = true } ]
   size_in = [8192]
   [[filetype.action]]
   label = "Load Kernal"
@@ -993,6 +1005,11 @@ ext = ".64c"
   bind = [ { arg = "path", file = true } ]
   size_in = [8192]
   closes_menu = true
+  [[filetype.action]]
+  label = "Set as JiffyDOS Kernal"
+  key = "J"
+  op = "c64.set_jiffy_kernal"
+  bind = [ { arg = "path", file = true } ]                     # no size_in, as Kawari's K11 (whose record had 16 sizes in all); the operation checks the 8 KB
 
 # R21 #11 (FW filetypes/filetype_c64re.cc:75-78): "Load State" on a .c64re and a .c64rering, "Load Ring" on a .trxring (the whole ring back, trx_trxring_load).
 [[filetype]]
@@ -1048,6 +1065,7 @@ period_ms = 16
 [lists]
 scanres_auto =["Auto", "SD (480p/576p)", "HD (720p)", "FullHD (1080p)", "PC 800 x 600", "PC 1024 x 768", "PC 1280 x 1024"]
 en_dis = ["Disabled", "Enabled"]
+rom_set = ["Standard", "JiffyDOS"]                                  # U42
 analog_modes = ["CVBS + SVideo", "RGB"]   # Gideon's video_sel (u64_config.cc:275), key "Analog Video Mode"
 time_zones = ["US Baker Island", "America Samoa", "Hawaii", "French Polynesia", "Alaska", "Los Angeles", "Denver, Colorado", "Phoenix, Arizona", "Chicago, Illinois", "New York", "Argentina", "Newfoundland", "Greenland", "Cabo Verde", "Iceland", "UK", "Western Europe", "Greece", "Azerbaijan", "Iran", "Pakistan", "India", "Nepal", "Bangladesh", "Myanmar", "Indonesia", "China", "Western Australia", "Japan", "Central Australia", "Eastern Australia", "Lord Howe Island", "Solomon Islands", "New Zealand", "Chatham Islands", "Tonga", "Christmas Island"]
 yes_no = ["No", "Yes"]
@@ -1445,6 +1463,14 @@ list = "en_dis"
 default = 1
 when = "live"
 apply = "u64.fx_sid"
+
+[[node]]                          # U42: what the KERNAL and drive A run while the ROM set is JiffyDOS (each "JiffyDOS", "stock" or "stock (refused)"); hidden while Standard
+anchor = "F5/machine/JiffyDOS"
+kind = "state"
+state = "c64.jiffy"
+label = "In use"
+order = 10
+ui = { sub = "@c64.jiffy", hide = "@c64.jiffy_std" }
 
 [[node]]
 anchor = "F5/audio/Socket_1_FPGASID"
@@ -2425,35 +2451,48 @@ default = 0
 when = "live"
 apply = "c64.fx_io"
 
-[[core_setting]]
-group = "Machine"
-key = "Kernal ROM"
-text = true
-pick = "c64.roms_kernal"
-empty = "Built-in"
-default = ""
-maxlen = 60
-apply = "c64.fx_roms"
+[[core_setting]]                   # U45 D2 (#49): the six ROM rows are file rows (the SDK's kind 3): RETURN opens the file selector, "No file" clears the row.
+group = "Machine"                  # Each row's operation checks the file (size; a KERNAL and a drive ROM also the reset vector), refuses a wrong one and keeps
+key = "Kernal ROM"                 # a right one's path (trx64u_ops.cc rom_row, D3); this row, Basic, Char and the 1541 take it at once. Empty: the built-in ROM.
+file = true
+apply = "c64.set_kernal_rom"
 
 [[core_setting]]
 group = "Machine"
 key = "Basic ROM"
-text = true
-pick = "c64.roms_basic"
-empty = "Built-in"
-default = ""
-maxlen = 60
-apply = "c64.fx_roms"
+file = true
+apply = "c64.set_basic_rom"
 
 [[core_setting]]
 group = "Machine"
 key = "Char ROM"
-text = true
-pick = "c64.roms_char"
-empty = "Built-in"
-default = ""
-maxlen = 60
-apply = "c64.fx_roms"
+file = true
+apply = "c64.set_char_rom"
+
+[[core_setting]]                   # U42 (Kawari's K11, MultiCore T185's form): the ROM set; Standard is the default and stays it until the person changes it
+group = "JiffyDOS"                 # (T185 D4). The rows take effect at the next reset (Alex 2026-12-16, T185 D3): the base marks this row with its ring
+key = "ROM Set"                    # and runs its apply at the start and at each reset, which takes the two file rows in too. Those are file rows (U45
+                                   # D2): their operation checks the file and keeps its path, nothing comes in before the reset; the base draws its ring
+                                   # on a choice row only (menuctl.cc), so they have none.
+label = "ROM set"
+list = "rom_set"
+default = 0
+when = "reset"
+apply = "c64.fx_romset"
+
+[[core_setting]]                   # U42: the person's JiffyDOS KERNAL (8 KB), a file row (U45 D2) or F3 "Set as JiffyDOS Kernal"; used while the set is JiffyDOS, from the next reset
+group = "JiffyDOS"
+key = "JiffyDOS Kernal"
+file = true
+when = "reset"
+apply = "c64.set_jiffy_kernal"
+
+[[core_setting]]                   # U42: drive A's JiffyDOS 1541 ROM (16 or 32 KB), as the row above, or F3 "Set as JiffyDOS 1541 ROM"
+group = "JiffyDOS"
+key = "JiffyDOS 1541 ROM"
+file = true
+when = "reset"
+apply = "drive.set_jiffy_rom"
 
 [[core_setting]]
 group = "Hardware"
@@ -2526,15 +2565,11 @@ unit = ""
 default = 27
 apply = "drive.fx_misc"
 
-[[core_setting]]
+[[core_setting]]                   # U45 D2: a file row, as "Kernal ROM"; drive A takes it at once. Empty: the built-in ROM (until U45 step 2 the default "1541.rom")
 group = "Drive_extras"
 key = "ROM for 1541 mode"
-text = true
-pick = "drive.roms_1541"
-empty = "Built-in"
-default = "1541.rom"
-maxlen = 60
-apply = "drive.fx_misc"
+file = true
+apply = "drive.set_1541_rom"
 
 [[core_setting]]
 group = "Cartridge"

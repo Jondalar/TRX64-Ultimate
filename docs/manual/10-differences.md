@@ -1,5 +1,11 @@
 # 10. Differences to the stock firmware
 
+> **Old state, no longer built.** This manual describes release 0.3.1, the stand-alone firmware with Gideon's
+> application, installed with its own updater. TRX64 Ultimate now runs only as the core `trx64u` of
+> [TRX64U-MultiCore](https://github.com/Jondalar/TRX64U-MultiCore): its menu is MultiCore's
+> ([manual, 11.2](https://github.com/Jondalar/TRX64U-MultiCore/blob/main/docs/manual/11-cores.md#112-trx64-c64)),
+> installing and updating are MultiCore's ([INSTALL.md](../../INSTALL.md)).
+
 The application is Gideon Zweijtzer's Ultimate application 3.15, modified, on our own bitstream.
 It reports itself as version 0.3.1, ours and not his ([ADR-0059](../adr/0059-t135-installer-and-our-own-application-version.md)).
 These parts of the stock firmware are not here.

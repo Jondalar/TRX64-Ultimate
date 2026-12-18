@@ -1,14 +1,15 @@
 # TRX64 Ultimate
 
-A free, alternative firmware for the Ultimate 64 Elite II board and the Commodore 64 Ultimate
-(Artix-7 XC7A50T): its own FPGA bitstream plus the Ultimate application on top of it.
+A C64 core for the Ultimate 64 Elite II board and the Commodore 64 Ultimate (Artix-7 XC7A50T): its own FPGA
+bitstream plus its application, in one file, `trx64u.cor`.
 
 **Not supported for now:** the new C64C Ultimate and the C77, with the Artix-7 XC7A100T. We are working on it.
 
-This is *only* the firmware, *not* my [MultiCore project](https://github.com/Jondalar/TRX64U-MultiCore). You can flash this to your C64U / UE2 board
-and use it instead of the original firmware. MultiCore will offer this as a guest core also.
+It runs only as a core of my [MultiCore project](https://github.com/Jondalar/TRX64U-MultiCore), not on its own: MultiCore's host
+installs, starts and updates it, and its releases carry `trx64u.cor`. There is no stand-alone firmware, no `.cfw` and
+no `.ue2` of this repository any more (the last was release 0.3.1).
 
-Please be aware *DOING SO YOU ARE LEAVING THE WARRANTY SPACE OF COMMODORE & Gideon* !!! This is a choice you make.
+Please be aware *INSTALLING MULTICORE YOU ARE LEAVING THE WARRANTY SPACE OF COMMODORE & Gideon* !!! This is a choice you make.
 I will by no means be responsible for a bricked board! If you want to be safe, get a USB Blaster or FT232H device.
 
 # Reason for this Firmware
@@ -21,8 +22,8 @@ in C64 projects: the real machine, with the inside view a reverse engineer needs
 - **Timewarp ring**: the machine state of every frame in DDR2; rewind, scrub, run forward from any frame.
 - **State access and dump**: every core (CPU, VIC-II, SID, CIA, drive) readable while the machine runs or is paused.
 - **Monitor** at machine level: breakpoints, stepping, memory and register access, locally and over RPC.
-  It is part of the firmware: its RPC server (WebSocket JSON-RPC, TCP 4312) answers from boot, with no
-  application loaded, and breakpoints stay armed while anything else runs.
+  Its RPC server (WebSocket JSON-RPC, TCP 4312) answers while the core runs, and breakpoints stay armed while
+  anything else runs.
 - **App loader**: further functions come as loadable apps (`.u2a`) instead of being built into the firmware.
 - **Cartridge abstraction**: a generic cartridge decoder driven by a mapping descriptor runs `.crt` images.
   A real cartridge in the expansion port runs live on the port, as on a C64; the `trex_crt` app dumps it
@@ -37,7 +38,7 @@ Where TRX64 Ultimate aims for the behaviour of Gideon Zweijtzer's Ultimate firmw
 - the C64 itself: CPU, VIC-II, CIAs, timing, PAL/NTSC, palettes, open bus;
 - the Ultimate functions: 1541 emulation and D64, CRT cartridges, REU up to 16 MB, UCI, USB, SD,
   Ethernet (REST, FTP, telnet), the freeze menu on HDMI, audio and debug streams over UDP;
-- booting from flash, the keyboard, joysticks, the case and keyboard LEDs.
+- the keyboard, joysticks, the case and keyboard LEDs.
 
 Where it deliberately differs:
 
@@ -51,8 +52,9 @@ Where it deliberately differs:
 
 ## More
 
-- User manual: every menu, function and app: [docs/manual](docs/manual/README.md)
-- Installing, backup and going back: [INSTALL.md](INSTALL.md)
+- Installing, updating and going back (all through MultiCore): [INSTALL.md](INSTALL.md)
+- The menu of the core: [MultiCore manual, 11.2](https://github.com/Jondalar/TRX64U-MultiCore/blob/main/docs/manual/11-cores.md#112-trx64-c64)
+- The manual of the old stand-alone firmware (release 0.3.1, no longer built): [docs/manual](docs/manual/README.md)
 - Building, loading, designs and board tests: [BUILD.md](BUILD.md)
 - Reporting a fault, asking for a function, sending a patch: [CONTRIBUTING.md](CONTRIBUTING.md)
 - Licences: [LICENSING.md](LICENSING.md); origin of every gateware block: [PROVENANCE.md](PROVENANCE.md)

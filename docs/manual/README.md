@@ -1,10 +1,15 @@
 # TRX64 Ultimate user manual
 
+> **Old state, no longer built.** This manual describes release 0.3.1, the stand-alone firmware with Gideon's
+> application, installed with its own updater. TRX64 Ultimate now runs only as the core `trx64u` of
+> [TRX64U-MultiCore](https://github.com/Jondalar/TRX64U-MultiCore): its menu is MultiCore's
+> ([manual, 11.2](https://github.com/Jondalar/TRX64U-MultiCore/blob/main/docs/manual/11-cores.md#112-trx64-c64)),
+> installing and updating are MultiCore's ([INSTALL.md](../../INSTALL.md)).
+
 How to use TRX64 Ultimate on the C64 Ultimate and the Ultimate 64 Elite II: every menu, every
 function and the apps. It describes release `0.3.1`, build `main-d94aa68e` (host `d94aa68`, app
 `eb3e6be6`), a patch of `0.3.0`: the P7 keyboard scan uses the 1.8 V I2C bus only. Before it: `0.3.0`, builds
-`main-31e69921` and `main-8f1dc184`; before that `0.2.0`, build `main-63761352`. For installing and going back to
-the stock firmware see [INSTALL.md](../../INSTALL.md).
+`main-31e69921` and `main-8f1dc184`; before that `0.2.0`, build `main-63761352`.
 
 | Chapter | What it covers |
 |---|---|

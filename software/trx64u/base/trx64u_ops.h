@@ -8,7 +8,6 @@
 // ---- the handlers of the library's record: lib_trx64u.cc gives them their names and arguments
 int fx_ui(CoreCtx *c, const OpArgs &a, OpOut &o);
 int fx_io(CoreCtx *c, const OpArgs &a, OpOut &o);
-int fx_roms(CoreCtx *c, const OpArgs &a, OpOut &o);
 int fx_power(CoreCtx *c, const OpArgs &a, OpOut &o);
 int fx_drive_misc(CoreCtx *c, const OpArgs &a, OpOut &o);
 int op_dma_prg(CoreCtx *c, const OpArgs &a, OpOut &o);
@@ -21,7 +20,13 @@ int op_reu_preload(CoreCtx *c, const OpArgs &a, OpOut &o);
 int op_insert_blank(CoreCtx *c, const OpArgs &a, OpOut &o);
 int op_swap(CoreCtx *c, const OpArgs &a, OpOut &o);
 int op_after_roms(CoreCtx *c, const OpArgs &a, OpOut &o);
-int op_set_rom_store(CoreCtx *c, const OpArgs &a, OpOut &o);
+int op_set_kernal_rom(CoreCtx *c, const OpArgs &a, OpOut &o);      // U45 D3: the operations of the six ROM file rows, F3's "Set as ..." too (D4)
+int op_set_basic_rom(CoreCtx *c, const OpArgs &a, OpOut &o);
+int op_set_char_rom(CoreCtx *c, const OpArgs &a, OpOut &o);
+int op_set_1541_rom(CoreCtx *c, const OpArgs &a, OpOut &o);
+int op_set_jiffy_kernal(CoreCtx *c, const OpArgs &a, OpOut &o);
+int op_set_jiffy_rom(CoreCtx *c, const OpArgs &a, OpOut &o);
+int fx_romset(CoreCtx *c, const OpArgs &a, OpOut &o);              // U42: the apply of "ROM Set"
 int op_unlink(CoreCtx *c, const OpArgs &a, OpOut &o);
 int op_load_kernal(CoreCtx *c, const OpArgs &a, OpOut &o);
 int op_run_disk(CoreCtx *c, const OpArgs &a, OpOut &o);
@@ -32,7 +37,6 @@ int op_clear_reboot(CoreCtx *c, const OpArgs &a, OpOut &o);
 int op_save_ram(CoreCtx *c, const OpArgs &a, OpOut &o);
 int op_save_reu(CoreCtx *c, const OpArgs &a, OpOut &o);
 int op_save_cart(CoreCtx *c, const OpArgs &a, OpOut &o);
-int op_run_record(CoreCtx *c, const OpArgs &a, OpOut &o);      // cfwrun.cc: update.run_record, the `.cfw` run
 const char *state_mp3_a(CoreCtx *c);
 const char *state_mp3_b(CoreCtx *c);
 const char *state_mp3_c(CoreCtx *c);
@@ -45,10 +49,8 @@ const char *state_reu_on(CoreCtx *c);
 const char *state_port_taken(CoreCtx *c);
 const char *state_cartridge(CoreCtx *c);
 const char *state_cartridge_path(CoreCtx *c);
-const char *state_roms_kernal(CoreCtx *c);
-const char *state_roms_basic(CoreCtx *c);
-const char *state_roms_char(CoreCtx *c);
-const char *state_roms_1541(CoreCtx *c);
+const char *state_jiffy(CoreCtx *c);                               // U42
+const char *state_jiffy_std(CoreCtx *c);
 const char *state_pause_label(CoreCtx *c);
 const char *state_machine(CoreCtx *c);
 const char *state_suggest_ram(CoreCtx *c);

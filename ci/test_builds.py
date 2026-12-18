@@ -233,7 +233,14 @@ def main():
         if r.returncode == 0 and (json.load(open(wo)) != {"version": 1, "sha": "a" * 40, "lanes": [], "entries": []}
                                   or open(gho).read() != "missing=true\nentries=[\"%s\"]\n" % KEY):
             errs.append("order: hetzner"); print("FAIL order: hetzner: %s / %s" % (open(wo).read(), open(gho).read()))
-        expect("order: an unknown host is refused", run(["ci/order.py"], dict(oenv, ORDER_HOST="aws")), 1, "not builder or hetzner")
+        # U43: a fork's pull request builds no gateware: the order is empty, the outputs still name the missing entry
+        os.remove(gho)
+        r = run(["ci/order.py"], dict(oenv, ORDER_HOST="none", GITHUB_OUTPUT=gho))
+        expect("order: none -> the builder's order is empty", r, 0, "No Vivado in this run")
+        if r.returncode == 0 and (json.load(open(wo)) != {"version": 1, "sha": "a" * 40, "lanes": [], "entries": []}
+                                  or open(gho).read() != "missing=true\nentries=[\"%s\"]\n" % KEY):
+            errs.append("order: none"); print("FAIL order: none: %s / %s" % (open(wo).read(), open(gho).read()))
+        expect("order: an unknown host is refused", run(["ci/order.py"], dict(oenv, ORDER_HOST="aws")), 1, "not builder, hetzner or none")
         fake.releases[rid]["draft"] = False
 
         # ci/fetch_bits.py

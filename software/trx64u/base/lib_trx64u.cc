@@ -157,6 +157,7 @@ static const ArgSpec value_arg[] = { ARG_INT("value", -2000, 2000) };
 static const ArgSpec name_arg[] = { ARG_STRING("name", 63) };
 static const ArgSpec file_name_arg[] = { ARG_PATH("name") };
 static const ArgSpec path_arg[] = { ARG_PATH("path") };
+static const ArgSpec rom_file_arg[] = { ARG_STRING("path", FS_PATH_MAX - 1) };   // U45 D3: a file row's operation takes one text "path", "" too (desc_check.cc)
 static const ArgSpec save_mp3_args[] = { ARG_INT("drive", 0, 3), ARG_STRING("name", 63) };
 static const ArgSpec load_mp3_args[] = { ARG_PATH("path"), ARG_INT("drive", 0, 3) };
 static const ArgSpec run_disk_args[] = { ARG_SLOT("slot"), ARG_PATH("path") };
@@ -168,7 +169,6 @@ static const ArgSpec freeze_arg[] = { ARG_INT("value", 0, 1) };
 static const ArgSpec pad_arg[] = { ARG_INT("value", 0, 1) };
 static const ArgSpec load_args[] = { ARG_PATH("path"), ARG_INT("start", 0, 0xFFFF) };
 static const ArgSpec t64_args[] = { ARG_PATH("path"), ARG_INT("index", 0, 255) };
-static const ArgSpec rom_set_args[] = { ARG_PATH("path"), ARG_INT("which", 0, 2) };
 static const ArgSpec text_arg[] = { ARG_STRING("text", 63) };
 static const ArgSpec dma_write_args[] = { ARG_INT("address", 0, 0xFFFF), ARG_BLOB("data") };
 static const ArgSpec mem_read_args[] = { ARG_INT("address", 0, 0xFFFF), ARG_INT("length", 1, OP_DATA_MAX) };
@@ -183,7 +183,6 @@ static const LibOpDecl ops[] = {
     { "dma.power_off", 0, 0, op_dma_power_off },
     { "ui.fx", value_arg, 1, fx_ui },
     { "c64.fx_io", value_arg, 1, fx_io },
-    { "c64.fx_roms", value_arg, 1, fx_roms },
     { "u64.fx_power", value_arg, 1, fx_power },
     { "drive.fx_misc", value_arg, 1, fx_drive_misc },
     { "reu.load", path_arg, 1, op_reu_load },
@@ -191,7 +190,13 @@ static const LibOpDecl ops[] = {
     { "drive.insert_blank", 0, 0, op_insert_blank },
     { "drive.swap", 0, 0, op_swap },
     { "machine.after_roms", 0, 0, op_after_roms },
-    { "drive.set_rom_store", path_arg, 1, op_set_rom_store },
+    { "c64.set_kernal_rom", rom_file_arg, 1, op_set_kernal_rom },     // U45 D3: the six ROM file rows' operations
+    { "c64.set_basic_rom", rom_file_arg, 1, op_set_basic_rom },
+    { "c64.set_char_rom", rom_file_arg, 1, op_set_char_rom },
+    { "drive.set_1541_rom", rom_file_arg, 1, op_set_1541_rom },
+    { "c64.set_jiffy_kernal", rom_file_arg, 1, op_set_jiffy_kernal },
+    { "drive.set_jiffy_rom", rom_file_arg, 1, op_set_jiffy_rom },
+    { "c64.fx_romset", value_arg, 1, fx_romset },                     // U42
     { "drive.unlink", 0, 0, op_unlink },
     { "c64.load_kernal", path_arg, 1, op_load_kernal },
     { "drive.run_disk", run_disk_args, 2, op_run_disk },
@@ -202,8 +207,6 @@ static const LibOpDecl ops[] = {
     { "machine.save_ram", name_arg, 1, op_save_ram },
     { "machine.save_reu", name_arg, 1, op_save_reu },
     { "machine.save_cart", name_arg, 1, op_save_cart },
-    // cfwrun.cc: the `.cfw` run (MultiCore T239.3 P2-1 took it out of the base, P2-5)
-    { "update.run_record", path_arg, 1, op_run_record },
     // u64cfg.cc
     { "u64.fx_video", value_arg, 1, fx_video },
     { "u64.fx_audio", value_arg, 1, fx_audio },
@@ -244,7 +247,6 @@ static const LibOpDecl ops[] = {
     { "dma.kernal", rom_arg, 1, c64_put_kernal },
     { "c64.run_t64", t64_args, 2, c64_run_t64 },
     { "c64.dma_t64", t64_args, 2, c64_dma_t64 },
-    { "c64.set_rom", rom_set_args, 2, c64_set_rom },
     { "c64.remove_cart", 0, 0, c64_remove_cart },
     { "c64.service", 0, 0, c64_service },
     { "c64.type_script", text_arg, 1, c64_type },
@@ -264,10 +266,8 @@ static const LibStateDecl states[] = {
     { "c64.port_taken", state_port_taken },
     { "c64.cartridge", state_cartridge },
     { "c64.cartridge_path", state_cartridge_path },
-    { "c64.roms_kernal", state_roms_kernal },
-    { "c64.roms_basic", state_roms_basic },
-    { "c64.roms_char", state_roms_char },
-    { "drive.roms_1541", state_roms_1541 },
+    { "c64.jiffy", state_jiffy },                                      // U42
+    { "c64.jiffy_std", state_jiffy_std },
     { "machine.pause_label", state_pause_label },
     { "machine.state", state_machine },
     { "machine.suggest.ram", state_suggest_ram },

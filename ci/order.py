@@ -14,13 +14,15 @@ repository does not hold yet.
          ORDER_SHA        the commit of the run (default: HEAD of the checkout)
          ORDER_KEYS       a file with the entry names instead of ci/keys.sh (tests)
          ORDER_HOST       where Vivado runs for this run (U27, the dispatcher's decision from the repository variable VIVADO_HOST):
-                          builder (default) or hetzner. With hetzner the builder's work order is empty (it builds nothing for this run) and
-                          GITHUB_OUTPUT's `entries` names what the Hetzner jobs build.
+                          builder (default), hetzner or none. With hetzner the builder's work order is empty (it builds nothing for this run)
+                          and GITHUB_OUTPUT's `entries` names what the Hetzner jobs build. none (U43: a fork's pull request) builds nowhere:
+                          the order is empty, and the outputs still say what is missing (the bitstream job then does not run).
 
 The entries are the names ci/keys.sh prints (c64u-<16 hex>); the release of an entry is <BUILDS_TAG_PREFIX>bit-<entry>. An entry is missing when that
 release does not exist or is still a draft. work-order.json is {"version": 1, "sha": ..., "lanes": [...], "entries": [...]}: entries lists the missing
 ones in the order of ci/keys.sh (the builder reads nothing else), lanes the matrix lanes that wait for them (bits:c64_basic). An empty list means no
-gateware is built for this run by the builder: none is missing, or (U27) Vivado runs on Hetzner for this run. Every run needs every entry: the core
+gateware is built for this run by the builder: none is missing, (U27) Vivado runs on Hetzner for this run, or (U43) the run is a fork's pull request,
+which builds no gateware. Every run needs every entry: the core
 lane packs its .cor with the bitstream of this commit.
 """
 import json
@@ -115,8 +117,8 @@ def main():
     rel = Releases(os.environ.get("BUILDS_API", "https://api.github.com"), repo, os.environ.get("GH_TOKEN", ""))
     missing = [n for n in names if not rel.published(prefix + "bit-" + n)]
     host = os.environ.get("ORDER_HOST") or "builder"
-    if host not in ("builder", "hetzner"):
-        raise OrderError("ORDER_HOST is %r, not builder or hetzner" % host)
+    if host not in ("builder", "hetzner", "none"):
+        raise OrderError("ORDER_HOST is %r, not builder, hetzner or none" % host)
     order = missing if host == "builder" else []
     lanes = []
     for n in order:
@@ -128,6 +130,8 @@ def main():
     print("work order: %d of %d needed entries are missing: %s" % (len(missing), len(names), " ".join(missing) or "none"))
     if host == "hetzner":
         print("Vivado runs on Hetzner for this run: the builder's work order is empty")
+    if host == "none":
+        print("No Vivado in this run (a fork's pull request): the builder's work order is empty")
     if os.environ.get("GITHUB_OUTPUT"):
         with open(os.environ["GITHUB_OUTPUT"], "a") as f:
             f.write("missing=%s\n" % ("true" if missing else "false"))

@@ -114,8 +114,9 @@ clamp = 0
 step = 0
 interval_ms = 1
 
-# ---- ROMs. The names in Gideon's /flash/roms (FTP listing of the board, 2026-10-28: basic-901226-01.bin, kernal-901227-03.bin, chargen-901225-01.bin)
-# first, then other common names and those of the MultiCore line's ROM set.
+# ---- ROMs: a start from the .cor finds them by these names in the core's own roms folder only (SDK romfind.cc rom_own_dir, rom_scan). First
+# the names Gideon's firmware keeps them under in its flash (FTP listing of the board, 2026-10-28: basic-901226-01.bin, kernal-901227-03.bin,
+# chargen-901225-01.bin), then other common names and those of the MultiCore line's ROM set.
 [[rom]]
 role = "BASIC"
 names = ["basic-901226-01.bin", "basic.bin", "basic.901226-01", "basic.901226-01.bin", "basic.rom"]

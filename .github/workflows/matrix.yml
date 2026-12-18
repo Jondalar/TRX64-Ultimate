@@ -10,7 +10,9 @@ run-name: "matrix @${{ github.event.pull_request.head.sha || github.sha }}"
 # U27 (docs/specs/U27-vivado-hetzner-switch.md): where Vivado runs is the repository variable VIVADO_HOST (builder, the default, or hetzner; the
 # workflow "Vivado: Builder oder Hetzner" sets it). With hetzner the builder's work order is empty and the jobs hz_start, hz_vivado and hz_publish
 # build the missing entries on the repository's Hetzner server and publish them in the builder's form; the bitstream job then fetches them as
-# always. A pull request (a fork's) builds on the builder whatever the variable says: no fork code ever reaches the Hetzner server.
+# always. U43 (docs/specs/U43-fork-prs-one-path.md): a fork's pull request builds no gateware anywhere (GitHub gives its run no secret, so no Hetzner,
+# and no fork code on the builder either): lint, sims, and the bitstream, core and emulator lanes only when its entry is released already. Its
+# bitstream is built after the maintainer has read it and pushed its commit to a branch of this repository: that push is an ordinary run.
 permissions:
   contents: read
 
@@ -70,13 +72,15 @@ jobs:
           set -eu
           case "$VIVADO_HOST_VAR" in
             '' | builder) host=builder; why="VIVADO_HOST is ${VIVADO_HOST_VAR:-not set}" ;;
-            hetzner)
-              if [ "$EVENT" = push ] || [ "$EVENT" = workflow_dispatch ]; then host=hetzner; why="VIVADO_HOST is hetzner"
-              else host=builder; why="VIVADO_HOST is hetzner, but a pull request builds on the builder (no fork code on the Hetzner server)"; fi ;;
+            hetzner) host=hetzner; why="VIVADO_HOST is hetzner" ;;
             *) host=builder; why="VIVADO_HOST is '$VIVADO_HOST_VAR', neither builder nor hetzner"; echo "::warning::$why: the builder builds" ;;
           esac
+          # U43: a fork's pull request (pipeline.yml runs the matrix for no other pull request) builds no gateware anywhere
+          if [ "$EVENT" = pull_request ]; then
+            host=none; why="a fork's pull request builds no gateware: its commit is built once the maintainer pushes it to a branch of this repository"
+          fi
           echo "vivado_host=$host" >> "$GITHUB_OUTPUT"
-          name=$([ "$host" = hetzner ] && echo "Hetzner (a rented server)" || echo "the builder (our machine)")
+          case "$host" in hetzner) name="Hetzner (a rented server)" ;; none) name="none in this run" ;; *) name="the builder (our machine)" ;; esac
           {
             echo "**Vivado: $name** ($why) · umschalten: Actions → Vivado: Builder oder Hetzner"
             echo
@@ -94,7 +98,7 @@ jobs:
           python3 ci/dispatch.py --plan-out "$CI_HANDOFF/plan.json" --tier "$tier" > "$CI_HANDOFF/dispatch.out"
           cat "$CI_HANDOFF/dispatch.out" >> "$GITHUB_OUTPUT"
           cat "$CI_HANDOFF/dispatch.out"
-      - name: Work order (the bitstream entries the builder builds; none when Vivado runs on Hetzner)
+      - name: Work order (the bitstream entries the builder builds; none when Vivado runs on Hetzner or in a fork's pull request)
         id: order
         env:
           GH_TOKEN: ${{ github.token }}
@@ -109,7 +113,10 @@ jobs:
           cat "$CI_HANDOFF/order.out"
           missing=$(sed -n 's/^missing=//p' "$GITHUB_OUTPUT" | tail -1)
           {
-            if [ "$missing" = true ]; then echo "Vivado builds for this commit: $(sed -n 's/^work order: //p' "$CI_HANDOFF/order.out")"
+            if [ "$missing" = true ] && [ "$ORDER_HOST" = none ]; then
+              echo "No Vivado in a fork's pull request: $(sed -n 's/^work order: //p' "$CI_HANDOFF/order.out"). The bitstream, core and emulator lanes run"
+              echo "once the maintainer has read the change and pushed its commit to a branch of this repository (U43)."
+            elif [ "$missing" = true ]; then echo "Vivado builds for this commit: $(sed -n 's/^work order: //p' "$CI_HANDOFF/order.out")"
             else echo "Vivado is not needed for this commit: $(ci/keys.sh) is released already."; fi
             echo
           } >> "$GITHUB_STEP_SUMMARY"
@@ -126,11 +133,14 @@ jobs:
           retention-days: 3
           if-no-files-found: error
 
-  # MultiCore T239.1 D14: Alex's click for a commit the builder does not build by itself (the builder reads the approval through the API)
+  # MultiCore T239.1 D14: Alex's click for a commit the builder does not build by itself (the builder reads the approval through the API); never for a
+  # fork's pull request (U43: vivado_host none, nothing to approve)
   approve:
     name: Approve the builder's work (environment vivado)
     needs: dispatch
-    if: ${{ needs.dispatch.outputs.missing == 'true' && !(github.event_name == 'push' && github.actor_id == '682272' && github.triggering_actor == github.actor) }}
+    if: >-
+      ${{ needs.dispatch.outputs.missing == 'true' && needs.dispatch.outputs.vivado_host != 'none'
+      && !(github.event_name == 'push' && github.actor_id == '682272' && github.triggering_actor == github.actor) }}
     runs-on: ubuntu-latest
     environment: vivado
     timeout-minutes: 5
@@ -398,6 +408,8 @@ jobs:
           path: software/trx64u/.sdk/release
           key: sdk-release-${{ hashFiles('software/trx64u/sdk.pin') }}
       - name: Lint
+        env:
+          GH_TOKEN: ${{ github.token }}   # fetch_sdk.sh --release reads the builds repository's API: without a token the runner's shared limit answers 403 (run 50311584089)
         run: ci/lint.sh "$GROUP"
 
   # the bitstream lane, step 2: the benches of ci/sims.txt, on demand only ("[sims]", the dispatch input, integration; no tag, U35). U34
@@ -463,11 +475,14 @@ jobs:
   bits:
     name: "Bitstream ${{ matrix.bits }}: key, Vivado (${{ needs.dispatch.outputs.vivado_host }}), report"
     needs: [dispatch, approve, hz_publish]
+    # U43: in a fork's pull request (vivado_host none) only when its entry is released already: then it fetches it, through bitstreams-hetzner (no gate,
+    # no secret); else it, the core and the emulator lane do not run
     if: >-
       ${{ !cancelled() && needs.dispatch.result == 'success' && needs.approve.result != 'failure' && needs.approve.result != 'cancelled'
+      && (needs.dispatch.outputs.vivado_host != 'none' || needs.dispatch.outputs.missing != 'true')
       && (needs.dispatch.outputs.vivado_host != 'hetzner' || needs.dispatch.outputs.missing != 'true' || needs.hz_publish.result == 'success') }}
     runs-on: ubuntu-latest
-    environment: ${{ needs.dispatch.outputs.vivado_host == 'hetzner' && 'bitstreams-hetzner' || 'bitstreams' }}
+    environment: ${{ needs.dispatch.outputs.vivado_host == 'builder' && 'bitstreams' || 'bitstreams-hetzner' }}
     container:
       image: ghcr.io/jondalar/trx64u-build@sha256:706a976b56de400970d5af3bac9358d063c1d87defe6a3630d3ed26c5bae0c08
     timeout-minutes: 40
@@ -572,6 +587,8 @@ jobs:
       - name: 3 What has changed
         run: ci/lane.sh "$LANE" changed
       - name: 6 Build (the SDK of the pinned release, our libraries and the sub-apps trex_crt and online)
+        env:
+          GH_TOKEN: ${{ github.token }}   # fetch_sdk.sh --release: the builds repository's API, as the Lint step
         run: ci/lane.sh "$LANE" build
       - name: 11 Package (the app linked with the TOML A and B, symbol check, the .cor with this commit's bitstream, its ops and heap checks)
         run: ci/lane.sh "$LANE" package

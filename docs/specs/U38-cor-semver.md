@@ -1,7 +1,6 @@
 # U38 — trx64u.cor carries a SemVer version on every build
 
-**Status:** 🔨 built 2026-12-14, on `integration` (PR #35), integration run 49393566684 green (`0.4.2-dev+bb1b3b2b`); open: the release
-v0.4.2 (its main run and tag run).
+**Status:** ✅ done 2026-12-15: in release v0.4.2 (`main` 1157c2e3); its tag run 49441833159 built the `.cor` `0.4.2`.
 **Repo:** TRX64-Ultimate: `VERSION`, `ci/lib.sh` (`cor_version`), `ci/lane.sh` (steps package and deliver), `ci/cor.sh` (the Gitea stage),
 `ci/lint.sh` (the check), `ci/test_builds.py` (fixtures), `tools/release_trx64u.sh` (its header names the rule).
 
@@ -15,7 +14,7 @@ release; U18 listed the difference as open.
 
 ## 2. Design
 
-- `VERSION` (the repository's root) holds the `x.y.z` being worked towards, one line. After v0.4.1 it is `0.4.2`.
+- `VERSION` (the repository's root) holds the `x.y.z` being worked towards, one line. The docs commit after a release moves it to the next patch version (after v0.4.2: `0.4.3`).
 - `cor_version` moves from `ci/lane.sh` to `ci/lib.sh`, in MultiCore's form (their `ci/version.sh`: `X.Y.Z-dev+<sha8>`, a tag `X.Y.Z`):
   - a `v<x.y.z>` tag gives `x.y.z`, and the tag must name `VERSION`'s version; another tag stops the build;
   - every other build (main, integration, branches, pull requests) gives `<x.y.z>-dev+<sha8>`, the commit's first 8 hex digits
@@ -44,6 +43,8 @@ release; U18 listed the difference as open.
 
 ## 4. History
 
+- **2026-12-15:** release v0.4.2: `main` run 49440246266 built `0.4.2-dev+1157c2e3`, the tag run 49441833159 `0.4.2` (the tag names
+  `VERSION`), published from pre-release `fw-v0.4.2-1157c2e3`. `VERSION` moved to 0.4.3.
 - **2026-12-14:** PR #35 merged; integration run 49393566684 (bb1b3b2b) green, its `.cor` `0.4.2-dev+bb1b3b2b`. Alex: release (v0.4.2).
 - **2026-12-14:** MultiCore relayed Alex's decision; Alex's go here. Built on `u38-cor-semver` (from `rel-v041-docs`, PR #34).
   Branch run 49387617103 (7bf44250) green: lint "cor_version (U38)" ok; step package `version 0.4.2-dev+7bf44250`; the emulator test

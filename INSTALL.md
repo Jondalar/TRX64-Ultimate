@@ -1,43 +1,44 @@
 # Installing TRX64 Ultimate
 
-For the C64 Ultimate and the Ultimate 64 Elite II (Artix-7 XC7A50T). An update package is one file,
-`trx64_update_<commit>_<YYYYMMDD>.cfw` (or the same as `.ue2`): the TRX64 Ultimate Updater with the bitstream and the app.
-It contains no ROMs; the ROMs already in the machine's flash (from 0x400000) are not touched.
+TRX64 Ultimate does not install on its own. It is the core `trx64u` of
+[TRX64U-MultiCore](https://github.com/Jondalar/TRX64U-MultiCore): one file, `trx64u.cor`, which MultiCore's host
+starts on the C64 Ultimate and the Ultimate 64 Elite II (Artix-7 XC7A50T). This repository builds no installer and no
+update file: no `.cfw`, no `.ue2`, no updater.
 
-Update on mains power. Before you start, unplug a JTAG cable (USB Blaster) and switch the machine off and on once.
+Installing, updating and going back are MultiCore's, and its manual is the guide:
+[TRX64U-MultiCore manual](https://github.com/Jondalar/TRX64U-MultiCore/blob/main/docs/manual/00-index.md).
 
-## From the stock firmware (Gideon's or Commodore's)
+## First installation (a board on the original firmware)
 
-1. Copy the `.cfw` to a USB stick. Leave about 8 MB free on the stick or an SD card for the backup.
-2. Power on, open the menu, insert the stick.
-3. File browser → the `.cfw` → **Run Update**. The TRX64 Ultimate Updater appears.
-4. Check installed vs. package and answer **YES**. Do not switch off or pull the stick (about a minute).
-   After "Update OK" the machine switches itself off after 5 s.
-5. Switch on. TRX64 Ultimate boots.
+MultiCore's installer, `trx64host_update_<version>.ue2` or `.cfw`, is started from the file browser of the original
+firmware (Commodore's or Gideon's). It writes MultiCore's host to the flash and copies the cores, `trx64u.cor` among
+them, to the stick or the card:
+[chapter 2, Installation](https://github.com/Jondalar/TRX64U-MultiCore/blob/main/docs/manual/02-installation.md).
 
-## Update from TRX64 Ultimate
+## Starting TRX64 Ultimate
 
-The same steps with the `.cfw` (or the `.ue2`).
+The boot menu of MultiCore's host lists the cores; TRX64 Ultimate is the C64 core `trx64u`:
+[chapter 4, Boot menu](https://github.com/Jondalar/TRX64U-MultiCore/blob/main/docs/manual/04-boot-menu.md),
+[11.2, TRX64 (C64)](https://github.com/Jondalar/TRX64U-MultiCore/blob/main/docs/manual/11-cores.md#112-trx64-c64),
+the ROMs it needs: [chapter 12](https://github.com/Jondalar/TRX64U-MultiCore/blob/main/docs/manual/12-roms.md).
 
-## Backup
+## Updating
 
-Before it writes anything, the updater saves the current firmware on the USB stick or SD card. Without a medium with
-enough free space it asks for one and does not update. It writes two files with the same number `nnn`
-(`TRXBK_YYYYMMDD_nnn` when the date is known, otherwise `TRXBKnnn`):
-
-- **`TRXBK…nnn.CFW`**: an installable restore package with the previous bitstream and app (flash 0x000000-0x3FFFFF)
-  and the settings (0xFE8000-0xFFFFFF).
-- **`TRXBK…nnn.BIN`**: the raw copy, with a checksum, read back after writing. It can only be put back over JTAG; it is
-  the last way back when the bitstream no longer starts.
-
-The ROMs (flash from 0x400000) are not in the backup; the update does not change them.
-
-Keep both files and do not pass them on: they hold your network password in clear text.
+A board that runs MultiCore is updated with the `.txu` of a MultiCore release: F3 (File Browser), select the `.txu`,
+press **U** and follow the screen:
+[9.3, Update](https://github.com/Jondalar/TRX64U-MultiCore/blob/main/docs/manual/09-update-restore-package.md#93-update-u).
+A new `trx64u.cor` comes with MultiCore's release. A release of this repository holds the same bytes; MultiCore pins
+them by SHA-256.
 
 ## Going back
 
-- **Restore the backup:** File browser → `TRXBK…nnn.CFW` → **Run Update**. The title shows "Restore backup …", then
-  **YES**/**NO**, then "Restore your settings from the backup?" (default **NO**: your current settings stay). This works
-  as long as the machine still boots to the file browser, and it also brings back Gideon's or Commodore's firmware.
-- **Stock firmware:** run Gideon's or Commodore's own `.cfw`/`.ue2` from the TRX64 Ultimate menu the same way.
-- **Bitstream dead:** write the `.BIN` back over JTAG.
+Back to the original firmware with **R** on Commodore's or Gideon's `.cfw`/`.ue2`, and the other ways back:
+[chapter 14, Recovery and the way back](https://github.com/Jondalar/TRX64U-MultiCore/blob/main/docs/manual/14-recovery-and-way-back.md).
+
+## Before MultiCore
+
+Up to release 0.3.1 (2026-11) TRX64 Ultimate was a firmware of its own, installed with its own updater
+(`trx64_update_<commit>_<date>.cfw` / `.ue2`, **Run Update** in Gideon's file browser). That line is no longer built
+(U20 A5), and its update files are not supported. A board still on it goes back to the original firmware first (its
+file browser → Commodore's or Gideon's `.cfw`/`.ue2` → **Run Update**, as the 0.3.1 guide said) and then installs
+MultiCore as above.

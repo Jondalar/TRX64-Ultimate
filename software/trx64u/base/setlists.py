@@ -6,7 +6,7 @@ their indexes in the base's settings), their number of values, a range's low end
     python3 setlists.py <SDK tools dir> menu.toml setlists.h
 
 The TOML is read by the SDK's descrec.py (its reader runs on the build image's Python 3.10). A setting with `range` keeps its low end and count, not its
-labels ("%d<unit>" each); a text setting is left out (its state is the text)."""
+labels ("%d<unit>" each); a text, file or folder setting is left out (its state is the text: the path for a file or folder, U45 D2)."""
 import sys
 
 
@@ -30,7 +30,7 @@ def main(argv):
     lists = doc.get("lists", {})
     rows = []
     for cs in doc.get("core_setting", []):
-        if cs.get("text") or cs.get("secret"):
+        if cs.get("text") or cs.get("secret") or cs.get("file") or cs.get("folder"):
             continue
         key = cs["key"]
         if "range" in cs:

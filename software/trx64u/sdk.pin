@@ -1,7 +1,17 @@
 # The TRX64 SDK that software/trx64u builds against (U18). fetch_sdk.sh checks the tarball against this file and
 # unpacks it into software/trx64u/.sdk/ (not in git).
-# RELEASE: 0.6.2 (base 4.1), the GitHub release sdk_release of MultiCore's SDK lane in the builds repository (ci/pkg.env MC_BUILDS_REPO), published
-# from their branch integration, commit 64bc8486 (the merge of their #184: GET /v1/info keeps the closing brace of its last member, trx64; under
+# RELEASE: 0.6.7 (base 4.3, ABI major 4), the GitHub release sdk_release of MultiCore's SDK lane in the builds repository (ci/pkg.env MC_BUILDS_REPO),
+# published by the first push to their main that carries the version (T303: one release per SDK version, the tag names no commit), commit
+# 2fa7d7f0 (U45 step 2). For trx64u: 0.6.7 descrec.py check_ops checks a file row's apply for one text `path`, as desc_check.cc does
+# (T239.3 D17; 0.6.6 asked for an int `value` and refused our six file rows at the pack), and a core without the library `mouse` drops USB
+# mouse reports (T321 S11; app/toml_b.toml links `mouse`, so not us). Before it: 0.6.6 (5e6bd9df): SvcSettings::set_text (T323, base 4.3: a file row's apply keeps the path it is given); 0.6.5 the
+# base's rows "ROM <role>" for desc.toml's four [[rom]] (T311: in no tab of our menu, every settings tab names its groups; a choice set through
+# REST or a .cfg is what the start and machine.put_builtin_rom put) and the host's "Joystick in menus" (T287, Off by default: the menu reads no
+# joystick line); 0.6.4 the base's operation config.load_job (T312; our slots load in one call). libs/shared.toml as in 0.6.3.
+# 0.6.3 (base 4.1), commit 4bcf94c0 (1132 commits after 0.6.2, their #329-#366, the release 0.3.3 among them). Its API headers changed
+# within base 4.1 (new in the base's coreapp headers: bootcfg, bugreport, configlist, cor, coretour, fileops, find, fmt, ftpstate, handover,
+# hostcfg, hostshare, hostvideo, and more; changed: ctx, desc, core_hooks, hotkeys, trxview, the 1541 headers and others); liblvgl.a, liblwip.a
+# and libtrxbase.a are rebuilt (U41). 0.6.2 (base 4.1), published from their branch integration, commit 64bc8486 (the merge of their #184: GET /v1/info keeps the closing brace of its last member, trx64; under
 # 0.6.1 its body was no JSON and the emulator test failed). Its API headers are 0.6.1's; the base (rest.cc, netsvc.cc, libtrxbase.a) changed and
 # liblvgl.a and liblwip.a are rebuilt. 0.6.1 (6802cbfd, the merge of their #181, T268: the Ultimate's REST format in the base, SvcNet::token_ok,
 # which U24 T2 needs) carried their #164-#182 since 0.6.0, among them #179 (T239.3: the cartridge port of an app of one core, so trx64u's F7 lists
@@ -17,14 +27,14 @@
 # our Gitea registry (U20: Gitea is the archive; a registry upload is Alex's), so the pin names no sdk_package and --download refuses.
 # build.sh checks the unpacked VERSION against source_commit and the hashes below. The SDK ships no app image (since 0.4.0): the app is linked
 # here from the base archive (pack_cor.sh), and base_archive_sha256 is the hash of its lib/libtrxbase.a as VERSION names it.
-sdk_version=0.6.2
-sdk_tarball=trx64-sdk-0.6.2.tar.gz
-sdk_tarball_sha256=bb828f9c11a0c862b05dd28039957e1f784231c989a1662d407e30165b263e74
-source_branch=integration
-source_commit=64bc8486
-base_api=4.1
+sdk_version=0.6.7
+sdk_tarball=trx64-sdk-0.6.7.tar.gz
+sdk_tarball_sha256=5f7f3234ff4c1924ff636fd8b6557a7daa892c406814eee8127cf323a5c294ef
+source_branch=main
+source_commit=2fa7d7f0
+base_api=4.3
 abi_major=4
-api_headers_sha256=0df3b876295d94802c26924cce12c9669886ffdb9cf0eee3b780d46b6c8af26f
-base_archive_sha256=7f4b791b6e4213d808f5d930354efb7f2b61f063c609cf7f53445b17d282395d
+api_headers_sha256=8cfd1a020713c85651f9a52c269e963657d89facb3121eb79eb203f78de69ecb
+base_archive_sha256=af5e96719af1598d21539576985a4250de220cb686ca217ef7153c4d334c3b68
 # The online search is no sub-app any more (base 4.0, D58): apps/online is linked into the app from app/toml_b.toml. The release's unzip.u2a is not taken.
-sdk_release=sdk-0.6.2-64bc8486
+sdk_release=sdk-0.6.7
