@@ -2,9 +2,8 @@
 
 **Status:** 🔨 spec 2026-12-17 (issues #48, #49, Alex); branch `u45-rom-rows-own-folder`. Built in two steps (§3 D7, Alex): step 1 (#48:
 D1, D4 on the rows as they are) built 2026-12-17, emulator S2 and S3 of step 1 ok, branch run 50081940486 green (S1); PR #50 (on `integration`, 4f002b6); open: S4 (board). Step 2 (#49: D2, D3) on
-branch `u45-step2-file-rows`: SDK 0.6.6 (MultiCore T323, `SvcSettings::set_text`) pinned 2026-12-18; the six file rows built 2026-12-18
-(§3 D8), emulator S2 and S3 ok; **blocked:** the SDK's pack check (`cor_pack.py --ops`, `descrec.py check_ops`) refuses a file row's
-operation, which the base's run-time check asks for (§3 D8, F1): MultiCore's fix needed (Alex); open: S1 (branch run), S4.
+branch `u45-step2-file-rows`: SDK 0.6.7 pinned 2026-12-18 (0.6.6: MultiCore T323, `SvcSettings::set_text`; 0.6.7: their fix of F1); the
+six file rows built 2026-12-18 (§3 D8), packed on 0.6.7, emulator S2 and S3 ok; open: S1 (branch run), S4 (board).
 **Repo:** TRX64-Ultimate: `software/trx64u/base/menu.toml`, `trx64u_ops.cc`, `trx64u_ops.h`, `lib_trx64u.cc` (the operations' table),
 `base/ops_trx64u.txt` (the golden), `software/trx64u/tools/emu_ops.py` (the emulator test), the docs that name `/flash/roms`.
 
@@ -59,7 +58,7 @@ die ROM-Datei manuell auswählen will, dann muss ich sie mit der Hand den Pfad e
     of the role's size (the library reaches it as `ctx->core_folder("roms")`, the same folder as `rom_own_dir`), a bare name is read
     there, F3 "Set as ..." checks the file and stores its path, nothing is copied. "Enter manually" stays until step 2.
   - **Step 2 (#49):** D2 and D3 when MultiCore has published an SDK whose settings group writes a text (asked 2026-12-17: an entry
-    `set_text` appended to the table; Alex: MultiCore builds it, after its #377, and says when an SDK release carries it) and the pin has moved: SDK 0.6.6 carries it (T323), pinned 2026-12-18. Kawari's trx64uk takes both steps 1:1.
+    `set_text` appended to the table; Alex: MultiCore builds it, after its #377, and says when an SDK release carries it) and the pin has moved: SDK 0.6.6 carries it (T323); pinned 2026-12-18 as 0.6.7, which also packs a file row (D8 F1). Kawari's trx64uk takes both steps 1:1.
 
 - **D8 Step 2 as built (2026-12-18), where it differs from or adds to D2-D4.**
   - The operations, one per row: "Kernal ROM" `c64.set_kernal_rom`, "Basic ROM" `c64.set_basic_rom`, "Char ROM" `c64.set_char_rom`, "ROM for
@@ -84,7 +83,8 @@ die ROM-Datei manuell auswählen will, dann muss ich sie mit der Hand den Pfad e
     `core_setting`'s operation for one int or enum `value`, a file row's too, while the base at run time (`desc_check.cc`) asks a file row's
     for one string `path`. Both cannot hold: `pack_cor.sh` stops with "6 problem(s) against the application's operations". MultiCore's C128
     has file rows but no ops golden, so this check never ran on one (their main and integration of 2026-12-18 unchanged). The fix is
-    MultiCore's (`check_ops`: a file row's operation takes one string `path`); not asked (Alex's go).
+    MultiCore's (`check_ops`: a file row's operation takes one string `path`). Asked 2026-12-18 (Alex's go); fixed in SDK 0.6.7
+    (MultiCore T239.3 D17: `check_ops` asks a file row's operation for one text `path`, as `desc_check.cc`), pinned the same day.
 
 ## 4. Checks
 
@@ -97,6 +97,11 @@ die ROM-Datei manuell auswählen will, dann muss ich sie mit der Hand den Pfad e
 
 ## 5. History
 
+- **2026-12-18:** step 2 on SDK 0.6.7 (`sdk.pin`: release `sdk-0.6.7`, MultiCore main 2fa7d7f0, base 4.3; tarball SHA-256 as GitHub's digest
+  and the release's SHA256SUMS; API headers as 0.6.6; `libs/shared.toml` unchanged). 0.6.7 has F1's fix (`descrec.py` `check_ops`) and T321
+  S11 (a core without the library `mouse` drops USB mouse reports; `app/toml_b.toml` links it, so not trx64u). `pack_cor.sh` with the SDK's
+  own tools: the app links, `trx64u.cor` packs (`--ops`, heap 0x9352A0) and passes `cor_pack.py check` (sha256 f5ebf535); `--emu`: `u45`
+  50/50 and `k11` 25/25 ok, the ops list 433 lines, 0 missing, 0 not in the golden (S2, S3).
 - **2026-12-18:** step 2 built (D2, D3, D4; D8): the six rows `file = true` with their own operations (`trx64u_ops.cc` `rom_row`: the check,
   `set_text` behind `SVC_HAS`, then `fx_roms` / `fx_drive_misc`, the JiffyDOS rows nothing), F3's "Set as ..." bound to them, the pick lists
   and states gone, `jiffy_file` and the drive's last-ROM buffers 128 characters, `c64_set_rom` (`c64core.cc`) gone, `setlists.py` skips

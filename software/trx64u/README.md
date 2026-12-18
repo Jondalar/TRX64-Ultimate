@@ -30,7 +30,7 @@ TREX CRT is an asset of the `fw-<branch>-<sha8>` pre-release beside `trx64u.cor`
 
 ## State
 
-Pinned now: MultiCore's SDK 0.6.6 (base 4.3, the release `sdk-0.6.6`, U45 step 2); `sdk.pin` names what each pin since 0.6.0 brought. The rest
+Pinned now: MultiCore's SDK 0.6.7 (base 4.3, the release `sdk-0.6.7`, U45 step 2); `sdk.pin` names what each pin since 0.6.0 brought. The rest
 of this section is the cut to base 4.0.
 
 Base 4.0 (MultiCore T239.3 P2-6, D57, D58; our P2-5, one joint cut, 2026-11-26): built on MultiCore's SDK 0.6.0 (base 4.0, the release
