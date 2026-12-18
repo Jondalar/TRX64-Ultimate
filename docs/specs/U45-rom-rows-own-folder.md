@@ -97,6 +97,9 @@ die ROM-Datei manuell auswählen will, dann muss ich sie mit der Hand den Pfad e
 
 ## 5. History
 
+- **2026-12-18:** Alex accepts MultiCore's T287 ("Joystick in menus", the host's F8 setting, Off by default) that the pin brings into
+  trx64u's menu (0.6.5, `run.cc`): `docs/contracts/trx64u-firmware-handover.md` takes MultiCore's text with "Proposal" struck on both
+  sides (and its T285 lines: `trx64g.cor` left MultiCore's package 2026-12-04).
 - **2026-12-18:** step 2 on SDK 0.6.7 (`sdk.pin`: release `sdk-0.6.7`, MultiCore main 2fa7d7f0, base 4.3; tarball SHA-256 as GitHub's digest
   and the release's SHA256SUMS; API headers as 0.6.6; `libs/shared.toml` unchanged). 0.6.7 has F1's fix (`descrec.py` `check_ops`) and T321
   S11 (a core without the library `mouse` drops USB mouse reports; `app/toml_b.toml` links it, so not trx64u). `pack_cor.sh` with the SDK's
