@@ -95,7 +95,7 @@ bool mon_claim(void) { return true; }
 void monlib_log(const char *) { }
 extern "C" {
 uint32_t plat_ms(void) { return g_ms; }
-void rpc_request(int, const char *text, int len) { g_rpc.push_back(std::string(text, (size_t)len)); }
+void rpc_request(int, char *text, int len) { g_rpc.push_back(std::string(text, (size_t)len)); }
 void rpc_client_gone(int) { }
 }
 static int g_gone;

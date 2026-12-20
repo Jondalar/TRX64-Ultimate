@@ -1,12 +1,19 @@
-// U46 P2, P3: devrpc.cc on the host against fake tables of the base (sys, ops with a recording call), with trxmon's mjson.c and mlib.c as the library
-// has them and fakes of what trxmon_rpc.c gives it (rpc_identity, the answer: rpc_result, rpc_result_end, rpc_error; the emulator run checks those) and
-// of lib_monitor.cc's monlib_log. run.sh writes the corever.h pack_cor.sh would, with the version TEST_CORE_VERSION.
+// U46 P2-P4: devrpc.cc on the host against fake tables of the base (sys, ops with a recording call, fs over a map of files, ctx with core_folder, mem
+// that counts what it holds), with trxmon's mjson.c and mlib.c and the ring library's trx_sha256.c as the app has them, and fakes of what
+// trxmon_rpc.c and lib_monitor.cc give it (rpc_identity, the answer: rpc_result, rpc_result_end, rpc_error; plat_media, monlib_log; the emulator run
+// checks those). run.sh writes the corever.h pack_cor.sh would, with the version TEST_CORE_VERSION.
 #include "libapi.h"
 #include "../../monitor/devrpc.h"
 #include <stdio.h>
 #include <string.h>
+#include <map>
+#include <set>
 #include <string>
 #include <vector>
+
+extern "C" {
+#include "../../ring/trx_sha256.h"
+}
 
 static int g_checks, g_fails;
 #define CHECK(c) do { g_checks++; if (!(c)) { printf("FAIL %s:%d  %s\n", __FILE__, __LINE__, #c); g_fails++; } } while (0)
@@ -107,6 +114,335 @@ static std::string ping_members(void)
     devrpc_ping(&w);
     jw_end_obj(&w);
     return std::string(b.p, (size_t)b.len);
+}
+
+// ---- U46 P4: the base's files, its core folder, its memory, the media (fakes) ----------------------------------------------------------------------
+static std::map<std::string, std::string> g_files;              // path -> bytes
+static std::set<std::string> g_dirs;
+static std::string g_media[2];                                  // plat_media's roles 0 (cartridge) and 1 (drive A)
+static bool g_has_folder = true, g_fail_write, g_fail_rename;
+static uint32_t g_write_calls;
+struct SvcFile { std::string path; };
+static SvcFile *fs_open(const char *path, bool) { return g_files.count(path) ? new SvcFile{ path } : 0; }
+static bool fs_write(SvcFile *f, uint64_t off, const void *buf, uint32_t len)
+{
+    g_write_calls++;
+    if (g_fail_write) {
+        return false;
+    }
+    std::string &d = g_files[f->path];
+    if (off > d.size()) {
+        return false;
+    }
+    d.replace((size_t)off, len, (const char *)buf, len);
+    return true;
+}
+static bool fs_writable(SvcFile *) { return true; }
+static bool fs_sync(SvcFile *) { return true; }
+static void fs_close(SvcFile *f) { delete f; }
+static std::string parent(const std::string &p) { return p.substr(0, p.rfind('/')); }
+static std::string base(const std::string &p) { return p.substr(p.rfind('/') + 1); }
+static int fs_list(const char *dir, SvcFsEntry *out, int max)
+{
+    if (!g_dirs.count(dir)) {
+        return -1;
+    }
+    int n = 0;
+    for (auto &d : g_dirs) {
+        if (parent(d) == dir && n < max) {
+            memset(&out[n], 0, sizeof(out[n]));
+            snprintf(out[n].name, sizeof(out[n].name), "%s", base(d).c_str());
+            out[n++].dir = true;
+        }
+    }
+    for (auto &f : g_files) {
+        if (parent(f.first) == dir && n < max) {
+            memset(&out[n], 0, sizeof(out[n]));
+            snprintf(out[n].name, sizeof(out[n].name), "%s", base(f.first).c_str());
+            out[n++].size = f.second.size();
+        }
+    }
+    return n;
+}
+static int fs_list_long(const char *dir, SvcFsEntryLong *out, int max)
+{
+    std::vector<SvcFsEntry> e((size_t)(max > 0 ? max : 1));
+    int n = fs_list(dir, e.data(), max);
+    for (int i = 0; i < n; i++) {
+        memset(&out[i], 0, sizeof(out[i]));
+        strcpy(out[i].name, e[(size_t)i].name);                 // the fake's names fit both
+        out[i].dir = e[(size_t)i].dir;
+        out[i].size = e[(size_t)i].size;
+    }
+    return n;
+}
+static bool fs_stat(const char *path, uint64_t *size, bool *dir)
+{
+    *dir = g_dirs.count(path) > 0;
+    *size = g_files.count(path) ? g_files[path].size() : 0;
+    return *dir || g_files.count(path);
+}
+static bool fs_save(const char *path, const void *buf, uint32_t len)
+{
+    if (!g_dirs.count(parent(path))) {
+        return false;
+    }
+    g_files[path] = std::string((const char *)buf, len);
+    return true;
+}
+static bool fs_remove(const char *path) { return g_files.erase(path) > 0; }
+static bool fs_mkdir(const char *path) { return g_dirs.count(parent(path)) && g_dirs.insert(path).second; }
+static bool fs_rename(const char *from, const char *to)
+{
+    if (g_fail_rename || !g_files.count(from) || g_files.count(to)) {
+        return false;
+    }
+    g_files[to] = g_files[from];
+    g_files.erase(from);
+    return true;
+}
+static bool ctx_core_folder(const char *sub, char *out, int n)
+{
+    snprintf(out, (size_t)n, "%s", g_has_folder ? (std::string("/Usb0/cores/trx64u/") + sub).c_str() : "");
+    return g_has_folder;
+}
+extern "C" int plat_media(int role, char *buf, int len)
+{
+    snprintf(buf, (size_t)len, "%s", g_media[role].c_str());
+    return (int)g_media[role].size();
+}
+// the memory: what is held, the most held at once, every block's size
+static std::map<void *, uint32_t> g_blocks;
+static uint32_t g_held, g_peak;
+static std::vector<uint32_t> g_allocs;
+static void *mem_malloc(uint32_t n)
+{
+    void *p = malloc(n);
+    g_blocks[p] = n;
+    g_held += n;
+    g_peak = g_held > g_peak ? g_held : g_peak;
+    g_allocs.push_back(n);
+    return p;
+}
+static void mem_free(void *p)
+{
+    g_held -= g_blocks[p];
+    g_blocks.erase(p);
+    free(p);
+}
+static SvcFs s_fs;
+static SvcCtx s_ctx;
+static SvcMem s_mem;
+static void file_tables(bool whole)
+{
+    tables(true, true);
+    memset(&s_fs, 0, sizeof(s_fs));
+    s_fs.size = whole ? sizeof(s_fs) : (uint32_t)offsetof(SvcFs, list_long);       // a base before 3.3 has no list_long
+    s_fs.open = fs_open;
+    s_fs.write = fs_write;
+    s_fs.writable = fs_writable;
+    s_fs.sync = fs_sync;
+    s_fs.close = fs_close;
+    s_fs.list = fs_list;
+    s_fs.list_long = whole ? fs_list_long : 0;
+    s_fs.stat = fs_stat;
+    s_fs.save = fs_save;
+    s_fs.remove = fs_remove;
+    s_fs.mkdir = fs_mkdir;
+    s_fs.rename = fs_rename;
+    memset(&s_ctx, 0, sizeof(s_ctx));
+    s_ctx.size = sizeof(s_ctx);
+    s_ctx.core_folder = ctx_core_folder;
+    s_mem.size = sizeof(s_mem);
+    s_mem.malloc = mem_malloc;
+    s_mem.free = mem_free;
+    s_api.fs = &s_fs;
+    s_api.ctx = &s_ctx;
+    s_api.mem = &s_mem;
+}
+
+static std::string b64(const std::string &d)
+{
+    static const char *a = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    std::string o;
+    for (size_t i = 0; i < d.size(); i += 3) {
+        uint32_t w = (uint8_t)d[i] << 16 | (i + 1 < d.size() ? (uint8_t)d[i + 1] << 8 : 0) | (i + 2 < d.size() ? (uint8_t)d[i + 2] : 0);
+        o += a[w >> 18 & 63];
+        o += a[w >> 12 & 63];
+        o += i + 1 < d.size() ? a[w >> 6 & 63] : '=';
+        o += i + 2 < d.size() ? a[w & 63] : '=';
+    }
+    return o;
+}
+static std::string sha_hex(const std::string &d)
+{
+    TrxSha256 s;
+    uint8_t h[32];
+    trx_sha_init(&s);
+    trx_sha_add(&s, (const uint8_t *)d.data(), (uint32_t)d.size());
+    trx_sha_final(&s, h);
+    char t[65];
+    for (int i = 0; i < 32; i++) {
+        snprintf(t + 2 * i, 3, "%02x", h[i]);
+    }
+    return t;
+}
+static std::string field(const std::string &a, const char *k)    // a string member's value of a flat answer
+{
+    std::string key = std::string("\"") + k + "\":\"";
+    size_t p = a.find(key);
+    return p == std::string::npos ? "" : a.substr(p + key.size(), a.find('"', p + key.size()) - p - key.size());
+}
+static std::string begin(const std::string &name, size_t size, const std::string &sha)
+{
+    return req(devrpc_upload_begin, "upload/begin", "{\"name\":\"" + name + "\",\"size\":" + std::to_string(size) + ",\"sha256\":\"" + sha + "\"}");
+}
+static std::string chunk(const std::string &id, size_t off, const std::string &bytes)
+{
+    return req(devrpc_upload_chunk, "upload/chunk", "{\"id\":\"" + id + "\",\"offset\":" + std::to_string(off) + ",\"data_b64\":\"" + b64(bytes) + "\"}");
+}
+static std::string end_(const std::string &id) { return req(devrpc_upload_end, "upload/end", "{\"id\":\"" + id + "\"}"); }
+// A whole upload of `data` as `name` in chunks of max_chunk: upload/end's answer
+static std::string upload(const std::string &name, const std::string &data)
+{
+    std::string id = field(begin(name, data.size(), sha_hex(data)), "id");
+    for (size_t o = 0; o < data.size(); o += DEVRPC_MAX_CHUNK) {
+        chunk(id, o, data.substr(o, DEVRPC_MAX_CHUNK));
+    }
+    return end_(id);
+}
+static const std::string F = "/Usb0/cores/trx64u/c64re";
+
+// U46 P4, §3.10: upload/begin, chunk, end, abort in the core's folder; the cleanup, the names, the type by content, the refusals, the holder's end, the heap
+static void uploads(void)
+{
+    file_tables(true);
+    g_dirs = { "/Usb0", "/Usb0/cores", "/Usb0/cores/trx64u" };
+    std::string prg = std::string("\x01\x08", 2) + std::string(20000, 'p');
+    std::string sha = sha_hex(prg);
+
+    // begin's refusals: nothing made, no memory held
+    struct { std::string params; const char *answer; } bad[] = {
+        { "{\"size\":5,\"sha256\":\"" + sha + "\"}", "error -32602 upload/begin: name is needed (a file name of at most 255 characters)" },
+        { "{\"name\":\"\",\"size\":5,\"sha256\":\"" + sha + "\"}", "error -32602 upload/begin: name is needed (a file name of at most 255 characters)" },
+        { "{\"name\":\"a.prg\",\"size\":5,\"sha256\":\"" + sha.substr(1) + "\"}", "error -32602 upload/begin: sha256 must be the file's SHA-256 as 64 hex digits" },
+        { "{\"name\":\"a.prg\",\"size\":5,\"sha256\":\"" + sha.substr(1) + "g\"}", "error -32602 upload/begin: sha256 must be the file's SHA-256 as 64 hex digits" },
+        { "{\"name\":\"a.prg\",\"sha256\":\"" + sha + "\"}", "error -32602 upload/begin: size must be the file's length in bytes" },
+        { "{\"name\":\"a.prg\",\"size\":0,\"sha256\":\"" + sha + "\"}", "error -32013 upload/begin: size must be 1 to 8454144 bytes (the largest file the device runs, an EasyFlash 3 CRT)" },
+        { "{\"name\":\"a.prg\",\"size\":8454145,\"sha256\":\"" + sha + "\"}", "error -32013 upload/begin: size must be 1 to 8454144 bytes (the largest file the device runs, an EasyFlash 3 CRT)" },
+        { "{\"name\":\"dir/\",\"size\":5,\"sha256\":\"" + sha + "\"}", "error -32602 upload/begin: name has no file name after its last slash: dir/" },
+    };
+    for (auto &b : bad) {
+        std::string a = req(devrpc_upload_begin, "upload/begin", b.params);
+        CHECK(a == b.answer);
+        if (a != b.answer) {
+            printf("  %s -> %s\n", b.params.c_str(), a.c_str());
+        }
+    }
+    CHECK(!g_dirs.count(F) && g_files.empty() && g_held == 0);
+    g_has_folder = false;
+    CHECK(begin("a.prg", 5, sha) == "error -32013 upload/begin: no core folder: the core was not started from a .cor, so it has no folder on a medium");
+    g_has_folder = true;
+
+    // begin: the folder made, the file opened empty, the answer; one upload at a time
+    g_peak = 0;
+    CHECK(begin("games/Hello World!.prg", prg.size(), sha) == "{\"id\":\"u1\",\"max_chunk\":11904}");
+    CHECK(g_dirs.count(F) && g_files.count(F + "/1-Hello_World_.prg") && g_files[F + "/1-Hello_World_.prg"].empty());
+    CHECK(g_allocs.size() >= 2 && g_allocs[g_allocs.size() - 2] == 16 * sizeof(SvcFsEntryLong) && g_allocs.back() == 232 + sizeof(void *));
+    CHECK(g_peak == 16 * sizeof(SvcFsEntryLong) && g_held == 232 + sizeof(void *));      // the listing is freed before the upload's block is taken
+    CHECK(begin("b.prg", 5, sha) == "error -32013 upload/begin: an upload is open: end or abort u1");
+
+    // chunk's refusals: nothing written
+    g_write_calls = 0;
+    CHECK(chunk("u2", 0, "ab") == "error -32602 upload/chunk: id must be the open upload's, u1");
+    CHECK(chunk("u1", 3, "ab") == "error -32602 upload/chunk: offset must be the bytes received so far (chunks come in order): 0");
+    CHECK(chunk("u1", 0, std::string(DEVRPC_MAX_CHUNK + 1, 'x')) == "error -32602 upload/chunk: a chunk is at most 11904 bytes (ping's limits.max_chunk)");
+    CHECK(req(devrpc_upload_chunk, "upload/chunk", "{\"id\":\"u1\",\"offset\":0,\"data_b64\":\"YW=j\"}") == "error -32602 upload/chunk: data_b64 is no base64 (RFC 4648, padded)");
+    CHECK(req(devrpc_upload_chunk, "upload/chunk", "{\"id\":\"u1\",\"offset\":0,\"data_b64\":\"YWJ\"}") == "error -32602 upload/chunk: data_b64 is no base64 (RFC 4648, padded)");
+    CHECK(req(devrpc_upload_chunk, "upload/chunk", "{\"id\":\"u1\",\"offset\":0,\"data_b64\":\"YW\\/j\"}") == "error -32602 upload/chunk: data_b64 is no base64 (RFC 4648, padded)");
+    CHECK(req(devrpc_upload_chunk, "upload/chunk", "{\"id\":\"u1\",\"offset\":0}") == "error -32602 upload/chunk: data_b64 is needed (the chunk's bytes in base64)");
+    CHECK(g_write_calls == 0);
+    // in order; end before the last byte is refused and the upload stays; then the rest, end
+    CHECK(chunk("u1", 0, prg.substr(0, DEVRPC_MAX_CHUNK)) == "{\"received\":11904}");
+    CHECK(chunk("u1", DEVRPC_MAX_CHUNK, prg.substr(DEVRPC_MAX_CHUNK) + "x") == "error -32602 upload/chunk: the chunk goes past the size upload/begin gave");
+    CHECK(end_("u1") == "error -32602 upload/end: not every byte is there: received 11904 of 20002");
+    CHECK(chunk("u1", DEVRPC_MAX_CHUNK, prg.substr(DEVRPC_MAX_CHUNK)) == "{\"received\":20002}");
+    CHECK(end_("u1") == "{\"path\":\"" + F + "/1-Hello_World_.prg\",\"size\":20002,\"sha256\":\"" + sha + "\"}");
+    CHECK(g_files[F + "/1-Hello_World_.prg"] == prg && g_held == 0);
+    CHECK(end_("u1") == "error -32602 upload/end: no upload is open");
+
+    // the cleanup at the next begin: every file no medium holds goes; a held one (either role, the path's case aside), a folder stay; n counts on past the
+    // highest of the folder's names
+    g_files[F + "/7-held.d64"] = "d";
+    g_files[F + "/3-cart.crt"] = "c";
+    g_files[F + "/notes.txt"] = "t";
+    g_dirs.insert(F + "/sub");
+    g_media[1] = "/USB0/cores/trx64u/c64re/7-held.d64";
+    g_media[0] = F + "/3-cart.crt";
+    CHECK(field(begin("x.prg", 1, sha_hex("x")), "id") == "u8");
+    CHECK(g_files.count(F + "/7-held.d64") && g_files.count(F + "/3-cart.crt") && !g_files.count(F + "/1-Hello_World_.prg") && !g_files.count(F + "/notes.txt")
+          && g_dirs.count(F + "/sub") && g_files.count(F + "/8-x.prg"));
+    CHECK(req(devrpc_upload_abort, "upload/abort", "{\"id\":\"u7\"}") == "error -32602 upload/abort: id must be the open upload's, u8");
+    CHECK(req(devrpc_upload_abort, "upload/abort", "{\"id\":\"u8\"}") == "{\"ok\":true}");
+    CHECK(!g_files.count(F + "/8-x.prg") && g_held == 0);
+    CHECK(req(devrpc_upload_abort, "upload/abort", "{\"id\":\"u8\"}") == "error -32602 upload/abort: no upload is open");
+    g_media[0] = g_media[1] = "";
+
+    // the type by content (§3.3): signatures, then sizes; the extension follows, a PRG and a file of another size keep their names
+    std::string g64 = "GCR-1541" + std::string(100, '\0'), g71 = "GCR-1571" + std::string(100, '\0'), crt = "C64 CARTRIDGE   " + std::string(100, '\0');
+    CHECK(field(upload("track.bin", g64), "path") == F + "/9-track.g64");
+    CHECK(field(upload("side2", g71), "path") == F + "/10-side2.g71");
+    CHECK(field(upload("game.CRT", crt), "path") == F + "/11-game.CRT");
+    CHECK(field(upload("game.prg", crt), "path") == F + "/12-game.crt");
+    struct { size_t size; const char *ext; } sizes[] = { { 174848, "d64" }, { 175531, "d64" }, { 196608, "d64" }, { 197376, "d64" }, { 349696, "d71" },
+                                                         { 351062, "d71" }, { 819200, "d81" }, { 822400, "d81" } };
+    uint32_t n = 13;
+    for (auto &z : sizes) {
+        std::string a = upload("disk.prg", std::string(z.size, 'd'));
+        CHECK(field(a, "path") == F + "/" + std::to_string(n++) + "-disk." + z.ext);
+    }
+    CHECK(field(upload("disk.d64", std::string(174849, 'd')), "path") == F + "/21-disk.d64");                // no disk's size: the name as given
+    CHECK(field(upload("prog", prg), "path") == F + "/22-prog");
+    CHECK(g_files.size() == 1 && g_files.count(F + "/22-prog"));                                              // each begin cleaned the one before
+
+    // names: the last part (either slash), A-Za-z0-9._- else '_', 48 characters with the extension kept
+    CHECK(field(upload("a\\\\b c.prg", "x"), "path") == F + "/23-b_c.prg");
+    CHECK(field(upload(std::string(60, 'n') + ".prg", "x"), "path") == F + "/24-" + std::string(44, 'n') + ".prg");
+    CHECK(field(upload(std::string(60, 'n'), "x"), "path") == F + "/25-" + std::string(48, 'n'));
+
+    // a hash that differs: refused, the file removed, the upload ended
+    std::string id = field(begin("bad.prg", 3, sha_hex("abd")), "id");
+    chunk(id, 0, "abc");
+    CHECK(end_(id) == "error -32013 upload/end: the file's SHA-256 is not the sha256 upload/begin gave, the file is removed: " + sha_hex("abc"));
+    CHECK(!g_files.count(F + "/26-bad.prg") && g_held == 0);
+    // a failed write: refused, the file removed, the upload ended
+    id = field(begin("w.prg", 3, sha_hex("abc")), "id");
+    g_fail_write = true;
+    CHECK(chunk(id, 0, "abc") == "error -32013 upload/chunk: the write failed (the medium may be full): the file is removed and the upload ended, at byte 0");
+    g_fail_write = false;
+    CHECK(!g_files.count(F + "/27-w.prg") && g_held == 0 && chunk(id, 0, "abc") == "error -32602 upload/chunk: no upload is open");
+    // a rename that fails: refused, the file removed
+    g_fail_rename = true;
+    CHECK(upload("r.bin", g64) == "error -32013 upload/end: the file could not take the extension of its content, it is removed: " + F + "/28-r.bin");
+    g_fail_rename = false;
+    CHECK(!g_files.count(F + "/28-r.bin") && g_held == 0);
+    // the holder's end removes an upload it did not end (D9), says so, holds nothing after
+    id = field(begin("gone.prg", 6, sha_hex("abcdef")), "id");
+    chunk(id, 0, "abc");
+    g_log.clear();
+    devrpc_holder_gone();
+    CHECK(!g_files.count(F + "/29-gone.prg") && g_held == 0 && g_log == std::vector<std::string>{ "the RPC holder is gone; its upload 29-gone.prg did not end and is removed" });
+    CHECK(chunk(id, 3, "def") == "error -32602 upload/chunk: no upload is open");
+    // an ended upload stays at the holder's end
+    upload("kept.prg", "k");
+    devrpc_holder_gone();
+    CHECK(g_files.count(F + "/30-kept.prg"));
+    // a base without list_long lists with list (72-byte entries)
+    file_tables(false);
+    g_allocs.clear();
+    CHECK(field(upload("old.prg", "o"), "path") == F + "/31-old.prg" && !g_files.count(F + "/30-kept.prg"));
+    CHECK(g_allocs.size() == 2 && g_allocs[0] == 16 * sizeof(SvcFsEntry));
+    tables(true, true);
 }
 
 // U46 P3, §3.7: stream/start and stream/stop, the base's operations they call and with what, the refusals, the holder's end (D9)
@@ -234,6 +570,7 @@ int main(void)
     CHECK((DEVRPC_MAX_CHUNK + 2) / 3 * 4 + 512 == 16 * 1024);
 
     streams();
+    uploads();
 
     printf("test_devrpc: %d checks, %d failed\n", g_checks, g_fails);
     return g_fails ? 1 : 0;

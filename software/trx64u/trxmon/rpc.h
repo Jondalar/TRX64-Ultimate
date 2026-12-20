@@ -54,8 +54,9 @@ void rpc_result_end(void);
 void rpc_error(int code, const char *msg);
 
 void rpc_init(void);
-/* One text message from client cid */
-void rpc_request(int cid, const char *text, int len);
+/* One text message from client cid; text[len] is a NUL. A method may overwrite the text while it runs (upload/chunk decodes its base64 in place,
+ * ../monitor/devrpc.cc), so the caller hands its own buffer, which it drops afterwards (monsrv.cc: the holder's message buffer). */
+void rpc_request(int cid, char *text, int len);
 /* Stops that came, run-tos that took too long: call often */
 void rpc_poll(void);
 void rpc_client_gone(int cid);

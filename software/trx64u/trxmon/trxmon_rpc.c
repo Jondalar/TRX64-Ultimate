@@ -47,7 +47,7 @@ static struct
 } P;
 
 /* request context */
-static const char *Q;   /* the request text */
+static char *Q;         /* the request text (a device method may overwrite it: rpc_request) */
 static int Qparams;     /* index of params, -1 */
 static char Qid[48];
 static int Qidlen;
@@ -1804,6 +1804,30 @@ static void m_stream_stop(void)
     devrpc_stream_stop(&r);
 }
 
+static void m_upload_begin(void)
+{
+    devrpc_req_t r = dev_req();
+    devrpc_upload_begin(&r);
+}
+
+static void m_upload_chunk(void)
+{
+    devrpc_req_t r = dev_req();
+    devrpc_upload_chunk(&r);
+}
+
+static void m_upload_end(void)
+{
+    devrpc_req_t r = dev_req();
+    devrpc_upload_end(&r);
+}
+
+static void m_upload_abort(void)
+{
+    devrpc_req_t r = dev_req();
+    devrpc_upload_abort(&r);
+}
+
 /* The one list of what is served: dispatch and ping's capabilities both read it */
 static const struct
 {
@@ -1856,6 +1880,10 @@ static const struct
     { "snapshot/undump", m_snap_undump },
     { "stream/start", m_stream_start },
     { "stream/stop", m_stream_stop },
+    { "upload/begin", m_upload_begin },
+    { "upload/chunk", m_upload_chunk },
+    { "upload/end", m_upload_end },
+    { "upload/abort", m_upload_abort },
 };
 
 static void put_method_names(jw_t *w)
@@ -1915,7 +1943,7 @@ void rpc_init(void)
     P.cid = -1;
 }
 
-void rpc_request(int cid, const char *text, int len)
+void rpc_request(int cid, char *text, int len)
 {
     Qcid = cid;
     Qidlen = 0;

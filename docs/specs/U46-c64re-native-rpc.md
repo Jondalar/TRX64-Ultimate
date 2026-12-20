@@ -1,7 +1,7 @@
 # U46 — C64RE drives trx64u over the runtime RPC natively: no REST, no bridge
 
 **Status:** 2026-12-20, agreed with C64RE (its review the same day), Alex's three answers in (D11-D13). Building on branch `u46-c64re-rpc`:
-P1-P3 built (§9); P4-P8 open. Input (§3.2) needs a call of the base that the SDK does not have (§6, B1); nothing is asked of MultiCore before
+P1-P4 built (§9); P5-P8 open. Input (§3.2) needs a call of the base that the SDK does not have (§6, B1); nothing is asked of MultiCore before
 Alex's go.
 **Repo:** TRX64-Ultimate: `software/trx64u/monitor/` (monsrv.cc/.h, lib_monitor.cc, a new devrpc.cc), `software/trx64u/trxmon/` (rpc.h,
 trxmon_rpc.c), `software/trx64u/app/toml_b.toml` (the monitor's heap), `software/trx64u/pack_cor.sh` (the core version), `tests/monsrv`, a new
@@ -174,7 +174,7 @@ the op answered OK, cleared by `stream/stop`); a stop that fails there is writte
 | -32011 | `RPC_TOKEN_REFUSED` | the upgrade's `t=` is not the UI service's token; handshake refusal, id null, close 1008 | new |
 | -32012 | `RPC_TOKEN_NEEDED` | a gated method on a connection that holds no accepted token (the base's gate came on after its upgrade) | replaces `monsrv.cc:206` |
 | -32013 | `RPC_REFUSED` | the device refused the request; the reason in the message (an op's message, "on", a full medium, a hash mismatch) | new |
-| -32014 | `RPC_NO_MEMORY` | no memory for the request | replaces `monsrv.cc:176` |
+| -32014 | `RPC_NO_MEMORY` | no memory for the request | replaces `monsrv.cc:176`; `devrpc.cc` `upload/begin` (the folder's listing, the upload's block; P4) |
 | -32015 | `RPC_NOT_NOW` | the machine or the ring cannot do it now (a run waits for its stop, no debug block, a frame left the ring, ...) | replaces trxmon's 22 uses of -32001 (`trxmon_rpc.c:583` ... `:1699`) |
 
 None of -32010 to -32015 is used in trxmon or in the TRX64 daemon (which uses -32000 to -32003). The daemon uses -32001 for "cannot now"
@@ -208,31 +208,36 @@ stream's frame, 384 x 240 at 60 Hz (`udp_stream.v` `LINES_60`).
 
 | Method | Params | Result | Refusals |
 |---|---|---|---|
-| `upload/begin` | `name`, `size`, `sha256` (64 hex) | `{id, max_chunk}` | an upload open already -32013 ("end or abort u<n>"); `size` 0 or over the maximum -32013 with the maximum; no core folder -32013; no name or a bad hash -32602 |
-| `upload/chunk` | `id`, `offset`, `data_b64` | `{received}` | `offset` not the bytes received so far -32602 (chunks come in order: the hash runs over them); more than `max_chunk` or past `size` -32602; a failed write -32013, the file removed, the upload ended |
-| `upload/end` | `id` | `{path, size, sha256}` | fewer bytes than `size` -32602; the hash not `sha256` -32013, the file removed |
-| `upload/abort` | `id` | `{ok}` | an unknown id -32602 |
+| `upload/begin` | `name`, `size`, `sha256` (64 hex) | `{id, max_chunk}`, `id` "u<n>" | an upload open already -32013 ("an upload is open: end or abort u<n>"); no `name`, a `name` with nothing after its last slash, a `sha256` that is not 64 hex digits, no `size` -32602; `size` 0 or over the maximum -32013 with the maximum; no core folder, a folder that cannot be made or listed, a file that cannot be written -32013; no memory for the listing or the upload -32014 |
+| `upload/chunk` | `id`, `offset`, `data_b64` | `{received}` | an `id` that is not the open upload's -32602; `offset` not the bytes received so far -32602 (chunks come in order: the hash runs over them); no `data_b64`, or one that is no padded base64 (RFC 4648; a JSON escape in it is none) -32602; more than `max_chunk` or past `size` -32602; a failed write -32013, the file removed, the upload ended |
+| `upload/end` | `id` | `{path, size, sha256}` | an `id` that is not the open upload's -32602; fewer bytes than `size` -32602 (the upload stays open); the hash not `sha256` -32013, the file removed; a rename to the content's extension that fails -32013, the file removed |
+| `upload/abort` | `id` | `{ok: true}` | an `id` that is not the open upload's -32602 |
 
 - **Folder (D13).** The core's own folder `c64re` on the medium the `.cor` was started from: `SvcCtx::core_folder("c64re")` builds
-  `<folder of the .cor>/<core name>/c64re` from the core's `.cor` path (MultiCore `coreapp/src/svc_ctx.h:47`, `libsvc.cc:208-218`,
-  `corefolder.cc:70-73`; U45 reads `roms` the same way). No volume is named in our code. With the core on the SD card, as on Alex's board:
-  `/SD/cores/trx64u/c64re`. devrpc.cc makes it (`SvcFs::mkdir`) at the first `upload/begin`. A core not started from a `.cor` has no
+  `<folder of the .cor>/<name of the .cor without .cor>/c64re` from the core's `.cor` path (MultiCore `coreapp/src/svc_ctx.h:47`,
+  `libsvc.cc:208-218`, `corefolder.cc:6-22`, `:70-73`: the `.cor`'s own file name, not the core's name; U45 reads `roms` the same way). No
+  volume is named in our code. With `trx64u.cor` in `cores` of the SD card, as on Alex's board: `/SD/cores/trx64u/c64re`; in the emulator
+  `/Usb0/cores/trx64u/c64re`. devrpc.cc makes it (`SvcFs::mkdir`) at the first `upload/begin`. A core not started from a `.cor` has no
   folder: uploads are refused. The files stay across a power-off. A disk the game writes keeps its writes while it is mounted; once it is
   unmounted, the next `upload/begin` removes it (no `download/*` yet, §8).
-- **Names.** `<n>-<name>`: `n` counts the uploads since the start, `name` is the last part of the given name, at most 48 characters,
-  anything outside `A-Za-z0-9._-` made `_`. At `upload/end` the extension follows the content (§3.3: d64, g64, d71, g71, d81, crt; a PRG
-  keeps its name), so the returned `path` mounts.
+- **Names.** `<n>-<name>`: `n` is one more than the highest of the uploads since the start and the `<n>-` names the cleanup left in the
+  folder (so a held file's name is never given again after a restart); `name` is the last part of the given name (after its last `/` or
+  `\`), every character outside `A-Za-z0-9._-` made `_`, at most 48 characters (a longer one loses the end of its stem and keeps an
+  extension of up to 4 characters). At `upload/end` the extension follows the content (§3.3: d64, g64, d71, g71, d81, crt; the same
+  extension in other case is kept; a PRG and any other file keep their name; the file is renamed, so the returned `path` mounts).
 - **Maximum.** 8,454,144 bytes (8 MiB + 64 KiB): the largest file the device runs is an EasyFlash 3 CRT, 8 MiB of image (MultiCore
   `coreapp/cores/c64_cart.cc:19-20`, `:538-544`) plus its CHIP headers (16 bytes per packet). Other cartridges have a 4 MiB window; disks are below
   1 MB. The space on the medium is not known to a library (`SvcFs` has no call for it, `svctab.h:79-97`) and is never reported as free: a write
   that fails refuses the upload and removes its file.
 - **max_chunk** 11,904 bytes: its base64 is 15,872 characters, which leaves 512 bytes of the 16 KB message buffer (`monsrv.cc:28`) for the
-  envelope. No new buffer: devrpc.cc decodes the base64 in place in the holder's message buffer (decoded bytes never overtake the text) and
-  writes them with `SvcFs::write`; monsrv drops the message after the dispatch (`monsrv.cc:335-336`).
+  envelope. No new buffer: devrpc.cc decodes the base64 in place in the holder's message buffer (decoded bytes never overtake the text;
+  `rpc_request` takes the buffer as writable since P4) and writes them with `SvcFs::write`; monsrv drops the message after the dispatch.
 - **Hash.** SHA-256 over the chunks as they come, with the ring library's `trx_sha256.c` (`ring/trx_sha256.h:21-23`), linked once into
   the app (`app/toml_b.toml:142-143`).
-- **Cleanup.** `upload/begin` first removes every file of the folder that no medium holds (`plat_media` roles 0 and 1). `upload/abort`, a
-  failed write, a hash mismatch and the holder's end (D9) remove the open upload's file.
+- **Cleanup.** `upload/begin` first removes every file of the folder that no medium holds (`plat_media` roles 0 and 1, the paths compared
+  without regard to case); folders stay. It lists 16 entries at a time (`SvcFs::list_long`, whole names, base 3.3; else `SvcFs::list`)
+  until a pass removes nothing. `upload/abort`, a failed write, a hash mismatch, a failed rename and the holder's end (D9) remove the open
+  upload's file.
 
 ## 4. Parts
 
@@ -250,7 +255,9 @@ golden (`base/ops_trx64u.txt`) does not change in any part (D10). Heap figures a
   row and `not_offered` keeps its REST rows: each of P3-P7 cuts the rows of the methods it serves.
 - **P3 — streams** (§3.7), stopped at the holder's end. The answer goes through trxmon_rpc.c's `rpc_result` / `rpc_result_end` /
   `rpc_error` (rpc.h), the request as `devrpc_req_t` (text, tokens, params); every later device method follows it. No heap.
-- **P4 — uploads** (§3.10). The open upload's state is 324 bytes of heap: heap_peak 50,600.
+- **P4 — uploads** (§3.10). The open upload's state (`devrpc.cc` `Upload`) is 236 bytes of heap on the board (232 and a 4-byte pointer;
+  asserted): heap_peak 50,512 (40,036 + 236 + the gate's 10,240). upload/begin's listing of the folder (16 x 264 = 4,224) is freed before the
+  upload's block is taken.
 - **P5 — media and programs** (§3.3). The hash of `media/mount` reads in 4 KB pieces (44,456 at most; below P4's peak).
 - **P6 — drives and machine** (§3.4, §3.5).
 - **P7 — input** (§3.2), when an SDK with B1 is pinned (`sdk.pin`, `fetch_sdk.sh --release`, as U45 D7). Release at the holder's end and after a
@@ -383,3 +390,28 @@ Found on the way (no code changed here):
   3,971 datagrams of 770 bytes in 3 s, the sequence without a gap, none after the stop; both started, then the holder's connection closed:
   none 1 to 3 s after (D9). P1's handshake, P2's ping, U45 and K11 checks pass. Not run: the board (P8's board test), NTSC (60 frames of
   240 lines).
+- **2026-12-20: P4 built** (uploads). `devrpc.cc`: `upload/begin`, `upload/chunk`, `upload/end`, `upload/abort` as §3.10 now says, into
+  `SvcCtx::core_folder("c64re")` (made at the first upload; no volume in our code), cleaned at each `upload/begin` (every file no medium holds;
+  folders stay), the base64 decoded in place (`rpc_request` and `devrpc_req_t` take the text as writable), SHA-256 with the ring library's
+  `trx_sha256.c`, the extension by content at `upload/end` (a rename), the open upload removed at the holder's end (D9). trxmon_rpc.c: the four
+  rows in `methods[]`; `not_offered` had no `upload/` row. Heap: the open upload 236 bytes on the board (asserted as 232 and a pointer),
+  heap_peak 50,512 (`app/toml_b.toml`); the folder's listing (16 x 264 = 4,224) only inside `upload/begin`, freed first. Differences from
+  the draft (§3.10 fixed): the folder is named after the `.cor`'s file, not the core (`corefolder.cc`); the state is 236 bytes, not 324;
+  `id` is "u<n>"; `n` counts on past the `<n>-` names left in the folder; a long name keeps its extension; a `name` with nothing after its
+  last slash, a missing `size` or `data_b64` and bad base64 are -32602; a failed rename is -32013; no memory -32014. Checks: `tests/devrpc`
+  107 (P3's 42, then begin's 8 refusals before anything is made and no folder; the folder made, the file, the answer, the listing freed
+  before the upload's block; a second begin; chunk's refusals with no write: another id, the offset, max_chunk + 1, bad base64 three ways,
+  no data; end before the last byte, the rest, end, the bytes; the cleanup keeping held files (either role, other case) and a folder,
+  `n` past the folder's names; abort; every type by content (g64, g71, crt, the 8 disk sizes) and a size that is none; names (either slash,
+  48 characters with and without an extension); a hash mismatch, a failed write and a failed rename each removing the file; the holder's
+  end removing an open upload and keeping an ended one; a base without `list_long`); negative controls, not committed, each failed: no
+  cleanup (3), held files not kept (33), no offset check (41), no max_chunk check (46), no past-size check (5), the holder's end keeping the
+  partial file (1), no type by content (13), the hash not checked (2), a failed write keeping its file (1), `n` ignoring the folder (33), a
+  long name losing its extension (1). `ci/lint.sh core:trx64u` green; `pack_cor.sh --emu`: 433 lines, none missing either way;
+  `emu_ops.py`'s upload check: a PRG (13,002 bytes, 2 chunks) to `/Usb0/cores/trx64u/c64re/1-hello.prg` and a D64 named disk.bin (174,848
+  bytes, 15 chunks) to `.../2-disk.d64`, both byte for byte on the host after ue2emu's `usb-sync`, the PRG removed by the D64's begin; a
+  second begin -32013, a chunk out of order and one of 11,905 bytes -32602, size 0 and 8,454,145 -32013, a wrong hash -32013 with its file
+  removed; drive A holding the D64 (mounted through REST), the later begins kept it; an upload left open at the holder's close removed (D9);
+  P3's streams, P1's handshake, P2's ping, U45 and K11 pass. Not run: the board's SD card, an EasyFlash CRT of 8 MiB (P5 with the board
+  test), a full medium. Open for P5: whether `plat_media` role 0 names a `.crt` that `crt.run` started from the folder (else the next
+  `upload/begin` removes it while it runs).

@@ -38,7 +38,9 @@ The run, in a work directory made for it (--work: a new or empty directory, else
    with a wrong t= with -32011, both close 1008 and hold nothing; with t= and client=emu the ping answers, and a second connection
    meanwhile is refused with -32001 naming "emu", close 1013); checks the streams (U46 P3, u46_streams: stream/start of the picture and of the
    sound to the address the guest sees this script come from, which ue2emu's user-mode network hands to a UDP port of 127.0.0.1 here; the
-   datagrams as ue2emu's stream generators send them (its spec S24 §3), stream/stop ends them, the holder's end ends what it started); runs the ROM row checks (U45 step 2, u45_checks: the six file rows set by path through REST, a wrong file refused, "" back to the built-in
+   datagrams as ue2emu's stream generators send them (its spec S24 §3), stream/stop ends them, the holder's end ends what it started); checks the
+   uploads (U46 P4, u46_uploads: a PRG and a D64 in the core's folder on the stick, read on the host after ue2emu's usb-sync; the cleanup, the
+   refusals, the holder's end); runs the ROM row checks (U45 step 2, u45_checks: the six file rows set by path through REST, a wrong file refused, "" back to the built-in
    ROM, a bare name read in the core's own roms folder, F3 is the row's operation) and the JiffyDOS checks (U42, k11_checks: test ROMs
    made from the emulator's own on the stick's k11/ and in the roms folder, the ROM set across menu Resets, the C64 reading the KERNAL
    and the drive's ROM back); a failure is exit 2; ends ue2emu (control `quit`, then its process group) and prints the lines of its log
@@ -47,7 +49,7 @@ The run, in a work directory made for it (--work: a new or empty directory, else
  - It writes the list to --out (else stdout). --check compares the list with the golden as sets of lines (blank and # lines of the
    golden left out, as descrec.py's load_ops does).
 Everything but the list goes to stderr. Exit 0: done (and the list equals the golden); 1: the list differs from the golden; 2: no
-list, no ping answer, a handshake, stream, ROM row or JiffyDOS check failed (the reason, and the end of ue2emu's log).
+list, no ping answer, a handshake, stream, upload, ROM row or JiffyDOS check failed (the reason, and the end of ue2emu's log).
 Defaults: --ue2emu $UE2EMU, else ~/Development/u64-emulator/target/release/ue2emu; --roms $UE2EMU_ROMS, else
 ~/Development/u64-emulator/firmware/1541ultimate/roms; --timeout 300, the seconds from ue2emu's start to the ping's answer (ue2emu
 gets --max-seconds of that plus 60, so it ends by itself when this script cannot end it).
@@ -874,6 +876,103 @@ def u46_streams(port, token, host, deadline):
         la.close()
 
 
+# ---- U46 P4: uploads into the core's own folder (§3.10, D13) --------------------------------------------------------------------------------------------
+def u46_uploads(port, token, deadline, rest, ctl, stick, cid):
+    """A PRG and a D64 uploaded over TCP 4312 land in the core's own folder on the stick (/Usb0/cores/<id>/c64re, the .cor's medium), byte for byte on
+    the host after ue2emu's usb-sync; the PRG keeps its name, the D64 named disk.bin gets the extension of its content; the next upload/begin removed
+    the PRG (no medium holds it) and keeps the D64 while drive A holds it (mounted through REST); a second upload/begin, a chunk out of order, one over
+    max_chunk, size 0 and one over the maximum are refused with their codes; a hash that differs is refused and its file removed; an upload the
+    holder leaves open is removed at its end (D9)."""
+    folder, host = "/Usb0/cores/%s/c64re" % cid, os.path.join(stick, "cores", cid, "c64re")
+    b = Bench(rest, ctl, "u46")
+
+    def answer(sock, f, method, params):
+        return json.loads(ws_call(sock, f, method, params=params))
+
+    def result(sock, f, method, params):
+        a = answer(sock, f, method, params)
+        if "result" not in a:
+            raise Failed("u46: %s %s: %s" % (method, json.dumps({k: (v if k != "data_b64" else "...") for k, v in params.items()}), json.dumps(a)))
+        return a["result"]
+
+    def refused(sock, f, method, params, code, words):
+        a = answer(sock, f, method, params)
+        e = a.get("error", {})
+        if e.get("code") != code or words not in e.get("message", ""):
+            raise Failed("u46: %s: want %d (%s), got %s" % (method, code, words, json.dumps(a)))
+        return e["message"]
+
+    def chunks(sock, f, uid, data, start=0):
+        for o in range(start, len(data), 11904):
+            r = result(sock, f, "upload/chunk", {"id": uid, "offset": o, "data_b64": base64.b64encode(data[o:o + 11904]).decode()})
+            if r != {"received": min(o + 11904, len(data))}:
+                raise Failed("u46: upload/chunk at %d: %s" % (o, r))
+
+    def begin(sock, f, name, data, sha=None):
+        r = result(sock, f, "upload/begin", {"name": name, "size": len(data), "sha256": sha or hashlib.sha256(data).hexdigest()})
+        if set(r) != {"id", "max_chunk"} or r["max_chunk"] != 11904:
+            raise Failed("u46: upload/begin %s: %s" % (name, r))
+        return r["id"]
+
+    def on_stick():
+        ctl.cmd("usb-sync")
+        return sorted(os.listdir(host)) if os.path.isdir(host) else []
+
+    prg = b"\x01\x08" + bytes((i * 7) & 0xFF for i in range(13000))
+    d64 = bytes((i // 256 + i) & 0xFF for i in range(174848))
+    sock, f = holder(port, token, deadline)
+    try:
+        methods = json.loads(ws_call(sock, f, "ping"))["result"]["capabilities"]["methods"]
+        missing = [m for m in ("upload/begin", "upload/chunk", "upload/end", "upload/abort") if m not in methods]
+        if missing:
+            raise Failed("u46: ping's methods lack %s" % missing)
+        uid = begin(sock, f, "hello.prg", prg)
+        refused(sock, f, "upload/begin", {"name": "x.prg", "size": 1, "sha256": "0" * 64}, -32013, "end or abort " + uid)
+        refused(sock, f, "upload/chunk", {"id": uid, "offset": 5, "data_b64": "AAAA"}, -32602, "chunks come in order")
+        refused(sock, f, "upload/chunk", {"id": uid, "offset": 0, "data_b64": base64.b64encode(b"\0" * 11905).decode()}, -32602, "at most 11904")
+        chunks(sock, f, uid, prg)
+        r = result(sock, f, "upload/end", {"id": uid})
+        if r != {"path": "%s/%s-hello.prg" % (folder, uid[1:]), "size": len(prg), "sha256": hashlib.sha256(prg).hexdigest()}:
+            raise Failed("u46: upload/end of the PRG: %s" % r)
+        name = os.path.basename(r["path"])
+        have = on_stick()
+        if have != [name] or open(os.path.join(host, name), "rb").read() != prg:
+            raise Failed("u46: the stick's %s after the PRG: %s" % (folder, have))
+        say("u46: uploads: the PRG (%d bytes, 2 chunks) -> %s, on the stick byte for byte; a second begin, a chunk out of order and one over max_chunk "
+            "refused" % (len(prg), r["path"]))
+        uid = begin(sock, f, "disk.bin", d64)
+        chunks(sock, f, uid, d64)
+        r = result(sock, f, "upload/end", {"id": uid})
+        if r != {"path": "%s/%s-disk.d64" % (folder, uid[1:]), "size": len(d64), "sha256": hashlib.sha256(d64).hexdigest()}:
+            raise Failed("u46: upload/end of the D64: %s" % r)
+        dname = os.path.basename(r["path"])
+        have = on_stick()
+        if have != [dname] or open(os.path.join(host, dname), "rb").read() != d64:
+            raise Failed("u46: the stick's %s after the D64 (the PRG removed by its begin): %s" % (folder, have))
+        say("u46: uploads: the D64 as disk.bin (%d bytes, %d chunks) -> %s, on the stick byte for byte; the PRG removed by its begin"
+            % (len(d64), (len(d64) + 11903) // 11904, r["path"]))
+        b.op("drive.mount", slot="iec:drive_a", path=r["path"], mode="ro")
+        if b.state("drive.drive_a.path") != r["path"]:
+            raise Failed("u46: drive A does not hold %s: %r" % (r["path"], b.state("drive.drive_a.path")))
+        for size in (0, 8454145):
+            refused(sock, f, "upload/begin", {"name": "x.prg", "size": size, "sha256": "0" * 64}, -32013, "1 to 8454144 bytes")
+        uid = begin(sock, f, "bad.prg", b"abc", hashlib.sha256(b"abd").hexdigest())
+        chunks(sock, f, uid, b"abc")
+        refused(sock, f, "upload/end", {"id": uid}, -32013, "the file is removed")
+        uid = begin(sock, f, "gone.prg", prg)
+        chunks(sock, f, uid, prg[:11904])
+    finally:
+        ws_close(sock)
+    sock, f = holder(port, token, deadline)                           # in once the one before is dropped
+    ws_close(sock)
+    have = on_stick()
+    if have != [dname]:
+        raise Failed("u46: the stick's %s at the end: %s (want the mounted %s only)" % (folder, have, dname))
+    b.op("drive.eject", slot="iec:drive_a")
+    say("u46: uploads: drive A holding the D64, the next begins kept it; size 0 and 8454145 refused (-32013); a wrong hash refused, its file "
+        "removed; an upload left open removed at the holder's end (D9): the stick holds %s only" % dname)
+
+
 # ---- U42: JiffyDOS, the ROM set (docs/specs/U42-jiffydos.md S1-S4; Kawari's K11 test, the names kept) ----------------------------------------------
 # No JiffyDOS file may be in CI, so the test makes its ROMs from the emulator's own: the KERNAL 901227-03 and the 1541-II ROM with a marker in filler
 # bytes (28 bytes $AA from $E4B7 in the KERNAL, 108 from $FF79 in the 1541-II ROM: never run), and the KERNAL with its reset vector zeroed (refused).
@@ -1228,6 +1327,8 @@ def run(args, work, state):
     say("u46: handshake checks done, %.1f s after ue2emu's start" % (time.time() - t0))
     u46_streams(mon_port, rest.token, host, deadline)
     say("u46: stream checks done, %.1f s after ue2emu's start" % (time.time() - t0))
+    u46_uploads(mon_port, rest.token, deadline, rest, ctl, stick, cid)
+    say("u46: upload checks done, %.1f s after ue2emu's start" % (time.time() - t0))
     u45_checks(rest, ctl, (stock_k, stock_d, stock_b, stock_c))
     say("u45: ROM row checks done, %.1f s after ue2emu's start" % (time.time() - t0))
     k11_checks(rest, ctl, stock_k, stock_d)

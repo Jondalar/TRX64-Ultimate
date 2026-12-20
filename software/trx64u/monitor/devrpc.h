@@ -18,9 +18,10 @@ extern "C" {
 void devrpc_ping(jw_t *w);
 
 // A request as trxmon_rpc.c read it: its text, its tokens (json_parse) and the index of its "params" (-1: none). A method answers through rpc.h's
-// rpc_result / rpc_result_end or rpc_error.
+// rpc_result / rpc_result_end or rpc_error. The text is the holder's message buffer, which a method may overwrite (rpc_request): upload/chunk decodes
+// its data_b64 in place.
 typedef struct {
-    const char *q;
+    char *q;
     const jtok_t *t;
     int params;
 } devrpc_req_t;
@@ -29,6 +30,16 @@ typedef struct {
 // stream/stop {kind} runs stream.stop(id). The FPGA sends the UDP packets itself; the holder's end stops what stream/start started (D9).
 void devrpc_stream_start(const devrpc_req_t *r);
 void devrpc_stream_stop(const devrpc_req_t *r);
+
+// U46 §3.10: a file into the core's own folder c64re on the medium the .cor was started from (SvcCtx::core_folder, D13), one at a time:
+// upload/begin {name, size, sha256} cleans the folder (every file no medium holds goes) and opens <n>-<name>, answering {id "u<n>", max_chunk};
+// upload/chunk {id, offset, data_b64} in order, at most DEVRPC_MAX_CHUNK bytes, answering {received}; upload/end {id} checks the bytes and the
+// SHA-256, gives a disk or a cartridge the extension of its content and answers {path, size, sha256}; upload/abort {id} removes the file. The
+// holder's end removes an upload it did not end (D9).
+void devrpc_upload_begin(const devrpc_req_t *r);
+void devrpc_upload_chunk(const devrpc_req_t *r);
+void devrpc_upload_end(const devrpc_req_t *r);
+void devrpc_upload_abort(const devrpc_req_t *r);
 
 // The holder's end (U46 D9; monsrv.cc drop_client, every time the one connection goes): what the holder started on the device is let go here
 void devrpc_holder_gone(void);
