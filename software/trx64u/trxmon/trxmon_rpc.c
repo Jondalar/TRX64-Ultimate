@@ -285,6 +285,8 @@ void rpc_where(jw_t *w, int cycles)
     jw_ku64(w, "pc", cur_pc());
 }
 
+uint64_t rpc_cycles(void) { return mach_cycles(); }
+
 /* ---- params ------------------------------------------------------------ */
 
 static int param(const char *key) { return json_get(Q, s_tok, Qparams, key); }
@@ -1895,6 +1897,42 @@ static void m_power(void)
     devrpc_power(&r);
 }
 
+static void m_type(void)
+{
+    devrpc_req_t r = dev_req();
+    devrpc_type(&r);
+}
+
+static void m_key_down(void)
+{
+    devrpc_req_t r = dev_req();
+    devrpc_key_down(&r);
+}
+
+static void m_key_up(void)
+{
+    devrpc_req_t r = dev_req();
+    devrpc_key_up(&r);
+}
+
+static void m_release_keys(void)
+{
+    devrpc_req_t r = dev_req();
+    devrpc_release_keys(&r);
+}
+
+static void m_joystick_set(void)
+{
+    devrpc_req_t r = dev_req();
+    devrpc_joystick_set(&r);
+}
+
+static void m_joystick_clear(void)
+{
+    devrpc_req_t r = dev_req();
+    devrpc_joystick_clear(&r);
+}
+
 /* The one list of what is served: dispatch and ping's capabilities both read it */
 static const struct
 {
@@ -1960,6 +1998,12 @@ static const struct
     { "session/drive_reset", m_drive_reset },
     { "session/reset", m_reset },
     { "session/power", m_power },
+    { "session/type", m_type },
+    { "session/key_down", m_key_down },
+    { "session/key_up", m_key_up },
+    { "session/release_keys", m_release_keys },
+    { "session/joystick_set", m_joystick_set },
+    { "session/joystick_clear", m_joystick_clear },
 };
 
 static void put_method_names(jw_t *w)
@@ -1978,20 +2022,10 @@ static void not_offered(const char *m)
                                            "runtime/promote_branch", "runtime/snapshot_tree", "vic/", "recorder/", "vsf/",
                                            "session/model", "audio/", "batch/", "session/set_pacing",
                                            "session/turbo", "runtime/find_cheat", "runtime/component_diff", 0 };
-    static const char *const rest[] = { "session/type",
-                                        "session/key_down", "session/key_up", "session/release_keys", "session/joystick_",
-                                        "session/pot_", "session/screenshot", "session/frame_indices", "device/",
-                                        "runtime/swap_disk_and_continue", "runtime/render_screen", 0 };
     static const char *const t20[] = { "checkpoint/", "transport/", "runtime/diff_checkpoints", "runtime/mark", 0 };
     for (int i = 0; sandbox[i]; i++) {
         if (prefix(m, sandbox[i])) {
             send_error(-32601, m, ": not on C64 Ultimate hardware; use a local TRX64 sandbox");
-            return;
-        }
-    }
-    for (int i = 0; rest[i]; i++) {
-        if (prefix(m, rest[i])) {
-            send_error(-32601, m, ": media, machine and input are the Ultimate's REST API (/v1/...), not trxmon");
             return;
         }
     }

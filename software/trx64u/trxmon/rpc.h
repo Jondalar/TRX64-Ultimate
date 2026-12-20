@@ -48,6 +48,8 @@ void rpc_identity(jw_t *w);
 /* Where the machine stands, as members of the object w is in: "c64Cycles" (when `cycles`), "paused" and "pc", read when called (U46 §3: the results of
  * the media, program, drive and machine methods of ../monitor/devrpc.cc, read after their operation returned) */
 void rpc_where(jw_t *w, int cycles);
+/* The machine's cycles now, as "c64Cycles" counts them (session/type's answer, ../monitor/devrpc.cc) */
+uint64_t rpc_cycles(void);
 
 /* The answer to the request being dispatched, for a method outside trxmon_rpc.c (../monitor/devrpc.cc, U46 D10): rpc_result() begins it and gives the
  * writer its result's value goes into, rpc_result_end() sends it; rpc_error() answers an error instead. A request without an id (a notification) gets

@@ -43,7 +43,9 @@ The run, in a work directory made for it (--work: a new or empty directory, else
    refusals, the holder's end); checks the media and programs (U46 P5, u46_media: test media made here, uploaded over TCP 4312: runtime/run_prg and
    session/load_prg proved by the C64's memory read over the RPC, a D64 on drive 8 proved by LOAD"$",8 and LIST typed, a cartridge run and taken out,
    its file kept by the upload cleanup while it runs); checks the drive and the machine (U46 P6, u46_machine: session/reset soft and cold to READY.,
-   drive 8's status, its power off and on proved by LOAD"$",8, the bare press, drive_reset, session/power off answered and then logged); runs the ROM
+   drive 8's status, its power off and on proved by LOAD"$",8, the bare press, drive_reset, session/power off answered and then logged); checks the
+   keys and joysticks (U46 P7, u46_input: session/type of PRINT 6*7 to 42 on the screen and of 138 characters into screen RAM, the joystick lines
+   and keys read back from CIA 1 by a program, a RESTORE tap's NMI, session/reset and the holder's end letting go); runs the ROM
    row checks (U45 step 2, u45_checks: the six file rows set by path through REST, a wrong file refused, "" back to the built-in
    ROM, a bare name read in the core's own roms folder, F3 is the row's operation) and the JiffyDOS checks (U42, k11_checks: test ROMs
    made from the emulator's own on the stick's k11/ and in the roms folder, the ROM set across menu Resets, the C64 reading the KERNAL
@@ -53,7 +55,7 @@ The run, in a work directory made for it (--work: a new or empty directory, else
  - It writes the list to --out (else stdout). --check compares the list with the golden as sets of lines (blank and # lines of the
    golden left out, as descrec.py's load_ops does).
 Everything but the list goes to stderr. Exit 0: done (and the list equals the golden); 1: the list differs from the golden; 2: no
-list, no ping answer, a handshake, stream, upload, media, drive, machine, ROM row or JiffyDOS check failed (the reason, and the end of ue2emu's log).
+list, no ping answer, a handshake, stream, upload, media, drive, machine, input, ROM row or JiffyDOS check failed (the reason, and the end of ue2emu's log).
 Defaults: --ue2emu $UE2EMU, else ~/Development/u64-emulator/target/release/ue2emu; --roms $UE2EMU_ROMS, else
 ~/Development/u64-emulator/firmware/1541ultimate/roms; --timeout 300, the seconds from ue2emu's start to the ping's answer (ue2emu
 gets --max-seconds of that plus 60, so it ends by itself when this script cannot end it).
@@ -1309,6 +1311,143 @@ def u46_machine(port, token, deadline, rest, ctl, log):
     finally:
         x.close()
 
+# ---- U46 P7: the C64's keys and joysticks (§3.2) ---------------------------------------------------------------------------------------------------
+# The 64 screen codes $00-$3F as the KERNAL's editor prints them for these characters, each typed with its key (and the left SHIFT for a shifted one):
+# "@" $00, "A"-"Z" $01-$1A, "[" $1B, the pound sign $1C, "]" $1D, "^" (UP_ARROW) $1E, "_" (LARROW) $1F, the space $20, "!"-"?" $21-$3F.
+U46_SET = "@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\u00a3]^_ !\"#$%&'()*+,-./0123456789:;<=>?"
+U46_IN = 0x0340
+
+
+def u46_inprg():
+    """At $C000: $0342 = 0 and the NMI vector ($0318) on $C023 (INC $0342, RTI: each RESTORE counts); then for ever $DC00 = $7F (the keyboard's column 7
+    driven, as the KERNAL's scan leaves it), $DC00 to $0340 (port 2's lines in bits 0-4) and $DC01 to $0341 (column 7's keys and port 1's lines)."""
+    c = [0xA9, 0x00, 0x8D, 0x42, 0x03,                                  # LDA #0, STA $0342
+         0xA9, 0x23, 0x8D, 0x18, 0x03, 0xA9, 0xC0, 0x8D, 0x19, 0x03,    # the NMI vector: $C023
+         0xA9, 0x7F, 0x8D, 0x00, 0xDC,                                  # $C00F: LDA #$7F, STA $DC00
+         0xAD, 0x00, 0xDC, 0x8D, 0x40, 0x03,                            # LDA $DC00, STA $0340
+         0xAD, 0x01, 0xDC, 0x8D, 0x41, 0x03,                            # LDA $DC01, STA $0341
+         0x4C, 0x0F, 0xC0,                                              # JMP $C00F
+         0xEE, 0x42, 0x03, 0x40]                                        # $C023: INC $0342, RTI
+    assert len(c) == 0x27 and c[0x0F] == 0xA9 and c[0x23] == 0xEE
+    return b"\x00\xc0" + bytes(c)
+
+
+def u46_ready(ctl, what):
+    for _ in range(100):
+        ctl.cmd("wait 200")
+        if ready_last(ctl.c64_screen()):
+            return
+    raise Failed("u46: no READY. %s:\n%s" % (what, "\n".join("  |" + l for l in ctl.c64_screen() if l.strip())))
+
+
+def u46_input(port, token, deadline, ctl):
+    """§3.2 against the core in ue2emu, on the base's sources (MATRIX_KEYB and the joystick lines ue2emu feeds the C64 from). session/type with its
+    defaults types ?CHR$(147) and PRINT 6*7 and RETURN: 42 on the screen, READY.; 64 characters twice and ten digits (138 taps: more than the base's
+    queue of 127, the rest handed on by the poll) land in screen RAM as the editor's codes $00-$3F. A program copies CIA 1's ports: joystick_set and
+    joystick_clear on port 2 ($DC00 bits 0-4) and port 1 ($DC01), key_down and key_up of SPACE and Q ($DC01 with column 7 driven), release_keys, a
+    RESTORE tap (its NMI counted); session/reset and the holder's end let go of what was held. The refusals with their codes."""
+    x = Rpc(port, token, deadline, ctl, "u46")
+    try:
+        methods = x.ok("ping")["capabilities"]["methods"]
+        mine = ("session/type", "session/key_down", "session/key_up", "session/release_keys", "session/joystick_set", "session/joystick_clear")
+        missing = [m for m in mine if m not in methods]
+        if missing:
+            raise Failed("u46: ping's methods lack %s" % missing)
+        x.refused("session/screenshot", {}, -32601, "method not found: session/screenshot")
+        x.refused("session/type", {"text": "A{"}, -32602, "character 2 (U+007B '{') has no key of the C64; nothing was typed")
+        x.refused("session/type", {"text": "A", "hold_cycles": 10 ** 7}, -32602, "hold_cycles: at most")
+        x.refused("session/key_down", {"key": "FOO"}, -32602, 'no key "FOO"')
+        x.refused("session/key_down", {"key": "A", "at_cycle": 1}, -32602, "at_cycle is not taken")
+        x.refused("session/joystick_set", {"port": 3, "fire": True}, -32602, "port must be 1 or 2")
+
+        r = x.ok("session/type", {"text": "?CHR$(147)\n"})
+        if r.get("queued") != 11 or not isinstance(r.get("c64Cycles"), int):
+            raise Failed("u46: session/type: %s" % json.dumps(r))
+        r = x.ok("session/type", {"text": "PRINT 6*7\n"})
+        for _ in range(150):
+            ctl.cmd("wait 200")
+            screen = [l.strip() for l in ctl.c64_screen() if l.strip()]
+            if screen[-3:] == ["PRINT 6*7", "42", "READY."]:
+                break
+        else:
+            raise Failed("u46: session/type ?CHR$(147), PRINT 6*7: the screen:\n%s" % "\n".join("  |" + l for l in ctl.c64_screen() if l.strip()))
+        say("u46: session/type (hold and gap 80,000 cycles) ?CHR$(147) and PRINT 6*7: the screen %s (%s)" % (" / ".join(screen), json.dumps(r)))
+
+        x.ok("session/type", {"text": "?CHR$(147)\n"})
+        u46_ready(ctl, "after ?CHR$(147)")
+        pnt = x.mem(0xD1, 3)                                    # the editor's line ($D1/$D2) and column ($D3): where the next character goes
+        at = pnt[0] + 256 * pnt[1] + pnt[2]
+        if not 0x0400 <= at < 0x0400 + 1000 - 138:
+            raise Failed("u46: the cursor's place after ?CHR$(147) is $%04X ($D1-$D3 %s)" % (at, pnt.hex()))
+        text = U46_SET * 2 + "0123456789"
+        r = x.ok("session/type", {"text": text, "hold_cycles": 39000, "gap_cycles": 19000})
+        if r.get("queued") != 138:
+            raise Failed("u46: session/type of 138 characters: %s" % json.dumps(r))
+        x.wait_mem(at, bytes(range(64)) * 2 + bytes(range(0x30, 0x3A)), "138 characters typed (2 and 1 ticks)", seconds=60)
+        x.ok("session/type", {"text": "\n"})
+        u46_ready(ctl, "after the 138 characters")
+        say("u46: session/type of 138 characters (the 64 of the screen codes $00-$3F twice, 0-9; 2 + 1 ticks each): screen RAM from $%04X (the cursor) "
+            "holds them" % at)
+
+        prg = x.upload("input.prg", u46_inprg())
+        x.ok("runtime/run_prg", {"prg_path": prg})
+        x.wait_mem(U46_IN, b"\x7f\xff\x00", "the CIA 1 copy with nothing held")
+        for params, want, what in (({"port": 2, "fire": True}, b"\x6f\xff", "port 2 fire"),
+                                   ({"port": 2, "up": True, "left": True}, b"\x7a\xff", "port 2 up and left"),
+                                   ({"port": 1, "down": True, "right": True}, b"\x7a\xf5", "port 1 down and right, port 2 as it was")):
+            if x.ok("session/joystick_set", params) != {"ok": True}:
+                raise Failed("u46: session/joystick_set %s" % json.dumps(params))
+            x.wait_mem(U46_IN, want, "joystick_set " + what)
+        x.ok("session/joystick_clear", {"port": 2})
+        x.wait_mem(U46_IN, b"\x7f\xf5", "joystick_clear port 2 (port 1 stays)")
+        x.ok("session/joystick_clear", {})
+        x.wait_mem(U46_IN, b"\x7f\xff", "joystick_clear both")
+        say("u46: joystick_set/_clear: $DC00 7F -> 6F (port 2 fire) -> 7A (up, left); $DC01 F5 (port 1 down, right); cleared 7F FF")
+
+        for method, key, want, held in (("session/key_down", "SPACE", b"\xef", ["SPACE"]), ("session/key_down", "Q", b"\xaf", ["SPACE", "Q"]),
+                                        ("session/key_up", "SPACE", b"\xbf", ["Q"])):
+            r = x.ok(method, {"key": key})
+            if r != {"ok": True, "pressed": held}:
+                raise Failed("u46: %s %s: %s, want pressed %s" % (method, key, json.dumps(r), held))
+            x.wait_mem(U46_IN + 1, want, "%s %s" % (method, key))
+        if x.ok("session/release_keys", {}) != {"ok": True}:
+            raise Failed("u46: session/release_keys")
+        x.wait_mem(U46_IN + 1, b"\xff", "release_keys")
+        r = x.ok("session/key_down", {"key": "RESTORE"})
+        if r != {"ok": True, "pressed": []}:
+            raise Failed("u46: session/key_down RESTORE: %s" % json.dumps(r))
+        x.wait_mem(U46_IN + 2, b"\x01", "one NMI of the RESTORE tap")
+        x.ok("session/key_up", {"key": "RESTORE"})
+        ctl.cmd("wait 500")
+        if x.mem(U46_IN + 2, 1) != b"\x01":
+            raise Failed("u46: RESTORE: %s NMIs after key_up, not 1" % x.mem(U46_IN + 2, 1).hex())
+        say("u46: key_down SPACE, Q: $DC01 EF, AF; key_up SPACE: BF; release_keys: FF; key_down RESTORE: one NMI, key_up nothing more")
+
+        x.ok("session/key_down", {"key": "SPACE"})
+        x.ok("session/joystick_set", {"port": 2, "fire": True})
+        x.wait_mem(U46_IN, b"\x6f\xef", "SPACE and port 2 fire before session/reset")
+        x.ok("session/reset", {"mode": "soft"})
+        u46_ready(ctl, "after session/reset")
+        x.ok("runtime/run_prg", {"prg_path": x.upload("input.prg", u46_inprg())})
+        x.wait_mem(U46_IN, b"\x7f\xff", "after session/reset: SPACE and port 2 let go")
+        if x.ok("session/key_up", {"key": "Z"})["pressed"] != []:
+            raise Failed("u46: session/reset left SPACE in this connection's pressed")
+        say("u46: session/reset let go of SPACE and port 2's fire ($DC00 7F, $DC01 FF with the program run again)")
+
+        x.ok("session/key_down", {"key": "Q"})
+        x.ok("session/joystick_set", {"port": 2, "down": True})
+        x.wait_mem(U46_IN, b"\x7d\xbf", "Q and port 2 down before the holder goes")
+    finally:
+        x.close()
+    y = Rpc(port, token, deadline, ctl, "u46")
+    try:
+        y.wait_mem(U46_IN, b"\x7f\xff", "after the holder's end: Q and port 2 let go")
+        say("u46: the holder's end let go of Q and port 2's down (the next holder reads $DC00 7F, $DC01 FF)")
+        y.ok("session/reset", {"mode": "cold"})
+        u46_ready(ctl, "after the last session/reset")
+    finally:
+        y.close()
+
 
 # ---- U42: JiffyDOS, the ROM set (docs/specs/U42-jiffydos.md S1-S4; Kawari's K11 test, the names kept) ----------------------------------------------
 # No JiffyDOS file may be in CI, so the test makes its ROMs from the emulator's own: the KERNAL 901227-03 and the 1541-II ROM with a marker in filler
@@ -1670,6 +1809,8 @@ def run(args, work, state):
     say("u46: media and program checks done, %.1f s after ue2emu's start" % (time.time() - t0))
     u46_machine(mon_port, rest.token, deadline, rest, ctl, log)
     say("u46: drive and machine checks done, %.1f s after ue2emu's start" % (time.time() - t0))
+    u46_input(mon_port, rest.token, deadline, ctl)
+    say("u46: key and joystick checks done, %.1f s after ue2emu's start" % (time.time() - t0))
     u45_checks(rest, ctl, (stock_k, stock_d, stock_b, stock_c))
     say("u45: ROM row checks done, %.1f s after ue2emu's start" % (time.time() - t0))
     k11_checks(rest, ctl, stock_k, stock_d)

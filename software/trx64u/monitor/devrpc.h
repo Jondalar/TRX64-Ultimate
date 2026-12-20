@@ -56,7 +56,7 @@ void devrpc_load_prg(const devrpc_req_t *r);
 // U46 §3.4, §3.5: drive A and the machine; the results end with "paused" and "pc" as above. session/drive_status {unit}: reads only; {device,
 // powered, type, busId, disk {path, format} | null, kinds}. session/drive_power {unit, on}: the setting "Drive" by settings.set; {device, powered},
 // without `on` off and on, {device, reinitialized: true}. session/drive_reset {unit}: drive.reset("drive_a"); {device}. session/reset {mode "soft" |
-// "cold"}: machine.warm_reset or machine.cold_reset; {mode, c64Cycles}. session/power {op "off"}: answered {op, powered: false, c64Cycles}, then
+// "cold"}: machine.warm_reset or machine.cold_reset, then the keys and joystick lines of this connection let go; {mode, c64Cycles}. session/power {op "off"}: answered {op, powered: false, c64Cycles}, then
 // machine.power_off from devrpc_poll.
 void devrpc_drive_status(const devrpc_req_t *r);
 void devrpc_drive_power(const devrpc_req_t *r);
@@ -64,7 +64,21 @@ void devrpc_drive_reset(const devrpc_req_t *r);
 void devrpc_reset(const devrpc_req_t *r);
 void devrpc_power(const devrpc_req_t *r);
 
-// Each pass of the monitor's poll (monitor.cc mon_serve), holder or not: the power off session/power answered
+// U46 §3.2: the C64's keys and joystick lines through SvcIo's members of base 4.4 (keys_tap, keys_press, keys_release, keys_release_all, joy_set,
+// joy_release_all; a base without them: RPC_REFUSED). Key ids as the TRX64 daemon's (keyboard.rs), RESTORE a tap. session/type {text (at most 1,024
+// characters, each with a key, else nothing typed), hold_cycles, gap_cycles (80,000)}: a tap per character, in ticks of the base's 20 ms timer; {c64Cycles,
+// queued}. session/key_down {key}, session/key_up {key}: {ok, pressed (the keys this connection holds)}. session/release_keys: {ok}.
+// session/joystick_set {port 1 | 2, up, down, left, right, fire}, session/joystick_clear {port (none: both)}: {ok}. at_cycle is refused (-32602).
+// A reset (session/reset) and the holder's end let go of what this connection pressed.
+void devrpc_type(const devrpc_req_t *r);
+void devrpc_key_down(const devrpc_req_t *r);
+void devrpc_key_up(const devrpc_req_t *r);
+void devrpc_release_keys(const devrpc_req_t *r);
+void devrpc_joystick_set(const devrpc_req_t *r);
+void devrpc_joystick_clear(const devrpc_req_t *r);
+
+// Each pass of the monitor's poll (monitor.cc mon_serve), holder or not: the taps of session/type that wait for room in the base's queue, the power off
+// session/power answered
 void devrpc_poll(void);
 
 // The holder's end (U46 D9; monsrv.cc drop_client, every time the one connection goes): what the holder started on the device is let go here

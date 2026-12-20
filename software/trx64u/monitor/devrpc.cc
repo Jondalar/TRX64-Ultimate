@@ -1,7 +1,9 @@
 // The device's own methods of the TRX64 runtime contract (devrpc.h; docs/specs/U46-c64re-native-rpc.md D10): they read and drive the board through the
 // base's tables (g_mon_api) and call the registry's operations by name; the device registers no operation of its own. Built so far: ping's "device"
 // and "limits" (U46 P2), stream/start and stream/stop (P3), upload/begin, upload/chunk, upload/end and upload/abort (P4), media/mount, media/unmount,
-// runtime/run_prg and session/load_prg (P5), session/drive_status, session/drive_power, session/drive_reset, session/reset and session/power (P6).
+// runtime/run_prg and session/load_prg (P5), session/drive_status, session/drive_power, session/drive_reset, session/reset and session/power (P6),
+// session/type, session/key_down, session/key_up, session/release_keys, session/joystick_set and session/joystick_clear (P7, through SvcIo's members of
+// base 4.4).
 #include "libapi.h"
 #include "monlib.h"
 #include "devrpc.h"
@@ -607,6 +609,319 @@ void drive_kinds(jw_t *w, const char *type)
 // session/power "off": the plat ms of its answer (| 1), 0 when none is due. devrpc_poll calls machine.power_off POWER_OFF_MS after it.
 #define POWER_OFF_MS 200u
 uint32_t s_power_off_at;
+
+// ---- input (U46 §3.2) --------------------------------------------------------------------------------------------------------------------------
+// The C64's keys and joystick lines through the members of SvcIo that base 4.4 appended (MultiCore T333, api.md 4.15.20-4.15.25): the sources of the
+// base's REST machine:input, shared with it. A key matrix m has the layout of SvcIo::keys_read: m[col] bit row, col the line the KERNAL's scan drives
+// (CIA 1 port A), row the line it reads (port B). The key ids are the TRX64 daemon's (trx64-core keyboard.rs key_matrix), at col * 8 + row, the index of
+// the KERNAL 901227-03's decode tables ($EB81 unshifted, $EBC2 shifted); tests/devrpc checks the matrices, tools/emu_ops.py what the KERNAL types.
+const char *const k_key[64] = {
+    "DEL", "RETURN", "CRSR_RT", "F7", "F1", "F3", "F5", "CRSR_DN",
+    "3", "W", "A", "4", "Z", "S", "E", "L_SHIFT",
+    "5", "R", "D", "6", "C", "F", "T", "X",
+    "7", "Y", "G", "8", "B", "H", "U", "V",
+    "9", "I", "J", "0", "M", "K", "O", "N",
+    "+", "P", "L", "-", ".", ":", "@", ",",
+    "POUND", "*", ";", "HOME", "R_SHIFT", "=", "UP_ARROW", "/",
+    "1", "LARROW", "CTRL", "2", "SPACE", "C_EQ", "Q", "RUN_STOP",
+};
+#define KEY_RETURN   1
+#define KEY_L_SHIFT  15
+#define KEY_POUND    48
+#define KEY_UP_ARROW 54
+#define KEY_LARROW   57
+#define KEY_SPACE    60
+#define KEY_RESTORE  64                   // not in the matrix: the RESTORE line, a tap only (api.md 4.15.20.4, 4.15.21.2)
+
+#define TYPE_MAX    1024u                 // characters of one session/type (C64RE splits a longer text), and the taps that wait at once
+#define TAP_SHIFT   0x40u                 // a tap's key with the left SHIFT (a shifted character of session/type)
+#define TAP_RESTORE 0x80u                 // a tap of the RESTORE line (session/key_down "RESTORE")
+
+// The taps that wait for room in the base's queue (127 taps, REST's and the libraries' together; keys_tap answers false when it is full and does not
+// wait: api.md 4.15.20.5). session/type and session/key_down "RESTORE" put them here in their order and hand on what the queue takes; devrpc_poll hands
+// on the rest as the base's 20 ms timer frees room. 3 bytes each, static (no heap): the key (its index | TAP_SHIFT, or TAP_RESTORE), its hold and gap
+// in ticks of the timer.
+struct Tap {
+    uint8_t key, hold, gap;
+};
+Tap s_tap[TYPE_MAX];
+uint32_t s_tap_at, s_tap_n;               // the next tap to hand on, the taps kept
+uint8_t s_held[64];                       // the keys this connection holds down (session/key_down), in the order they went down
+uint32_t s_held_n;
+bool s_keys_used;                         // a key pressed or a tap queued by this connection since the base last let go of all keys (D9: its end does)
+uint8_t s_joy[2];                         // the lines this connection set on ports 1 and 2 (bits 0-4: up, down, left, right, fire)
+
+const SvcIo *io() { return g_mon_api->io; }
+
+// The members there and the sources behind them, else -32013 for `m`: a base before 4.4 has none of the members (SVC_HAS; input_held is the last of
+// them), and a host without the sources ignores them, input_held answering false (svc_io.h), so a tap would wait in s_tap for good
+bool input_ok(const char *m)
+{
+    const SvcIo *i = io();
+    if (!SVC_HAS(i, input_held) || !SVC_HAS(i, keys_tap) || !SVC_HAS(i, keys_press) || !SVC_HAS(i, keys_release) || !SVC_HAS(i, keys_release_all)
+        || !SVC_HAS(i, joy_set) || !SVC_HAS(i, joy_release_all)) {
+        refuse(RPC_REFUSED, m, "this base has no key and joystick input (SvcIo::keys_tap and its members, base 4.4)");
+        return false;
+    }
+    if (!i->input_held(0, 0, 0)) {
+        refuse(RPC_REFUSED, m, "this host has no key and joystick sources (SvcIo::input_held answers false)");
+        return false;
+    }
+    return true;
+}
+
+// The matrix of one key (an index of k_key) into m, the left SHIFT with it for `shift`
+void key_matrix(int key, bool shift, uint8_t m[8])
+{
+    memset(m, 0, 8);
+    m[key >> 3] |= (uint8_t)(1u << (key & 7));
+    if (shift) {
+        m[KEY_L_SHIFT >> 3] |= (uint8_t)(1u << (KEY_L_SHIFT & 7));
+    }
+}
+
+// The taps that wait go to the base's queue until it is full
+void taps_feed()
+{
+    const SvcIo *i = io();
+    while (s_tap_at < s_tap_n && SVC_HAS(i, keys_tap)) {
+        const Tap &t = s_tap[s_tap_at];
+        uint8_t m[8];
+        bool restore = t.key == TAP_RESTORE;
+        key_matrix(t.key & 63, (t.key & TAP_SHIFT) != 0, m);
+        if (!i->keys_tap(restore ? 0 : m, restore, t.hold, t.gap)) {
+            break;
+        }
+        s_tap_at++;
+    }
+    if (s_tap_at == s_tap_n) {
+        s_tap_at = s_tap_n = 0;
+    }
+}
+
+// Room for n more taps (the ones handed on are dropped from the front first); false with -32015 for `m` when n and the ones waiting pass TYPE_MAX
+bool taps_room(const char *m, uint32_t n)
+{
+    if (s_tap_at) {
+        memmove(s_tap, s_tap + s_tap_at, (s_tap_n - s_tap_at) * sizeof(Tap));
+        s_tap_n -= s_tap_at;
+        s_tap_at = 0;
+    }
+    if (s_tap_n + n <= TYPE_MAX) {
+        return true;
+    }
+    char t[24];
+    sbuf_t b;
+    sb_init(&b, t, sizeof(t));
+    sb_dec(&b, s_tap_n);
+    refuse(RPC_NOT_NOW, m, sb_str(&b), " taps of earlier calls wait for room in the base's queue (at most 1,024 wait at once): send it again later");
+    return false;
+}
+
+void tap_add(uint8_t key, uint8_t hold, uint8_t gap)
+{
+    s_tap[s_tap_n].key = key;
+    s_tap[s_tap_n].hold = hold;
+    s_tap[s_tap_n].gap = gap;
+    s_tap_n++;
+    s_keys_used = true;
+}
+
+// Every key and joystick line of this connection let go (a reset, its end): the base lets go of every key, queued tap and RESTORE (keys_release_all)
+// when this connection pressed or queued one, and of both ports (joy_release_all) when it holds a line; the taps that wait go too
+void input_let_go()
+{
+    const SvcIo *i = io();
+    s_tap_at = s_tap_n = 0;
+    s_held_n = 0;
+    if (s_keys_used && SVC_HAS(i, keys_release_all)) {
+        i->keys_release_all();
+    }
+    s_keys_used = false;
+    if ((s_joy[0] | s_joy[1]) && SVC_HAS(i, joy_release_all)) {
+        i->joy_release_all();
+    }
+    s_joy[0] = s_joy[1] = 0;
+}
+
+// The key of a character of session/type: the daemon's lookup_char (keyboard.rs: RETURN for '\n' and '\r', SPACE, a key named by the character or its
+// upper case, the shifted characters on their keys with the left SHIFT) and C64RE's rest-map.ts ('^' UP_ARROW, '_' LARROW, '£' POUND). Its index of
+// k_key | TAP_SHIFT, -1 for a character no key types.
+int char_key(uint32_t c)
+{
+    static const char shifted[] = "\"()?<>[]!#$%&'", on[] = "289/,.:;134567";
+    if (c == '\n' || c == '\r') {
+        return KEY_RETURN;
+    }
+    if (c == ' ') {
+        return KEY_SPACE;
+    }
+    if (c == '^') {
+        return KEY_UP_ARROW;
+    }
+    if (c == '_') {
+        return KEY_LARROW;
+    }
+    if (c == 0xA3) {
+        return KEY_POUND;
+    }
+    if (c <= ' ' || c >= 0x7F) {
+        return -1;
+    }
+    char up = (char)(c >= 'a' && c <= 'z' ? c - 32 : c);
+    int shift = 0;
+    const char *s = strchr(shifted, up);
+    if (s) {
+        up = on[s - shifted];
+        shift = TAP_SHIFT;
+    }
+    for (int k = 0; k < 64; k++) {
+        if (k_key[k][0] == up && !k_key[k][1]) {
+            return k | shift;
+        }
+    }
+    return -1;
+}
+
+// The next character of a JSON string's text (between its quotes, as the request holds it): its code point, the escapes undone (\uXXXX with a
+// surrogate pair as one), UTF-8 decoded (a byte that starts no sequence U+FFFD). *p moves past it.
+uint32_t next_char(const char *s, int *p, int end)
+{
+    int i = *p;
+    uint32_t c = (uint8_t)s[i++];
+    if (c == '\\' && i < end) {
+        char e = s[i++];
+        c = e == 'n' ? 10 : e == 'r' ? 13 : e == 't' ? 9 : e == 'b' ? 8 : e == 'f' ? 12 : (uint8_t)e;
+        if (e == 'u') {
+            c = 0;
+            for (int k = 0; k < 4 && i < end; k++) {
+                c = c << 4 | (uint32_t)(hexval(s[i]) < 0 ? 0 : hexval(s[i]));
+                i++;
+            }
+            if (c >= 0xD800 && c < 0xDC00 && i + 6 <= end && s[i] == '\\' && s[i + 1] == 'u') {
+                uint32_t lo = 0;
+                for (int k = 2; k < 6; k++) {
+                    lo = lo << 4 | (uint32_t)(hexval(s[i + k]) < 0 ? 0 : hexval(s[i + k]));
+                }
+                if (lo >= 0xDC00 && lo < 0xE000) {
+                    c = 0x10000 + ((c - 0xD800) << 10) + (lo - 0xDC00);
+                    i += 6;
+                }
+            }
+        }
+    } else if (c >= 0x80) {
+        int more = c >= 0xF0 && c < 0xF8 ? 3 : c >= 0xE0 ? 2 : c >= 0xC0 ? 1 : -1;
+        c = more < 0 ? 0xFFFD : c & (0x3F >> more);
+        for (int k = 0; k < more; k++) {
+            if (i >= end || ((uint8_t)s[i] & 0xC0) != 0x80) {
+                c = 0xFFFD;
+                break;
+            }
+            c = c << 6 | ((uint8_t)s[i++] & 0x3F);
+        }
+    }
+    *p = i;
+    return c;
+}
+
+// hold_cycles or gap_cycles of session/type (default 80,000, as the daemon) as ticks of the base's 20 ms REST timer, rounded up, from the machine's
+// cpu_hz (monlib.h); at least 1 (0 is the base's own default). False with -32602 for `m` when it is no number or more than 255 ticks.
+bool ticks_param(const devrpc_req_t *r, const char *m, const char *k, uint64_t hz, uint8_t *ticks)
+{
+    uint64_t c = 80000, max = 255 * hz / 50;
+    int i = param(r, k);
+    char t[96];
+    sbuf_t b;
+    sb_init(&b, t, sizeof(t));
+    sb_put(&b, k);
+    if (i >= 0 && !json_is(r->t, i, JT_NULL) && !json_u64(r->q, r->t, i, &c)) {
+        refuse(-32602, m, sb_str(&b), " must be a number of the machine's cycles");
+        return false;
+    }
+    if (c > max) {
+        sb_put(&b, ": at most ");
+        sb_dec(&b, max);
+        refuse(-32602, m, sb_str(&b), " cycles (255 ticks of the base's 20 ms timer)");
+        return false;
+    }
+    uint64_t n = (c * 50 + hz - 1) / hz;
+    *ticks = (uint8_t)(n ? n : 1);
+    return true;
+}
+
+// The key id of session/key_down and session/key_up: its index of k_key, KEY_RESTORE; -1 with -32602 sent for `m`. at_cycle is refused first.
+int key_param(const devrpc_req_t *r, const char *m)
+{
+    char k[16];
+    if (present(r, "at_cycle")) {
+        refuse(-32602, m, "at_cycle is not taken: the device has no cycle-timed input (the key goes when the call comes)");
+        return -1;
+    }
+    int n = str_param(r, "key", k, sizeof(k));
+    for (int i = 0; n > 0 && i < 64; i++) {
+        if (!strcmp(k, k_key[i])) {
+            return i;
+        }
+    }
+    if (n > 0 && !strcmp(k, "RESTORE")) {
+        return KEY_RESTORE;
+    }
+    if (n == 0 || !json_is(r->t, param(r, "key"), JT_STR)) {
+        refuse(-32602, m, "key is needed: a key id of the TRX64 daemon (A, RETURN, L_SHIFT, RESTORE, ...)");
+        return -1;
+    }
+    char t[64];
+    sbuf_t b;
+    sb_init(&b, t, sizeof(t));
+    sb_put(&b, "no key \"");
+    sb_put(&b, n > 0 ? k : "(longer than any id)");
+    sb_putc(&b, '"');
+    refuse(-32602, m, sb_str(&b), ": the ids are the TRX64 daemon's (A-Z, 0-9, RETURN, SPACE, L_SHIFT, RUN_STOP, CRSR_DN, RESTORE, ...)");
+    return -1;
+}
+
+// {ok: true, pressed: [the keys this connection holds, in their order]}
+void pressed_answer()
+{
+    jw_t *w = rpc_result();
+    jw_obj(w);
+    jw_kbool(w, "ok", 1);
+    jw_key(w, "pressed");
+    jw_arr(w);
+    for (uint32_t i = 0; i < s_held_n; i++) {
+        jw_str(w, k_key[s_held[i]]);
+    }
+    jw_end_arr(w);
+    jw_end_obj(w);
+    rpc_result_end();
+}
+
+void ok_answer()
+{
+    jw_t *w = rpc_result();
+    jw_obj(w);
+    jw_kbool(w, "ok", 1);
+    jw_end_obj(w);
+    rpc_result_end();
+}
+
+// The joystick port of session/joystick_set and _clear: 1 or 2; 0 for none when `none_ok`; -1 with -32602 sent for `m`. at_cycle is refused first.
+int port_param(const devrpc_req_t *r, const char *m, bool none_ok)
+{
+    uint64_t p = 0;
+    if (present(r, "at_cycle")) {
+        refuse(-32602, m, "at_cycle is not taken: the device has no cycle-timed input (the lines change when the call comes)");
+        return -1;
+    }
+    if (!present(r, "port") && none_ok) {
+        return 0;
+    }
+    if (!json_u64(r->q, r->t, param(r, "port"), &p) || p < 1 || p > 2) {
+        refuse(-32602, m, none_ok ? "port must be 1 or 2 (none: both)" : "port must be 1 or 2");
+        return -1;
+    }
+    return (int)p;
+}
 
 }   // namespace
 
@@ -1228,7 +1543,7 @@ extern "C" void devrpc_drive_reset(const devrpc_req_t *r)
 }
 
 // session/reset: "soft" machine.warm_reset (the reset line: RAM and media stay), "cold" (the default, as the daemon) machine.cold_reset, the op the
-// base's machine:reboot names. The keys and joystick lines this connection holds are let go here once input is built (P7).
+// base's machine:reboot names. Then the keys and joystick lines this connection holds are let go, and its taps that wait (§3.5).
 extern "C" void devrpc_reset(const devrpc_req_t *r)
 {
     static const char *const M = "session/reset";
@@ -1245,6 +1560,7 @@ extern "C" void devrpc_reset(const devrpc_req_t *r)
         op_refused(op, &res);
         return;
     }
+    input_let_go();                         // a reset through the operations lets go of nothing (api.md 4.15.20.1): the keys and lines of this connection
     jw_t *w = rpc_result();
     jw_obj(w);
     jw_kstr(w, "mode", soft ? "soft" : "cold");
@@ -1274,9 +1590,192 @@ extern "C" void devrpc_power(const devrpc_req_t *r)
     where_end(w, true);
 }
 
-// Each pass of the monitor's poll (monitor.cc mon_serve): a power off that session/power answered, once POWER_OFF_MS have passed; its outcome logged.
+// session/type: the whole text is checked first (a character without a key, or more than TYPE_MAX characters, types nothing), then each character
+// becomes a tap of its key (with the left SHIFT for a shifted one) of hold_cycles down and gap_cycles up, in ticks of the base's timer. The answer comes
+// when the taps are kept: the base's queue takes what it has room for, devrpc_poll the rest. A tap runs on the base's 20 ms timer, not on the CPU's
+// cycles: one whose ticks run out while the machine stands is not seen by it (api.md 4.15.20.3).
+extern "C" void devrpc_type(const devrpc_req_t *r)
+{
+    static const char *const M = "session/type";
+    if (!input_ok(M)) {
+        return;
+    }
+    int ti = param(r, "text");
+    if (!json_is(r->t, ti, JT_STR)) {
+        refuse(-32602, M, "text is needed: the characters to type");
+        return;
+    }
+    MonVideo v;
+    uint64_t hz = monlib_trx_video(&v) == 0 && v.cpu_hz ? v.cpu_hz : 985248;      // a core not handed over yet: PAL's
+    uint8_t hold, gap;
+    if (!ticks_param(r, M, "hold_cycles", hz, &hold) || !ticks_param(r, M, "gap_cycles", hz, &gap)) {
+        return;
+    }
+    uint32_t n = 0, bad = 0, bad_at = 0;                  // the characters; the first without a key (+ 1: 0 is none) and its place
+    for (int p = r->t[ti].start; p < r->t[ti].end;) {
+        uint32_t c = next_char(r->q, &p, r->t[ti].end);
+        n++;
+        if (!bad && char_key(c) < 0) {
+            bad = c + 1;
+            bad_at = n;
+        }
+    }
+    char t[96];
+    sbuf_t b;
+    sb_init(&b, t, sizeof(t));
+    if (n > TYPE_MAX) {
+        sb_dec(&b, n);
+        refuse(-32602, M, sb_str(&b), " characters: at most 1,024 (split the text)");
+        return;
+    }
+    if (bad--) {
+        sb_put(&b, "character ");
+        sb_dec(&b, bad_at);
+        sb_put(&b, " (U+");
+        sb_HEX(&b, bad, bad > 0xFFFF ? 6 : 4);
+        if (bad > ' ' && bad < 0x7F) {
+            sb_put(&b, " '");
+            sb_putc(&b, (char)bad);
+            sb_putc(&b, '\'');
+        }
+        refuse(-32602, M, sb_str(&b), ") has no key of the C64; nothing was typed");
+        return;
+    }
+    if (!taps_room(M, n)) {
+        return;
+    }
+    for (int p = r->t[ti].start; p < r->t[ti].end;) {
+        int k = char_key(next_char(r->q, &p, r->t[ti].end));
+        tap_add((uint8_t)k, hold, gap);
+    }
+    taps_feed();
+    jw_t *w = rpc_result();
+    jw_obj(w);
+    jw_ku64(w, "c64Cycles", rpc_cycles());
+    jw_ku64(w, "queued", n);
+    jw_end_obj(w);
+    rpc_result_end();
+}
+
+// session/key_down: the key held down (keys_press) until session/key_up or session/release_keys lets go; "RESTORE" is a tap of the RESTORE line (as the
+// daemon's single press on the NMI line), kept in order with the taps of session/type
+extern "C" void devrpc_key_down(const devrpc_req_t *r)
+{
+    static const char *const M = "session/key_down";
+    int k = input_ok(M) ? key_param(r, M) : -1;
+    if (k < 0) {
+        return;
+    }
+    if (k == KEY_RESTORE) {
+        if (!taps_room(M, 1)) {
+            return;
+        }
+        tap_add(TAP_RESTORE, 0, 0);                     // 0: the base's own hold and gap, REST's 2 and 1 ticks
+        taps_feed();
+        pressed_answer();
+        return;
+    }
+    uint8_t m[8];
+    key_matrix(k, false, m);
+    io()->keys_press(m);
+    s_keys_used = true;
+    bool held = false;
+    for (uint32_t i = 0; i < s_held_n; i++) {
+        held = held || s_held[i] == k;
+    }
+    if (!held) {
+        s_held[s_held_n++] = (uint8_t)k;
+    }
+    pressed_answer();
+}
+
+// session/key_up: the key let go (keys_release; the base's sources are REST's too, so a press of REST on the same key goes as well); "RESTORE" does
+// nothing (a tap)
+extern "C" void devrpc_key_up(const devrpc_req_t *r)
+{
+    static const char *const M = "session/key_up";
+    int k = input_ok(M) ? key_param(r, M) : -1;
+    if (k < 0) {
+        return;
+    }
+    if (k != KEY_RESTORE) {
+        uint8_t m[8];
+        key_matrix(k, false, m);
+        io()->keys_release(m);
+        uint32_t o = 0;
+        for (uint32_t i = 0; i < s_held_n; i++) {
+            if (s_held[i] != k) {
+                s_held[o++] = s_held[i];
+            }
+        }
+        s_held_n = o;
+    }
+    pressed_answer();
+}
+
+// session/release_keys: every key this connection holds let go; the joysticks stay, and so do the taps of session/type (as the daemon's)
+extern "C" void devrpc_release_keys(const devrpc_req_t *r)
+{
+    (void)r;
+    if (!input_ok("session/release_keys")) {
+        return;
+    }
+    if (s_held_n) {
+        uint8_t m[8] = { 0 };
+        for (uint32_t i = 0; i < s_held_n; i++) {
+            m[s_held[i] >> 3] |= (uint8_t)(1u << (s_held[i] & 7));
+        }
+        io()->keys_release(m);
+        s_held_n = 0;
+    }
+    ok_answer();
+}
+
+// session/joystick_set: the port's five lines become exactly these (joy_set) and stay until set again or let go
+extern "C" void devrpc_joystick_set(const devrpc_req_t *r)
+{
+    static const char *const M = "session/joystick_set";
+    static const char *const line[5] = { "up", "down", "left", "right", "fire" };
+    int port = input_ok(M) ? port_param(r, M, false) : -1;
+    if (port < 0) {
+        return;
+    }
+    uint8_t bits = 0;
+    for (int i = 0; i < 5; i++) {
+        int t = param(r, line[i]);
+        if (t >= 0 && !json_is(r->t, t, JT_NULL) && !json_is(r->t, t, JT_TRUE) && !json_is(r->t, t, JT_FALSE)) {
+            refuse(-32602, M, line[i], " must be true or false");
+            return;
+        }
+        bits |= (uint8_t)(json_is(r->t, t, JT_TRUE) ? 1u << i : 0);
+    }
+    io()->joy_set(port, bits);
+    s_joy[port - 1] = bits;
+    ok_answer();
+}
+
+// session/joystick_clear: the port's lines let go, without a port both
+extern "C" void devrpc_joystick_clear(const devrpc_req_t *r)
+{
+    static const char *const M = "session/joystick_clear";
+    int port = input_ok(M) ? port_param(r, M, true) : -1;
+    if (port < 0) {
+        return;
+    }
+    for (int p = 1; p <= 2; p++) {
+        if (!port || port == p) {
+            io()->joy_set(p, 0);
+            s_joy[p - 1] = 0;
+        }
+    }
+    ok_answer();
+}
+
+// Each pass of the monitor's poll (monitor.cc mon_serve): the taps that wait for room in the base's queue; a power off that session/power answered, once
+// POWER_OFF_MS have passed, its outcome logged.
 extern "C" void devrpc_poll(void)
 {
+    taps_feed();
     if (!s_power_off_at || g_mon_api->sys->ms() - s_power_off_at < POWER_OFF_MS) {
         return;
     }
@@ -1291,10 +1790,11 @@ extern "C" void devrpc_poll(void)
     monlib_log(sb_str(&b));
 }
 
-// The holder's end (D9): the streams it started and did not stop are stopped, an upload it did not end is removed. The keys and joystick lines (P7)
-// are let go here once they are built.
+// The holder's end (D9): the keys and joystick lines it pressed are let go (and its taps that wait dropped), the streams it started and did not stop
+// are stopped, an upload it did not end is removed.
 extern "C" void devrpc_holder_gone(void)
 {
+    input_let_go();
     if (s_up) {
         char t[96];
         sbuf_t b;

@@ -1,8 +1,10 @@
-// U46 P2-P6: devrpc.cc on the host against fake tables of the base (sys, ops with a recording call, fs over a map of files, ctx with core_folder, mem
-// that counts what it holds), with trxmon's mjson.c and mlib.c and the ring library's trx_sha256.c as the app has them, and fakes of what
-// trxmon_rpc.c and lib_monitor.cc give it (rpc_identity, rpc_where, the answer: rpc_result, rpc_result_end, rpc_error; plat_media, monlib_log; the emulator run
-// checks those). run.sh writes the corever.h pack_cor.sh would, with the version TEST_CORE_VERSION.
+// U46 P2-P7: devrpc.cc on the host against fake tables of the base (sys, ops with a recording call, fs over a map of files, ctx with core_folder, mem
+// that counts what it holds, io with the key and joystick members of base 4.4 recording their calls and a tap queue of a given room), with trxmon's
+// mjson.c and mlib.c and the ring library's trx_sha256.c as the app has them, and fakes of what trxmon_rpc.c and lib_monitor.cc give it (rpc_identity,
+// rpc_where, rpc_cycles, the answer: rpc_result, rpc_result_end, rpc_error; plat_media, monlib_log, monlib_trx_video; the emulator run checks those).
+// run.sh writes the corever.h pack_cor.sh would, with the version TEST_CORE_VERSION.
 #include "libapi.h"
+#include "../../monitor/monlib.h"
 #include "../../monitor/devrpc.h"
 #include <stdio.h>
 #include <string.h>
@@ -73,6 +75,15 @@ extern "C" void rpc_where(jw_t *w, int cycles)
     }
     jw_kbool(w, "paused", 0);
     jw_ku64(w, "pc", 4660);
+}
+extern "C" uint64_t rpc_cycles(void) { return 987654; }
+// the machine's video timing (lib_monitor.cc reads the core's format register): PAL's, or NTSC's cpu_hz with g_ntsc
+static bool g_ntsc;
+int monlib_trx_video(MonVideo *v)
+{
+    memset(v, 0, sizeof(*v));
+    v->cpu_hz = g_ntsc ? 1022727 : 985248;
+    return 0;
 }
 
 // The answer, as trxmon_rpc.c would send it: the result's value, or the error as "error <code> <message>"
@@ -922,6 +933,338 @@ static void machine(void)
     g_state.clear();
 }
 
+// ---- U46 P7: the C64's keys and joystick lines (§3.2) ----------------------------------------------------------------------------------------------
+// The base's SvcIo members of base 4.4 (api.md 4.15.20-4.15.25): each call recorded into g_calls (with the operations' calls, so the order shows), a key
+// matrix as its 8 bytes m[0]..m[7] in hex; keys_tap answers false when its queue has no room (g_tap_room places, each tap takes one)
+static int g_tap_room = 127;
+static std::string mhex(const uint8_t *m)
+{
+    if (!m) {
+        return "null";
+    }
+    char t[17];
+    for (int i = 0; i < 8; i++) {
+        snprintf(t + 2 * i, 3, "%02x", m[i]);
+    }
+    return t;
+}
+static bool io_keys_tap(const uint8_t m[8], bool restore, uint8_t hold, uint8_t gap)
+{
+    if (g_tap_room <= 0) {
+        return false;
+    }
+    g_tap_room--;
+    g_calls.push_back("keys_tap(" + mhex(m) + "," + std::to_string(restore) + "," + std::to_string(hold) + "," + std::to_string(gap) + ")");
+    return true;
+}
+static void io_keys_press(const uint8_t m[8]) { g_calls.push_back("keys_press(" + mhex(m) + ")"); }
+static void io_keys_release(const uint8_t m[8]) { g_calls.push_back("keys_release(" + mhex(m) + ")"); }
+static void io_keys_release_all(void) { g_calls.push_back("keys_release_all()"); }
+static void io_joy_set(int port, uint8_t pressed) { g_calls.push_back("joy_set(" + std::to_string(port) + "," + std::to_string(pressed) + ")"); }
+static void io_joy_release_all(void) { g_calls.push_back("joy_release_all()"); }
+// what the sources hold: only asked here (a null pointer is skipped); false for a host without the sources (g_no_sources), which ignores the others
+static bool g_no_sources;
+static int g_held_asked;
+static bool io_input_held(uint8_t m[8], bool *restore, uint8_t joy[2])
+{
+    g_held_asked++;
+    return !g_no_sources && !m && !restore && !joy;
+}
+static SvcIo s_io;
+// base 4.4's io (with_keys), or one that ends before keys_tap (base 4.3)
+static void io_tables(bool with_keys)
+{
+    tables(true, true);
+    memset(&s_io, 0, sizeof(s_io));
+    s_io.size = with_keys ? sizeof(s_io) : (uint32_t)offsetof(SvcIo, keys_tap);
+    s_io.keys_tap = io_keys_tap;
+    s_io.keys_press = io_keys_press;
+    s_io.keys_release = io_keys_release;
+    s_io.keys_release_all = io_keys_release_all;
+    s_io.joy_set = io_joy_set;
+    s_io.joy_release_all = io_joy_release_all;
+    s_io.input_held = io_input_held;
+    s_api.io = &s_io;
+}
+
+// The matrix of keys given as (col, row): m[col] bit row, as api.md 4.15.20.2 lays it out (RETURN m[0] bit 1, A m[1] bit 2, left SHIFT m[1] bit 7)
+static std::string mat(std::initializer_list<std::pair<int, int>> keys)
+{
+    uint8_t m[8] = { 0 };
+    for (auto &k : keys) {
+        m[k.first] |= (uint8_t)(1u << k.second);
+    }
+    return mhex(m);
+}
+static std::string tap(std::initializer_list<std::pair<int, int>> keys, int hold = 5, int gap = 5)
+{
+    return "keys_tap(" + mat(keys) + ",0," + std::to_string(hold) + "," + std::to_string(gap) + ")";
+}
+static const std::pair<int, int> RET = { 0, 1 }, LSH = { 1, 7 };
+
+// The 64 key ids of the TRX64 daemon (keyboard.rs key_matrix) at (col, row); written down from the KERNAL 901227-03's decode table at $EB81, whose
+// entry col * 8 + row is the key's PETSCII: $14 DEL, $0D RETURN, $1D, $88 F7, $85 F1, $86 F3, $87 F5, $11; '3' 'W' 'A' '4' 'Z' 'S' 'E' $01 (left SHIFT); ...
+static const struct { const char *id; int col, row; } k_ids[64] = {
+    { "DEL", 0, 0 }, { "RETURN", 0, 1 }, { "CRSR_RT", 0, 2 }, { "F7", 0, 3 }, { "F1", 0, 4 }, { "F3", 0, 5 }, { "F5", 0, 6 }, { "CRSR_DN", 0, 7 },
+    { "3", 1, 0 }, { "W", 1, 1 }, { "A", 1, 2 }, { "4", 1, 3 }, { "Z", 1, 4 }, { "S", 1, 5 }, { "E", 1, 6 }, { "L_SHIFT", 1, 7 },
+    { "5", 2, 0 }, { "R", 2, 1 }, { "D", 2, 2 }, { "6", 2, 3 }, { "C", 2, 4 }, { "F", 2, 5 }, { "T", 2, 6 }, { "X", 2, 7 },
+    { "7", 3, 0 }, { "Y", 3, 1 }, { "G", 3, 2 }, { "8", 3, 3 }, { "B", 3, 4 }, { "H", 3, 5 }, { "U", 3, 6 }, { "V", 3, 7 },
+    { "9", 4, 0 }, { "I", 4, 1 }, { "J", 4, 2 }, { "0", 4, 3 }, { "M", 4, 4 }, { "K", 4, 5 }, { "O", 4, 6 }, { "N", 4, 7 },
+    { "+", 5, 0 }, { "P", 5, 1 }, { "L", 5, 2 }, { "-", 5, 3 }, { ".", 5, 4 }, { ":", 5, 5 }, { "@", 5, 6 }, { ",", 5, 7 },
+    { "POUND", 6, 0 }, { "*", 6, 1 }, { ";", 6, 2 }, { "HOME", 6, 3 }, { "R_SHIFT", 6, 4 }, { "=", 6, 5 }, { "UP_ARROW", 6, 6 }, { "/", 6, 7 },
+    { "1", 7, 0 }, { "LARROW", 7, 1 }, { "CTRL", 7, 2 }, { "2", 7, 3 }, { "SPACE", 7, 4 }, { "C_EQ", 7, 5 }, { "Q", 7, 6 }, { "RUN_STOP", 7, 7 },
+};
+static std::pair<int, int> at(const char *id)
+{
+    for (auto &k : k_ids) {
+        if (!strcmp(k.id, id)) {
+            return { k.col, k.row };
+        }
+    }
+    CHECK(!"no such key id in the test's table");
+    return { 0, 0 };
+}
+
+static std::string typed(const std::string &text_json, const std::string &more = "")
+{
+    return "{\"text\":" + text_json + more + "}";
+}
+
+static void input(void)
+{
+    std::vector<std::string> c;
+    const std::string TYPED10 = "{\"c64Cycles\":987654,\"queued\":10}";
+
+    // a base without the members (4.3: io ends before keys_tap; no io at all; 4.4 on a host without the sources, input_held false): -32013, nothing
+    // called; the refusal before the parameters are read
+    for (int pass = 0; pass < 3; pass++) {
+        io_tables(pass == 2);
+        if (pass == 1) {
+            s_api.io = 0;
+        }
+        g_no_sources = pass == 2;
+        const char *no = pass < 2 ? "this base has no key and joystick input (SvcIo::keys_tap and its members, base 4.4)"
+                                  : "this host has no key and joystick sources (SvcIo::input_held answers false)";
+        CHECK(req(devrpc_type, "session/type", typed("\"A\""), &c) == std::string("error -32013 session/type: ") + no && c.empty());
+        CHECK(req(devrpc_key_down, "session/key_down", "{\"key\":\"A\"}", &c) == std::string("error -32013 session/key_down: ") + no && c.empty());
+        CHECK(req(devrpc_key_down, "session/key_down", "{\"key\":\"RESTORE\"}", &c) == std::string("error -32013 session/key_down: ") + no && c.empty());
+        CHECK(req(devrpc_key_up, "session/key_up", "{\"key\":\"A\"}", &c) == std::string("error -32013 session/key_up: ") + no && c.empty());
+        CHECK(req(devrpc_release_keys, "session/release_keys", "{}", &c) == std::string("error -32013 session/release_keys: ") + no && c.empty());
+        CHECK(req(devrpc_joystick_set, "session/joystick_set", "{\"port\":2,\"fire\":true}", &c) == std::string("error -32013 session/joystick_set: ") + no
+              && c.empty());
+        CHECK(req(devrpc_joystick_clear, "session/joystick_clear", "{}", &c) == std::string("error -32013 session/joystick_clear: ") + no && c.empty());
+        CHECK(req(devrpc_joystick_set, "session/joystick_set", "{\"port\":3}", &c) == std::string("error -32013 session/joystick_set: ") + no && c.empty());
+        CHECK(req(devrpc_key_down, "session/key_down", "{\"key\":\"FOO\"}", &c) == std::string("error -32013 session/key_down: ") + no && c.empty());
+        devrpc_holder_gone();
+        devrpc_poll();
+        CHECK(g_calls.empty());
+    }
+    CHECK(g_held_asked == 9);                                    // asked by each call on the host with the members, with null pointers only
+    g_no_sources = false;
+
+    // session/type: a tap per character, hold and gap 80,000 cycles = 5 ticks of 20 ms at PAL's 985,248 Hz (4.06, rounded up); letters, digits, '*',
+    // the space, RETURN for "\n" (P m[5] bit 1, R m[2] bit 1, I m[4] bit 1, N m[4] bit 7, T m[2] bit 6, SPACE m[7] bit 4, 6 m[2] bit 3, * m[6] bit 1, 7 m[3]
+    // bit 0, RETURN m[0] bit 1)
+    io_tables(true);
+    g_tap_room = 127;
+    CHECK(req(devrpc_type, "session/type", typed("\"PRINT 6*7\\n\"", ",\"session_id\":\"x\""), &c) == TYPED10);
+    CHECK(c == (std::vector<std::string>{ tap({ { 5, 1 } }), tap({ { 2, 1 } }), tap({ { 4, 1 } }), tap({ { 4, 7 } }), tap({ { 2, 6 } }), tap({ { 7, 4 } }),
+                                          tap({ { 2, 3 } }), tap({ { 6, 1 } }), tap({ { 3, 0 } }), tap({ RET }) }));
+    // lower case types the same keys as upper case; "\r" is RETURN too; the shifted characters go with the left SHIFT on their keys
+    CHECK(req(devrpc_type, "session/type", typed("\"aZ\\r\\\"()?<>[]!#$%&'\""), &c) == "{\"c64Cycles\":987654,\"queued\":17}");
+    CHECK(c == (std::vector<std::string>{ tap({ { 1, 2 } }), tap({ { 1, 4 } }), tap({ RET }),
+                                          tap({ LSH, at("2") }), tap({ LSH, at("8") }), tap({ LSH, at("9") }), tap({ LSH, at("/") }), tap({ LSH, at(",") }),
+                                          tap({ LSH, at(".") }), tap({ LSH, at(":") }), tap({ LSH, at(";") }), tap({ LSH, at("1") }), tap({ LSH, at("3") }),
+                                          tap({ LSH, at("4") }), tap({ LSH, at("5") }), tap({ LSH, at("6") }), tap({ LSH, at("7") }) }));
+    // every key named by its own character, unshifted; '^', '_' and the pound sign (as \u00a3 and as UTF-8) on UP_ARROW, LARROW and POUND
+    {
+        const char *own = "+-.:@,*;=/0123456789";            // 20 characters
+        CHECK(req(devrpc_type, "session/type", typed(std::string("\"") + own + "\""), &c) == "{\"c64Cycles\":987654,\"queued\":20}" && c.size() == 20);
+        for (size_t i = 0; i < 20 && i < c.size(); i++) {
+            char one[2] = { own[i], 0 };
+            CHECK(c[i] == tap({ at(one) }));
+        }
+    }
+    CHECK(req(devrpc_type, "session/type", typed("\"^_\\u00a3\xc2\xa3\""), &c) == "{\"c64Cycles\":987654,\"queued\":4}");
+    CHECK(c == (std::vector<std::string>{ tap({ { 6, 6 } }), tap({ { 7, 1 } }), tap({ { 6, 0 } }), tap({ { 6, 0 } }) }));
+    // hold and gap: 20,000 cycles = 2 ticks (1.015 rounded up), 0 = 1 tick (the shortest; 0 would be the base's own 2 and 1), null the default; the
+    // largest is 255 ticks; NTSC's 1,022,727 Hz makes 80,000 cycles 4 ticks (3.91)
+    CHECK(req(devrpc_type, "session/type", typed("\"A\"", ",\"hold_cycles\":20000,\"gap_cycles\":0"), &c) == "{\"c64Cycles\":987654,\"queued\":1}");
+    CHECK(c == std::vector<std::string>{ tap({ { 1, 2 } }, 2, 1) });
+    CHECK(req(devrpc_type, "session/type", typed("\"A\"", ",\"hold_cycles\":null,\"gap_cycles\":5024764"), &c) == "{\"c64Cycles\":987654,\"queued\":1}");
+    CHECK(c == std::vector<std::string>{ tap({ { 1, 2 } }, 5, 255) });
+    g_ntsc = true;
+    CHECK(req(devrpc_type, "session/type", typed("\"A\""), &c) == "{\"c64Cycles\":987654,\"queued\":1}" && c == std::vector<std::string>{ tap({ { 1, 2 } }, 4, 4) });
+    g_ntsc = false;
+    // an empty text types nothing
+    CHECK(req(devrpc_type, "session/type", typed("\"\""), &c) == "{\"c64Cycles\":987654,\"queued\":0}" && c.empty());
+
+    // the whole text is checked first: a character without a key, more than 1,024 characters, a bad hold or gap, no text: -32602, nothing typed
+    std::string k1024(1024, 'A'), k1025(1025, 'A');
+    refusals(devrpc_type, "session/type", {
+        { typed("\"AB{\""), "error -32602 session/type: character 3 (U+007B '{') has no key of the C64; nothing was typed" },
+        { typed("\"AB\\tC\""), "error -32602 session/type: character 3 (U+0009) has no key of the C64; nothing was typed" },
+        { typed("\"x|\""), "error -32602 session/type: character 2 (U+007C '|') has no key of the C64; nothing was typed" },
+        { typed("\"\\\\\""), "error -32602 session/type: character 1 (U+005C '\\') has no key of the C64; nothing was typed" },
+        { typed("\"A\xc3\xa9\""), "error -32602 session/type: character 2 (U+00E9) has no key of the C64; nothing was typed" },
+        { typed("\"A\\u00e9\""), "error -32602 session/type: character 2 (U+00E9) has no key of the C64; nothing was typed" },
+        { typed("\"\\ud83d\\ude00A\""), "error -32602 session/type: character 1 (U+01F600) has no key of the C64; nothing was typed" },
+        { typed("\"\xf0\x9f\x98\x80\""), "error -32602 session/type: character 1 (U+01F600) has no key of the C64; nothing was typed" },
+        { typed("\"A\xff\""), "error -32602 session/type: character 2 (U+FFFD) has no key of the C64; nothing was typed" },
+        { typed("\"" + k1025 + "\""), "error -32602 session/type: 1025 characters: at most 1,024 (split the text)" },
+        { typed("\"A\"", ",\"hold_cycles\":5024765"), "error -32602 session/type: hold_cycles: at most 5024764 cycles (255 ticks of the base's 20 ms timer)" },
+        { typed("\"A\"", ",\"gap_cycles\":\"80000\""), "error -32602 session/type: gap_cycles must be a number of the machine's cycles" },
+        { typed("\"A\"", ",\"hold_cycles\":-1"), "error -32602 session/type: hold_cycles must be a number of the machine's cycles" },
+        { "{}", "error -32602 session/type: text is needed: the characters to type" },
+        { typed("7"), "error -32602 session/type: text is needed: the characters to type" },
+    });
+    g_tap_room = 127;
+    CHECK(req(devrpc_type, "session/type", typed("\"" + k1024 + "\""), &c) == "{\"c64Cycles\":987654,\"queued\":1024}" && c.size() == 127);
+
+    // the base's queue full (keys_tap false): the taps wait and devrpc_poll hands them on as room frees; the answer came when they were kept
+    devrpc_holder_gone();                                        // drops the 897 that wait
+    g_calls.clear();
+    g_tap_room = 3;
+    CHECK(req(devrpc_type, "session/type", typed("\"ABCDE\""), &c) == "{\"c64Cycles\":987654,\"queued\":5}");
+    CHECK(c == (std::vector<std::string>{ tap({ at("A") }), tap({ at("B") }), tap({ at("C") }) }));
+    g_calls.clear();
+    devrpc_poll();
+    CHECK(g_calls.empty());                                      // no room: nothing
+    g_tap_room = 1;
+    devrpc_poll();
+    CHECK(g_calls == std::vector<std::string>{ tap({ at("D") }) });
+    // a RESTORE tap waits behind them, in order
+    CHECK(req(devrpc_key_down, "session/key_down", "{\"key\":\"RESTORE\"}", &c) == "{\"ok\":true,\"pressed\":[]}" && c.empty());
+    g_calls.clear();
+    g_tap_room = 127;
+    devrpc_poll();
+    CHECK(g_calls == (std::vector<std::string>{ tap({ at("E") }), "keys_tap(null,1,0,0)" }));
+    g_calls.clear();
+    devrpc_poll();
+    CHECK(g_calls.empty());
+    // 1,024 taps wait at most: a text, or a RESTORE, that does not fit beside the ones waiting is refused (-32015) and types nothing
+    g_tap_room = 0;
+    CHECK(req(devrpc_type, "session/type", typed("\"" + std::string(1000, 'Q') + "\""), &c) == "{\"c64Cycles\":987654,\"queued\":1000}" && c.empty());
+    CHECK(req(devrpc_type, "session/type", typed("\"" + std::string(25, 'Q') + "\""), &c)
+          == "error -32015 session/type: 1000 taps of earlier calls wait for room in the base's queue (at most 1,024 wait at once): send it again later" && c.empty());
+    CHECK(req(devrpc_type, "session/type", typed("\"" + std::string(24, 'Q') + "\""), &c) == "{\"c64Cycles\":987654,\"queued\":24}" && c.empty());
+    CHECK(req(devrpc_key_down, "session/key_down", "{\"key\":\"RESTORE\"}", &c)
+          == "error -32015 session/key_down: 1024 taps of earlier calls wait for room in the base's queue (at most 1,024 wait at once): send it again later" && c.empty());
+    g_tap_room = 2;
+    g_calls.clear();
+    devrpc_poll();
+    CHECK(g_calls.size() == 2);
+    // the two handed on make room for two more among the 1,024
+    CHECK(req(devrpc_type, "session/type", typed("\"AB\""), &c) == "{\"c64Cycles\":987654,\"queued\":2}" && c.empty());
+    // the holder's end drops them and lets go of every key (keys_release_all): nothing is handed on after it
+    g_calls.clear();
+    devrpc_holder_gone();
+    CHECK(g_calls == std::vector<std::string>{ "keys_release_all()" });
+    g_calls.clear();
+    g_tap_room = 127;
+    devrpc_poll();
+    devrpc_holder_gone();
+    CHECK(g_calls.empty());                                      // once: nothing of this connection is left to let go of
+
+    // session/key_down and session/key_up: every id of the daemon presses and lets go of its matrix bit; `pressed` is what this connection holds
+    for (auto &k : k_ids) {
+        std::string a = req(devrpc_key_down, "session/key_down", std::string("{\"key\":\"") + k.id + "\"}", &c);
+        CHECK(a == std::string("{\"ok\":true,\"pressed\":[\"") + k.id + "\"]}" && c == std::vector<std::string>{ "keys_press(" + mat({ { k.col, k.row } }) + ")" });
+        a = req(devrpc_key_up, "session/key_up", std::string("{\"key\":\"") + k.id + "\"}", &c);
+        CHECK(a == "{\"ok\":true,\"pressed\":[]}" && c == std::vector<std::string>{ "keys_release(" + mat({ { k.col, k.row } }) + ")" });
+    }
+    CHECK(req(devrpc_key_down, "session/key_down", "{\"key\":\"L_SHIFT\",\"source\":\"llm\"}", &c) == "{\"ok\":true,\"pressed\":[\"L_SHIFT\"]}");
+    CHECK(req(devrpc_key_down, "session/key_down", "{\"key\":\"S\"}", &c) == "{\"ok\":true,\"pressed\":[\"L_SHIFT\",\"S\"]}");
+    CHECK(req(devrpc_key_down, "session/key_down", "{\"key\":\"L_SHIFT\"}", &c) == "{\"ok\":true,\"pressed\":[\"L_SHIFT\",\"S\"]}" && c.size() == 1);
+    CHECK(req(devrpc_key_up, "session/key_up", "{\"key\":\"Q\"}", &c) == "{\"ok\":true,\"pressed\":[\"L_SHIFT\",\"S\"]}"
+          && c == std::vector<std::string>{ "keys_release(" + mat({ at("Q") }) + ")" });     // not held here: the base's release all the same
+    // RESTORE: key_down taps the line once (the base's hold and gap, 0 and 0), key_up does nothing; neither is in `pressed`
+    CHECK(req(devrpc_key_down, "session/key_down", "{\"key\":\"RESTORE\"}", &c) == "{\"ok\":true,\"pressed\":[\"L_SHIFT\",\"S\"]}"
+          && c == std::vector<std::string>{ "keys_tap(null,1,0,0)" });
+    CHECK(req(devrpc_key_up, "session/key_up", "{\"key\":\"RESTORE\"}", &c) == "{\"ok\":true,\"pressed\":[\"L_SHIFT\",\"S\"]}" && c.empty());
+    // session/release_keys: what this connection holds, in one release
+    CHECK(req(devrpc_release_keys, "session/release_keys", "{}", &c) == "{\"ok\":true}" && c == std::vector<std::string>{ "keys_release(" + mat({ LSH, at("S") }) + ")" });
+    CHECK(req(devrpc_release_keys, "session/release_keys", "{}", &c) == "{\"ok\":true}" && c.empty());
+    CHECK(req(devrpc_key_down, "session/key_down", "{\"key\":\"B\"}", &c) == "{\"ok\":true,\"pressed\":[\"B\"]}");
+    refusals(devrpc_key_down, "session/key_down", {
+        { "{\"key\":\"FOO\"}", "error -32602 session/key_down: no key \"FOO\": the ids are the TRX64 daemon's (A-Z, 0-9, RETURN, SPACE, L_SHIFT, RUN_STOP, CRSR_DN, RESTORE, ...)" },
+        { "{\"key\":\"a\"}", "error -32602 session/key_down: no key \"a\": the ids are the TRX64 daemon's (A-Z, 0-9, RETURN, SPACE, L_SHIFT, RUN_STOP, CRSR_DN, RESTORE, ...)" },
+        { "{\"key\":\"RETURN_AND_MORE_THAN_ANY\"}", "error -32602 session/key_down: no key \"(longer than any id)\": the ids are the TRX64 daemon's (A-Z, 0-9, RETURN, SPACE, L_SHIFT, RUN_STOP, CRSR_DN, RESTORE, ...)" },
+        { "{}", "error -32602 session/key_down: key is needed: a key id of the TRX64 daemon (A, RETURN, L_SHIFT, RESTORE, ...)" },
+        { "{\"key\":\"\"}", "error -32602 session/key_down: key is needed: a key id of the TRX64 daemon (A, RETURN, L_SHIFT, RESTORE, ...)" },
+        { "{\"key\":65}", "error -32602 session/key_down: key is needed: a key id of the TRX64 daemon (A, RETURN, L_SHIFT, RESTORE, ...)" },
+        { "{\"key\":\"A\",\"at_cycle\":100}", "error -32602 session/key_down: at_cycle is not taken: the device has no cycle-timed input (the key goes when the call comes)" },
+    });
+    refusals(devrpc_key_up, "session/key_up", {
+        { "{\"key\":\"FOO\"}", "error -32602 session/key_up: no key \"FOO\": the ids are the TRX64 daemon's (A-Z, 0-9, RETURN, SPACE, L_SHIFT, RUN_STOP, CRSR_DN, RESTORE, ...)" },
+        { "{\"key\":\"A\",\"at_cycle\":100}", "error -32602 session/key_up: at_cycle is not taken: the device has no cycle-timed input (the key goes when the call comes)" },
+    });
+
+    // session/joystick_set: the port's five lines exactly (bits 0-4 up, down, left, right, fire); session/joystick_clear lets go of one port or both
+    CHECK(req(devrpc_joystick_set, "session/joystick_set", "{\"port\":2,\"fire\":true}", &c) == "{\"ok\":true}" && c == std::vector<std::string>{ "joy_set(2,16)" });
+    CHECK(req(devrpc_joystick_set, "session/joystick_set", "{\"port\":1,\"up\":true,\"left\":true,\"fire\":false,\"down\":null}", &c) == "{\"ok\":true}"
+          && c == std::vector<std::string>{ "joy_set(1,5)" });
+    CHECK(req(devrpc_joystick_set, "session/joystick_set", "{\"port\":2,\"up\":true,\"down\":true,\"left\":true,\"right\":true,\"fire\":true}", &c)
+          == "{\"ok\":true}" && c == std::vector<std::string>{ "joy_set(2,31)" });
+    CHECK(req(devrpc_joystick_set, "session/joystick_set", "{\"port\":2,\"right\":true}", &c) == "{\"ok\":true}" && c == std::vector<std::string>{ "joy_set(2,8)" });
+    CHECK(req(devrpc_joystick_set, "session/joystick_set", "{\"port\":1}", &c) == "{\"ok\":true}" && c == std::vector<std::string>{ "joy_set(1,0)" });
+    CHECK(req(devrpc_joystick_clear, "session/joystick_clear", "{\"port\":2}", &c) == "{\"ok\":true}" && c == std::vector<std::string>{ "joy_set(2,0)" });
+    CHECK(req(devrpc_joystick_clear, "session/joystick_clear", "{}", &c) == "{\"ok\":true}" && c == (std::vector<std::string>{ "joy_set(1,0)", "joy_set(2,0)" }));
+    CHECK(req(devrpc_joystick_clear, "session/joystick_clear", "{\"port\":null}", &c) == "{\"ok\":true}" && c.size() == 2);
+    refusals(devrpc_joystick_set, "session/joystick_set", {
+        { "{\"port\":3,\"fire\":true}", "error -32602 session/joystick_set: port must be 1 or 2" },
+        { "{\"port\":0}", "error -32602 session/joystick_set: port must be 1 or 2" },
+        { "{\"fire\":true}", "error -32602 session/joystick_set: port must be 1 or 2" },
+        { "{\"port\":\"2\"}", "error -32602 session/joystick_set: port must be 1 or 2" },
+        { "{\"port\":2,\"up\":1}", "error -32602 session/joystick_set: up must be true or false" },
+        { "{\"port\":2,\"fire\":\"yes\"}", "error -32602 session/joystick_set: fire must be true or false" },
+        { "{\"port\":2,\"fire\":true,\"at_cycle\":5}", "error -32602 session/joystick_set: at_cycle is not taken: the device has no cycle-timed input (the lines change when the call comes)" },
+    });
+    refusals(devrpc_joystick_clear, "session/joystick_clear", {
+        { "{\"port\":3}", "error -32602 session/joystick_clear: port must be 1 or 2 (none: both)" },
+        { "{\"port\":0}", "error -32602 session/joystick_clear: port must be 1 or 2 (none: both)" },
+        { "{\"at_cycle\":5}", "error -32602 session/joystick_clear: at_cycle is not taken: the device has no cycle-timed input (the lines change when the call comes)" },
+    });
+
+    // the holder's end (D9): keys_release_all when it pressed or queued a key, joy_release_all when it holds a line; nothing else
+    devrpc_holder_gone();                                        // B held from above, no line
+    CHECK(g_calls == std::vector<std::string>{ "keys_release_all()" });
+    req(devrpc_joystick_set, "session/joystick_set", "{\"port\":2,\"down\":true}");
+    g_calls.clear();
+    devrpc_holder_gone();
+    CHECK(g_calls == std::vector<std::string>{ "joy_release_all()" });
+    req(devrpc_joystick_set, "session/joystick_set", "{\"port\":2,\"down\":true}");
+    req(devrpc_joystick_clear, "session/joystick_clear", "{\"port\":2}");    // let go of by itself: nothing left
+    req(devrpc_type, "session/type", typed("\"A\""));
+    g_calls.clear();
+    devrpc_holder_gone();
+    CHECK(g_calls == std::vector<std::string>{ "keys_release_all()" });
+    g_calls.clear();
+    devrpc_holder_gone();
+    CHECK(g_calls.empty());
+
+    // session/reset lets go after the operation (api.md 4.15.20.1: a reset through the operations lets go of nothing); not when the operation refused
+    req(devrpc_key_down, "session/key_down", "{\"key\":\"A\"}");
+    req(devrpc_joystick_set, "session/joystick_set", "{\"port\":1,\"fire\":true}");
+    g_tap_room = 0;
+    req(devrpc_type, "session/type", typed("\"XYZ\""));
+    g_op_code = OPE_FAILED;
+    g_op_msg = "No program yet";
+    CHECK(req(devrpc_reset, "session/reset", "{}", &c) == "error -32013 No program yet" && c == std::vector<std::string>{ "machine.cold_reset()" });
+    g_op_code = OPE_OK;
+    g_op_msg = "";
+    CHECK(req(devrpc_reset, "session/reset", "{\"mode\":\"soft\"}", &c) == "{\"mode\":\"soft\",\"c64Cycles\":987654,\"paused\":false,\"pc\":4660}");
+    CHECK(c == (std::vector<std::string>{ "machine.warm_reset()", "keys_release_all()", "joy_release_all()" }));
+    CHECK(req(devrpc_key_up, "session/key_up", "{\"key\":\"Z\"}") == "{\"ok\":true,\"pressed\":[]}");      // A is no longer held here
+    g_tap_room = 127;
+    g_calls.clear();
+    devrpc_poll();
+    CHECK(g_calls.empty());                                      // the taps that waited went with the reset
+    CHECK(req(devrpc_reset, "session/reset", "{}", &c) == "{\"mode\":\"cold\",\"c64Cycles\":987654,\"paused\":false,\"pc\":4660}"
+          && c == std::vector<std::string>{ "machine.cold_reset()" });           // nothing of this connection left
+    s_api.io = 0;
+}
+
 // §3.10: a path a held medium would not be named by (over 190 characters with an extension of 4) is refused before a file is made; 190 is taken
 static void held_path(void)
 {
@@ -985,6 +1328,7 @@ int main(void)
     media();
     machine();
     held_path();
+    input();
 
     printf("test_devrpc: %d checks, %d failed\n", g_checks, g_fails);
     return g_fails ? 1 : 0;

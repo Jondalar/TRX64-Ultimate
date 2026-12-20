@@ -1,8 +1,7 @@
 # U46 — C64RE drives trx64u over the runtime RPC natively: no REST, no bridge
 
 **Status:** 2026-12-20, agreed with C64RE (its review the same day), Alex's three answers in (D11-D13). Building on branch `u46-c64re-rpc`:
-P1-P6 and P1b built (§9); P7-P8 open. Input (§3.2) calls the base's B1 (§6), which SDK 0.6.8 carries (MultiCore T333, base 4.4); pinned
-2026-12-20.
+P1-P7 and P1b built (§9); P8 (docs) left. Input (§3.2) calls the base's B1 (§6), which SDK 0.6.8 carries (MultiCore T333, base 4.4).
 **Repo:** TRX64-Ultimate: `software/trx64u/monitor/` (monsrv.cc/.h, lib_monitor.cc, a new devrpc.cc), `software/trx64u/trxmon/` (rpc.h,
 trxmon_rpc.c), `software/trx64u/app/toml_b.toml` (the monitor's heap), `software/trx64u/pack_cor.sh` (the core version), `tests/monsrv`, a new
 `tests/devrpc`, `tools/emu_ops.py`. C64ReverseEngineeringMCP changes its own side (§4, "C64RE"); not written from here.
@@ -108,14 +107,18 @@ C64RE already reports an id-null error and a close 1013 verbatim and does not re
 
 | Method | Params | Result | Device | Refusals |
 |---|---|---|---|---|
-| `session/type` | `text`, `hold_cycles` (80000), `gap_cycles` (80000) | `{c64Cycles, queued}` | each character a tap of its key through B1; `"\n"`, `"\r"` = RETURN; the daemon's table (TRX64 `trx64-core/src/keyboard.rs:18-71`) plus `^` UP_ARROW, `_` LARROW, `£` POUND (C64RE `rest-map.ts:15-53`); hold and gap become ticks of the base's 20 ms REST timer, rounded up, from the machine's `cpu_hz` (`monlib.h:23-33`) | the whole text is checked first: a character without a key -32602 naming it, nothing typed (the daemon skips it, `keyboard.rs:237`; C64RE refuses it, `c64u-backend.ts:679-681`); more than 1,024 characters -32602 (C64RE splits longer text) |
-| `session/key_down`, `session/key_up` | `key` | `{ok, pressed}` | press / release the key's matrix bit through B1; `pressed` is what this connection holds | ids exactly as the daemon's (`keyboard.rs:18-46`); an unknown id -32602 by name (the daemon stores it, `keyboard.rs:268-272`); `at_cycle` -32602 (no cycle-timed input on hardware) |
-| (RESTORE) | `key: "RESTORE"` | as above | not a matrix key: `key_down` taps the RESTORE line once, `key_up` does nothing (as `keyboard.rs:313-320`) | |
-| `session/release_keys` | none | `{ok}` | every key this connection holds let go; joysticks stay | |
-| `session/joystick_set` | `port` 1 or 2, `up`, `down`, `left`, `right`, `fire` (false) | `{ok}` | the port's lines through B1, held until changed | another port -32602 (the daemon takes anything else as port 2, `main.rs:7519`); `at_cycle` -32602 |
-| `session/joystick_clear` | `port` (none: both) | `{ok}` | the lines let go | another port -32602 |
+| `session/type` | `text`, `hold_cycles` (80000), `gap_cycles` (80000) | `{c64Cycles, queued}` | each character a tap of its key through B1 (`keys_tap`; a shifted character with the left SHIFT in the same tap); `"\n"`, `"\r"` = RETURN; the daemon's table (TRX64 `trx64-core/src/keyboard.rs:18-71`) plus `^` UP_ARROW, `_` LARROW, `£` POUND (C64RE `rest-map.ts:15-53`); hold and gap become ticks of the base's 20 ms REST timer, rounded up, at least 1, from the machine's `cpu_hz` (`monlib.h:23-33`); the taps the base's queue (127) has no room for wait in `devrpc.cc` (1,024 at most) and the monitor's poll hands them on | the whole text is checked first: a character without a key -32602 naming it (its place and U+ code), nothing typed (the daemon skips it, `keyboard.rs:237`; C64RE refuses it, `c64u-backend.ts:679-681`); more than 1,024 characters -32602 (C64RE splits longer text); a hold or gap that is no number or more than 255 ticks -32602; more taps than 1,024 waiting -32015 |
+| `session/key_down`, `session/key_up` | `key` | `{ok, pressed}` | press / release the key's matrix bit through B1 (`keys_press`, `keys_release`); `pressed` is what this connection holds, in the order pressed | ids exactly as the daemon's (`keyboard.rs:18-46`); an unknown id -32602 by name (the daemon stores it, `keyboard.rs:268-272`); `at_cycle` -32602 (no cycle-timed input on hardware) |
+| (RESTORE) | `key: "RESTORE"` | as above | not a matrix key: `key_down` taps the RESTORE line once (the base's hold and gap, in order with the taps of `session/type`), `key_up` does nothing (as `keyboard.rs:313-320`); never in `pressed` | as `session/type`'s -32015 |
+| `session/release_keys` | none | `{ok}` | every key this connection holds let go (one `keys_release`); joysticks and waiting taps stay | |
+| `session/joystick_set` | `port` 1 or 2, `up`, `down`, `left`, `right`, `fire` (false) | `{ok}` | the port's five lines become exactly these through B1 (`joy_set`), held until changed | another or no port -32602 (the daemon takes anything else as port 2, `main.rs:7519`); a line that is not true, false or null -32602; `at_cycle` -32602 |
+| `session/joystick_clear` | `port` (none: both) | `{ok}` | the lines let go (`joy_set` with 0) | another port -32602; `at_cycle` -32602 |
 
-A library has no way to the C64's keys or joystick lines today: §6 B1.
+Each of them asks first whether the base has the members (`SVC_HAS`, base 4.4) and whether the host has the sources behind them
+(`input_held` answers true; a host without them ignores the calls, api.md 4.15.20.1): -32013 "this base has no key and joystick input" or
+"this host has no key and joystick sources", before the params are read. The sources are REST's `machine:input`, shared: a REST release
+lets go of what this connection pressed, and the other way round. A tap runs on the base's 20 ms timer, not on the CPU's cycles: one whose
+ticks run out while the machine stands (a breakpoint, the menu) is not seen by it (api.md 4.15.20.3).
 
 ### 3.3 Media and programs
 
@@ -151,7 +154,7 @@ ping's list and refuses them itself (`src/runtime/c64u/routing.ts`).
 
 | Method | Params | Result | Device | Refusals |
 |---|---|---|---|---|
-| `session/reset` | `mode` "soft" / "cold" (default "cold", as the daemon: `main.rs:7820-7841`) | `{mode, c64Cycles, paused, pc}` | soft: op `machine.warm_reset` (MultiCore `coreapp/src/boot.cc` `boot_warm_reset`); cold: op `machine.cold_reset` (`boot_cold_reset`), the op the base's `machine:reboot` named (U24 B7). trx64u's core has no warm reset hook (`base/lib_trx64u.cc` `core_hooks`), so the base's warm reset is its cold reset: both hold the C64 in reset, apply the reset-time settings and let it go; RAM stays (measured: a byte at $C000), unlike the daemon's cold reset, which cycles the power. Then every key and line this connection holds is let go (B1, P7) | another `mode` -32602 (the daemon takes any other text as cold); the op's refusal (a write-back first, no program yet: `boot.cc` `flush_first`, `need_program`) -32013 |
+| `session/reset` | `mode` "soft" / "cold" (default "cold", as the daemon: `main.rs:7820-7841`) | `{mode, c64Cycles, paused, pc}` | soft: op `machine.warm_reset` (MultiCore `coreapp/src/boot.cc` `boot_warm_reset`); cold: op `machine.cold_reset` (`boot_cold_reset`), the op the base's `machine:reboot` named (U24 B7). trx64u's core has no warm reset hook (`base/lib_trx64u.cc` `core_hooks`), so the base's warm reset is its cold reset: both hold the C64 in reset, apply the reset-time settings and let it go; RAM stays (measured: a byte at $C000), unlike the daemon's cold reset, which cycles the power. Then, as the op lets go of nothing (api.md 4.15.20.1), the keys and lines of this connection go: `keys_release_all` (every key, queued tap and RESTORE, REST's too: the sources are shared) when it pressed or queued one, `joy_release_all` when it holds a line, and its taps that wait in `devrpc.cc` are dropped (P7) | another `mode` -32602 (the daemon takes any other text as cold); the op's refusal (a write-back first, no program yet: `boot.cc` `flush_first`, `need_program`) -32013 |
 | `session/power` | `op` "off" / "on" | `{op, powered: false, c64Cycles, paused, pc}` | off: the answer is sent first, then op `machine.power_off` (`base/u64cfg.cc` `op_power_off`: the medium flushed, the ESP32 told) from the monitor's poll 200 ms later (`devrpc.cc` `devrpc_poll`, its outcome logged); the board and its network go | "on" -32013 "the board cannot switch itself on"; another `op` -32602 |
 
 ### 3.6 The frame
@@ -176,16 +179,16 @@ the op answered OK, cleared by `stream/stop`); a stop that fails there is writte
 |---|---|---|---|
 | -32700 | | parse error | `trxmon_rpc.c:1891` (unchanged) |
 | -32600 | | invalid request, request too large | `trxmon_rpc.c:1891`, `:1913` (unchanged) |
-| -32601 | | unknown method | `not_offered` (unchanged; each REST row goes with the part that serves its methods) |
+| -32601 | | unknown method | `not_offered`: the sandbox, T20 and trace rows with their way out; its REST rows went with the parts that serve their methods (P7 cut the last), so what is not served (`session/pot_`, `session/screenshot`, `device/`, ...) is "method not found" |
 | -32602 | | bad params | (unchanged) |
 | -32603 | | internal: the answer does not fit, a step did not stop | `trxmon_rpc.c:95`, `:838` (unchanged) |
 | -32001 | `RPC_BUSY_CODE` | the board is held by another client; only on a refused connection, id null | `rpc.h:21`, `monsrv.cc:405` |
 | -32010 | `RPC_TOKEN_MISSING` | the base gates and the upgrade carried no `t=`; handshake refusal, id null, close 1008 | new |
 | -32011 | `RPC_TOKEN_REFUSED` | the upgrade's `t=` is not the UI service's token; handshake refusal, id null, close 1008 | new |
 | -32012 | `RPC_TOKEN_NEEDED` | the gate came on while a holder without an accepted token held the board (D8): id null, close 1008, the holder dropped | `monsrv.cc` `gate_close` (P1b; before it, the per-method refusal) |
-| -32013 | `RPC_REFUSED` | the device refused the request; the reason in the message (an op's message, "on", a full medium, a hash mismatch) | new |
+| -32013 | `RPC_REFUSED` | the device refused the request; the reason in the message (an op's message, "on", a full medium, a hash mismatch, no key input on this base) | new |
 | -32014 | `RPC_NO_MEMORY` | no memory for the request | `devrpc.cc` `upload/begin` (the folder's listing, the upload's block; P4) and `media/mount` (the hash's piece; P5); since P1b the gate's parse is out of `monsrv.cc` |
-| -32015 | `RPC_NOT_NOW` | the machine or the ring cannot do it now (a run waits for its stop, no debug block, a frame left the ring, ...) | replaces trxmon's 22 uses of -32001 (`trxmon_rpc.c:583` ... `:1699`) |
+| -32015 | `RPC_NOT_NOW` | the machine or the ring cannot do it now (a run waits for its stop, no debug block, a frame left the ring, 1,024 taps already wait, ...) | replaces trxmon's 22 uses of -32001 (`trxmon_rpc.c:583` ... `:1699`); `devrpc.cc` `taps_room` (P7) |
 
 None of -32010 to -32015 is used in trxmon or in the TRX64 daemon (which uses -32000 to -32003). The daemon uses -32001 for "cannot now"
 (94 places); on the device that meaning moves to -32015 (D4). C64RE compares no code but -32601 (`c64u-backend.ts:502`).
@@ -304,13 +307,13 @@ comment follows each change.
   the token from `POST /v1/ui/grant` (`emu_ops.py:446-450`). Checks: no `t=` and a wrong `t=` refused with -32010 / -32011; `ping` with
   `t=&client=emu` lists every method of §3; a second connection is refused naming "emu"; a D64 uploaded, `media/mount`, `drive_status` shows
   its path; a PRG uploaded, `runtime/run_prg`, the screen shows it ran (`c64_screen`); `session/load_prg` leaves READY; soft and cold reset.
-  Input (P7) types `PRINT 1+1` and reads 2 on the screen. D8's close of a holder without the token is the host test's: the emulator's UI
-  service gates the network before `emu_ops.py` can connect (the REST service already asks for a token), so it cannot easily hold the
-  board before the gate comes on. Streams (P3): ue2emu models the FPGA's stream generators (u64-emulator's S24) and
-  hands their datagrams to its user-mode network, which delivers a datagram to the host as that network sees it on the host's own
-  127.0.0.1 (the address the busy refusal names as the holder's); `emu_ops.py` receives them there. What it does not model is the board's:
-  the packets spread over the frame (ue2emu sends a frame's datagrams in one burst, S24 §5), a real network between board and host (a
-  firewall, another subnet), the still (none, D11).
+  Input (P7) types `PRINT 6*7` and reads 42 on the screen; a program reads the keys and joystick lines back from CIA 1. D8's close of a
+  holder without the token is the host test's: the emulator's UI service gates the network before `emu_ops.py` can connect (the REST
+  service already asks for a token), so it cannot easily hold the board before the gate comes on. Streams (P3): ue2emu models the FPGA's
+  stream generators (u64-emulator's S24) and hands their datagrams to its user-mode network, which delivers a datagram to the host as that
+  network sees it on the host's own 127.0.0.1 (the address the busy refusal names as the holder's); `emu_ops.py` receives them there. What
+  it does not model is the board's: the packets spread over the frame (ue2emu sends a frame's datagrams in one burst, S24 §5), a real
+  network between board and host (a firewall, another subnet), the still (none, D11).
 - **Board (Alex, with C64RE after its change).** C64RE selects the board by address with its token; without it, it reports the token
   refusal. A second C64RE gets "held by ...". Type `PRINT 1+1`. Upload and run a PRG; `load_prg` leaves READY. Upload and run an EasyFlash
   CRT, then the 4 MB test CRT. Upload a D64, mount it, `LOAD"$",8`. Joystick port 2 in a game. A picture from the video stream (C64RE's
@@ -518,3 +521,40 @@ Found on the way (no code changed here):
   `partition`), comments on whose account a linked library's calls go (T333 §6). Heap unchanged. `ci/lint.sh core:trx64u` green (monsrv 137,
   devrpc 263); `pack_cor.sh --emu` (bitstream fw-bit-c64u-2cb4558165227250, 4070f777): 433 lines, none missing either way; ping's
   `firmware_version` "0.3.5-dev+4efa895a"; P1-P6's checks, U45 (50) and K11 (25) pass.
+- **2026-12-20: P7 built** (keys and joysticks, on B1). `devrpc.cc`: `session/type`, `session/key_down`, `session/key_up`,
+  `session/release_keys`, `session/joystick_set`, `session/joystick_clear` (§3.2) through `SvcIo`'s members of base 4.4; the key ids and
+  their matrix bits as the daemon's, at the index of the KERNAL 901227-03's decode tables (`$EB81`, `$EBC2`; read from the ROM); the text
+  decoded from the request itself (mjson's `json_str` turns a `\u` escape above U+007F into `?`, so `£` would be lost); `session/reset`
+  and the holder's end let go (`input_let_go`). trxmon_rpc.c: the six rows in `methods[]`, `rpc_cycles` for `c64Cycles`; `not_offered`'s
+  last REST rows (`session/type`, `key_`, `release_keys`, `joystick_`, `pot_`, `screenshot`, `frame_indices`, `device/`,
+  `runtime/swap_disk_and_continue`, `runtime/render_screen`) and their text ("media, machine and input are the Ultimate's REST API") gone.
+  Heap: none (`heap_peak` stays 44,904); the taps that wait are static, 3,072 bytes in `.bss` (1,024 x 3) and 79 more of state, and the code
+  with them makes the app image 10,304 bytes larger: the app's heap is 9,641,760 bytes (9,652,064 at the pin). Differences from the draft
+  (§3.2 fixed): the base's queue holds 127 taps, so the taps that do not fit wait in `devrpc.cc` (1,024 at most, fed by `devrpc_poll`) and
+  `session/type` answers when they are kept; more than 1,024 waiting -32015 (the draft named no code); a base without the members, or a host
+  without the sources (`input_held` false), -32013 before the params; `joystick_clear` refuses `at_cycle` (§3's rule); a line of
+  `joystick_set` that is not a boolean -32602; RESTORE is never in `pressed`; ticks at least 1 (0 would be the base's 2 and 1). D9 and the
+  reset let go with `keys_release_all` and `joy_release_all` (only when this connection pressed or queued a key, or holds a line): the sources
+  are shared and keep no state per caller (api.md 4.15.20.1), so that also lets go of what REST holds then. Checks: `tests/devrpc` 532 (263
+  before, then 269: all 64 key ids pressed and let go with their bits; `PRINT 6*7\n` and the shifted characters with the left SHIFT; lower
+  case, `\r`, `^`, `_`, `£` as `\u00a3` and as UTF-8; hold and gap in ticks for PAL and NTSC, 0, the largest; 15 refusals of `type` with
+  nothing typed (characters without a key, surrogates, a broken UTF-8 byte, 1,025 characters, the ticks, no text); the queue full: taps held
+  back, fed by the poll in order with a RESTORE, -32015 at 1,024 waiting; `pressed` in order without doubles; `release_keys`; the joystick
+  bits, both ports, the refusals; a base before 4.4, no `io`, and a host without the sources: -32013, nothing called; the holder's end and
+  `session/reset` letting go exactly what was pressed, once, not after a refused reset). Negative controls, not committed, each failed (28):
+  row and column swapped (139 checks), no SHIFT (1), hold and gap swapped (2), ticks rounded down (29), a full queue ignored (7), 1,024 never
+  refused (2), `keys_release_all` without a key pressed (5), no `joy_release_all` (2), no release at the holder's end (12), none after the
+  reset (3), no `SVC_HAS` (10), no sources probe (11), RESTORE without its line (2), `key_up` RESTORE releasing (1), `release_keys` calling
+  nothing (1), the joystick bits reversed (3), `joystick_clear` without a port on port 1 only (2), `\r` not RETURN (2), no `\u` decoding
+  (4), `at_cycle` taken (2), 1,025 characters taken (1), a bad character typed in part (34), the poll not feeding (8), `pressed` with doubles
+  (4), lower case refused (3), `£` not mapped (2), surrogates not joined (1); a first `SVC_HAS` control that dropped one of the seven checks
+  passed (the other six still refuse a 4.3 table) and was replaced by dropping all seven. `ci/lint.sh core:trx64u` green; `pack_cor.sh
+  --emu` (bitstream fw-bit-c64u-2cb4558165227250, 4070f777): 433 lines, none missing either way; `emu_ops.py`'s input check on the base's
+  sources in ue2emu (MATRIX_KEYB and the joystick lines): ping lists the six methods, `session/screenshot` -32601 "method not found";
+  `session/type` with the defaults `?CHR$(147)` and `PRINT 6*7`: the screen `PRINT 6*7` / `42` / `READY.`; 138 characters (the 64 whose
+  screen codes are $00-$3F, twice, and 0-9, 2 + 1 ticks: more than the base's 127) in screen RAM from the cursor ($0478) as $00-$3F twice and
+  $30-$39; a program copying CIA 1 ($DC00 with column 7 driven, $DC01) and counting NMIs: port 2 fire $6F, up and left $7A, port 1 down and
+  right $DC01 $F5, cleared $7F/$FF; SPACE $EF, SPACE and Q $AF, Q $BF, `release_keys` $FF; RESTORE one NMI, `key_up` none more; SPACE and
+  fire let go by `session/reset` (soft) and Q and down by the holder's end; the refusals (`{`, 10,000,000 cycles, `FOO`, `at_cycle`, port
+  3). P1-P6's checks, U45 (50) and K11 (25) pass. Not run: the board (P8), NTSC ticks (host test only), a tap lost while the machine stands
+  (api.md 4.15.20.3), REST and the RPC pressing keys at once.
