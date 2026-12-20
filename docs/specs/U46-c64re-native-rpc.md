@@ -1,7 +1,8 @@
 # U46 — C64RE drives trx64u over the runtime RPC natively: no REST, no bridge
 
 **Status:** 2026-12-20, agreed with C64RE (its review the same day), Alex's three answers in (D11-D13). Branch `u46-c64re-rpc`:
-P1-P7 built (P1b with them); P8 docs done; board test pending (with C64RE after its change: `docs/board-tests-pending.md` §1d). Input (§3.2)
+P1-P8 done (P1b with them); board test passed 2026-12-20 with C64RE (`docs/board-tests-pending.md` §1d, results in §9) except the immediate
+re-select, which waits for C64RE keeping the token (its side). Input (§3.2)
 calls the base's B1 (§6), which SDK 0.6.8 carries (MultiCore T333, base 4.4).
 **Repo:** TRX64-Ultimate: `software/trx64u/monitor/` (monsrv.cc/.h, lib_monitor.cc, a new devrpc.cc), `software/trx64u/trxmon/` (rpc.h,
 trxmon_rpc.c), `software/trx64u/app/toml_b.toml` (the monitor's heap), `software/trx64u/pack_cor.sh` (the core version), `tests/monsrv`, a new
@@ -575,3 +576,21 @@ Found on the way (no code changed here):
   refused (-32602 "no drive there") instead of ejecting drive A as §3.3 says.
 - **2026-12-20: `media/unmount` "auto" fixed.** Without a cartridge in, `role` "auto" now ejects drive A whatever its bus ID; it no longer goes
   through `drive_unit`. `tests/devrpc` 533 checks (bus ID 9, "auto", no cartridge: `drive.eject`); the negative control (the old path) fails.
+- **2026-12-20: board test** (CI build 118e3958 as `/SD/cores/trx64u-u46.cor`, firmware 0.3.5-dev+4efa895a, PAL; C64RE's workbench on its
+  branch for spec 923 held the board, the C64RE session drove §1d through it, Alex watched the screen; media synthetic). Passed:
+  - Handshake: no `t=` -32010 and a wrong one -32011, close 1008, the board not held; with the token `ping` named the device (core
+    0.4.3-dev+118e3958, canvas 384x272) and the limits. A second WebSocket while held: -32001 naming the holder's `client=` and address,
+    close 1013 (the busy check comes before the token).
+  - Streams to the socket's local address (no `stream_host`): in about 3 s video 11,689 datagrams, 172 frames, none incomplete or lost; audio
+    858 packets, none lost.
+  - Media: a D64 uploaded (174,848 B, 2.3 s; `upload/begin` 1.2 s with the cleanup), mounted (2.4 s), `LOAD"$",8` and LIST showed it; a PRG
+    run (`BASIC RUN`, the program's border colour set), `load_prg` with `reset: true`; an 8 KiB CRT run (its loop at $800F) and removed
+    (BASIC back).
+  - Drive and machine: power off (`?DEVICE NOT PRESENT  ERROR` after a reset), on with the disk still in, `drive_reset`, both resets (about
+    1 s each, the same reset).
+  - Input: `PRINT 6*7` typed, 42 shown; SPACE down and up; joystick port 2 fire read $6F in $DC00 at 0, 20, 100 and 200 ms after the answer
+    and $7F after the clear: no lag on the board (the 100-200 ms C64RE saw under ue2emu are the emulator's). Taps typed right after a reset
+    are lost because the KERNAL clears its keyboard buffer while it starts (expected; C64RE waits 3 s).
+  - Release with SPACE held and both streams running: no datagram on the old ports from 10 ms after, and the key let go.
+  Open, C64RE's side: the immediate re-select on the board (the workbench forgot the token at release; Alex decided C64RE fetches it with
+  the grant and keeps it per board). The device's half (the holder dropped before accept) is in the host test and in C64RE's emulator runs.
