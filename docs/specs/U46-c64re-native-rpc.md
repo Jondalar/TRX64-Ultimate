@@ -1,8 +1,8 @@
 # U46 — C64RE drives trx64u over the runtime RPC natively: no REST, no bridge
 
 **Status:** 2026-12-20, agreed with C64RE (its review the same day), Alex's three answers in (D11-D13). Branch `u46-c64re-rpc`:
-P1-P8 done (P1b with them); board test passed 2026-12-20 with C64RE (`docs/board-tests-pending.md` §1d, results in §9) except the immediate
-re-select, which waits for C64RE keeping the token (its side). Input (§3.2)
+P1-P8 done (P1b with them); board test passed 2026-12-20 with C64RE (`docs/board-tests-pending.md` §1d, results in §9). Done (Alex
+2026-12-20); the immediate re-select on the board is C64RE's (its token store, spec 923), not this spec's. Input (§3.2)
 calls the base's B1 (§6), which SDK 0.6.8 carries (MultiCore T333, base 4.4).
 **Repo:** TRX64-Ultimate: `software/trx64u/monitor/` (monsrv.cc/.h, lib_monitor.cc, a new devrpc.cc), `software/trx64u/trxmon/` (rpc.h,
 trxmon_rpc.c), `software/trx64u/app/toml_b.toml` (the monitor's heap), `software/trx64u/pack_cor.sh` (the core version), `tests/monsrv`, a new
@@ -594,3 +594,5 @@ Found on the way (no code changed here):
   - Release with SPACE held and both streams running: no datagram on the old ports from 10 ms after, and the key let go.
   Open, C64RE's side: the immediate re-select on the board (the workbench forgot the token at release; Alex decided C64RE fetches it with
   the grant and keeps it per board). The device's half (the holder dropped before accept) is in the host test and in C64RE's emulator runs.
+- **2026-12-20: done** (Alex: "U46 ist gut ... wenn dann ist es ein Fix im MCP mit dem Handshake und Auth mit Token. Du bist damit fertig").
+  The immediate re-select on the board is left to C64RE (spec 923, its token store; 18 ms under ue2emu).

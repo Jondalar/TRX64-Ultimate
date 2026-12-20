@@ -154,7 +154,7 @@ ring, Timewarp, monitor and SID sockets, with Gideon's app until the generic cor
 | U43 | 🔨 | A fork's pull request builds no gateware: the maintainer reads it and pushes its commit to a branch here, whose ordinary run builds it (Alex) | On `integration` (PR #46); open: the first fork PR after it | [U43](docs/specs/U43-fork-prs-one-path.md) |
 | U44 | ✅ | Turbo: one write to $DF01 starts one REU transfer, not two (issue #43, PR #45 by NebulaSleuth) | Done 2026-12-17: on `integration` (PR #47, a273ee8), run 50053774483 green; board S4 passed (EXTRA 0); issue #43 closed | [U44](docs/specs/U44-reu-turbo-double-start.md) |
 | U45 | ✅ | trx64u's ROM rows: the core's own roms folder, not `/flash/roms` (#48), and the file selector, not a typed path (#49) (Alex) | Done 2026-12-18: step 1 (#48, PR #50) and step 2 (#49, PR #51) on `integration`, SDK 0.6.7; board S4 passed; in v0.4.3 (`main` 70db4608, PR #54) | [U45](docs/specs/U45-rom-rows-own-folder.md) |
-| U46 | 🔨 | C64RE drives trx64u over the runtime RPC natively: token handshake on 4312, one client, input/media/drives/machine/streams/upload as RPC methods; no REST, no bridge (issue #57, Alex) | Built; board test passed 2026-12-20 (re-select at once waits for C64RE's token store); next: PR into integration | [U46](docs/specs/U46-c64re-native-rpc.md) |
+| U46 | 🔨 | C64RE drives trx64u over the runtime RPC natively: token handshake on 4312, one client, input/media/drives/machine/streams/upload as RPC methods; no REST, no bridge (issue #57, Alex) | Done 2026-12-20: board test passed with C64RE; PR #59 into integration | [U46](docs/specs/U46-c64re-native-rpc.md) |
 | T69 | ❌ | SID filter profiles for reSID8 | – (won't do) | [T69](docs/todo/T69.md) |
 
 ## Parked: platform, other cores, the old U64

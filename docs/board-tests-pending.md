@@ -210,7 +210,7 @@ refusal per method.
 
 ## 1d. U46: C64RE drives trx64u over the RPC (CI build of branch `u46-c64re-rpc`, C64RE after its change)
 
-**PASSED 2026-12-20** (build 118e3958) except the immediate re-select (C64RE keeps no token yet); results in [U46](specs/U46-c64re-native-rpc.md) §9.
+**PASSED 2026-12-20** (build 118e3958); the immediate re-select is C64RE's (spec 923, Alex: U46 done). Results in [U46](specs/U46-c64re-native-rpc.md) §9.
 
 Alex and the C64RE session together. What is built and what each answer means: [U46](specs/U46-c64re-native-rpc.md) §3 and
 the manual, [6. Connecting C64RE](manual/06-monitor.md#connecting-c64re).
