@@ -18,7 +18,7 @@ function and the apps. It describes release `0.3.1`, build `main-d94aa68e` (host
 | [3. Action menu](03-action-menu.md) | The task menu: machine, drive, configuration, streams, developer |
 | [4. Settings](04-settings.md) | Every settings page and item, with values, defaults and what they do on this bitstream |
 | [5. Cartridges](05-cartridges.md) | CRT files, real cartridges in the port, saving changes, the cartridge tool `trex_crt` |
-| [6. Monitor](06-monitor.md) | The monitor in the firmware: commands, breakpoints, observers, the C64RE connection |
+| [6. Monitor](06-monitor.md) | The monitor in the firmware: commands, breakpoints, observers; the C64RE connection as `trx64u` has it now |
 | [7. Timewarp](07-timewarp.md) | Rewinding the machine, the Timewarp bar, saving the state with its medium and loading it back |
 | [8. Apps](08-apps.md) | Installing apps; `softboot` and `unzip` |
 | [9. Network](09-network.md) | REST API, FTP, Telnet, streams, discovery |

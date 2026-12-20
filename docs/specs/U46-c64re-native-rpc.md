@@ -1,7 +1,8 @@
 # U46 — C64RE drives trx64u over the runtime RPC natively: no REST, no bridge
 
-**Status:** 2026-12-20, agreed with C64RE (its review the same day), Alex's three answers in (D11-D13). Building on branch `u46-c64re-rpc`:
-P1-P7 and P1b built (§9); P8 (docs) left. Input (§3.2) calls the base's B1 (§6), which SDK 0.6.8 carries (MultiCore T333, base 4.4).
+**Status:** 2026-12-20, agreed with C64RE (its review the same day), Alex's three answers in (D11-D13). Branch `u46-c64re-rpc`:
+P1-P7 built (P1b with them); P8 docs done; board test pending (with C64RE after its change: `docs/board-tests-pending.md` §1d). Input (§3.2)
+calls the base's B1 (§6), which SDK 0.6.8 carries (MultiCore T333, base 4.4).
 **Repo:** TRX64-Ultimate: `software/trx64u/monitor/` (monsrv.cc/.h, lib_monitor.cc, a new devrpc.cc), `software/trx64u/trxmon/` (rpc.h,
 trxmon_rpc.c), `software/trx64u/app/toml_b.toml` (the monitor's heap), `software/trx64u/pack_cor.sh` (the core version), `tests/monsrv`, a new
 `tests/devrpc`, `tools/emu_ops.py`. C64ReverseEngineeringMCP changes its own side (§4, "C64RE"); not written from here.
@@ -318,7 +319,8 @@ comment follows each change.
   refusal. A second C64RE gets "held by ...". Type `PRINT 1+1`. Upload and run a PRG; `load_prg` leaves READY. Upload and run an EasyFlash
   CRT, then the 4 MB test CRT. Upload a D64, mount it, `LOAD"$",8`. Joystick port 2 in a game. A picture from the video stream (C64RE's
   `runtime_render_screen`). Soft and cold reset; power off. Pull the network cable while connected: after 50 s another client
-  gets in, and the keys and streams of the first are let go. Then Wasteland as in U24 §5.
+  gets in, and the keys and streams of the first are let go. Then Wasteland as in U24 §5. The steps, each with what to expect:
+  `docs/board-tests-pending.md` §1d (P8).
 
 ## 6. Base needs (MultiCore; not asked before Alex's go)
 
@@ -558,3 +560,16 @@ Found on the way (no code changed here):
   fire let go by `session/reset` (soft) and Q and down by the holder's end; the refusals (`{`, 10,000,000 cycles, `FOO`, `at_cycle`, port
   3). P1-P6's checks, U45 (50) and K11 (25) pass. Not run: the board (P8), NTSC ticks (host test only), a tap lost while the machine stands
   (api.md 4.15.20.3), REST and the RPC pressing keys at once.
+- **2026-12-20: P8 docs.** The manual's chapter 6, section "Connecting C64RE" (`docs/manual/06-monitor.md`), rewritten to what is
+  built, read in `monsrv.cc`, `devrpc.cc`, `trxmon_rpc.c` and `rpc.h` at 118e3958: the token (the UI service's, handed out once by `POST
+  /v1/ui/grant` and kept in `ui.token` in the core's folder: MultiCore `coreapp/src/uiapp.cc` `token_path`, `uicore/uic_svc.cc` `do_grant`),
+  the URL, the one holder, the refusals at the connection (-32010, -32011, -32012, -32001 with their closes) and the errors in answers, the
+  holder's end (D9), `ping`, and one table per method group (streams, uploads with the folder, the cleanup and the 190 characters, media and
+  programs, drives and machine, input); that C64RE uses this socket alone. The section's old text went: the per-method token refusal
+  ("reading memory and registers works without it"), `?t=<token>` without `client=`, "C64RE sends it when `runtime_backend` was given the
+  token". The chapter's banner says this section is trx64u's now; the line on media, reset and input points to it. `docs/board-tests-pending.md`
+  §1d: 18 steps for Alex and the C64RE session on the board (the core as `/SD/cores/trx64u-u46.cor`), among them the joystick's lag ($DC00
+  read at once and 20, 100, 200 ms after `session/joystick_set`); §1c (U24's REST rows) marked replaced by it, and U24's status points here. `software/trx64u/README.md`'s
+  `monitor/` row names `devrpc.cc`. Found on the way, not changed (a code question, not docs): `media/unmount` with `role` "auto" and no
+  cartridge in reads the unit as 8 (`drive_unit` takes a role that is not "driveN" as 8), so with the setting "Drive Bus ID" at 9-11 it is
+  refused (-32602 "no drive there") instead of ejecting drive A as §3.3 says.
