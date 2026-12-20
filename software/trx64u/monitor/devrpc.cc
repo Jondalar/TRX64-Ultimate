@@ -1359,8 +1359,9 @@ extern "C" void devrpc_media_unmount(const devrpc_req_t *r)
     uint64_t slot = 1, unit = 0;
     str_param(r, "role", role, sizeof(role));
     json_u64(r->q, r->t, param(r, "slot"), &slot);
-    bool cart = !strcmp(role, "cartridge") || slot == 0 || (!strcmp(role, "auto") && plat_media(0, held, sizeof(held)) > 0);
-    if (!cart && !drive_unit(r, M, &unit)) {
+    bool autor = !strcmp(role, "auto");
+    bool cart = !strcmp(role, "cartridge") || slot == 0 || (autor && plat_media(0, held, sizeof(held)) > 0);
+    if (!cart && !autor && !drive_unit(r, M, &unit)) {                  // "auto" without a cartridge: drive A, whatever bus ID it answers to
         return;
     }
     OpResult res;

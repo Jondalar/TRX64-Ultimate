@@ -573,3 +573,5 @@ Found on the way (no code changed here):
   `monitor/` row names `devrpc.cc`. Found on the way, not changed (a code question, not docs): `media/unmount` with `role` "auto" and no
   cartridge in reads the unit as 8 (`drive_unit` takes a role that is not "driveN" as 8), so with the setting "Drive Bus ID" at 9-11 it is
   refused (-32602 "no drive there") instead of ejecting drive A as §3.3 says.
+- **2026-12-20: `media/unmount` "auto" fixed.** Without a cartridge in, `role` "auto" now ejects drive A whatever its bus ID; it no longer goes
+  through `drive_unit`. `tests/devrpc` 533 checks (bus ID 9, "auto", no cartridge: `drive.eject`); the negative control (the old path) fails.

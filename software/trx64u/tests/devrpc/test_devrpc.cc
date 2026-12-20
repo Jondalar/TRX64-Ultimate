@@ -717,6 +717,9 @@ static void media(void)
     for (auto &u : un) {
         CHECK(req(devrpc_media_unmount, "media/unmount", u.params, &c) == std::string("{\"ok\":true") + WHERE && c == std::vector<std::string>{ u.call });
     }
+    g_state["set.Drive_Bus_ID"] = "9";                                   // "auto" without a cartridge ejects drive A on any bus ID
+    CHECK(req(devrpc_media_unmount, "media/unmount", "{\"role\":\"auto\"}", &c) == std::string("{\"ok\":true") + WHERE && c == std::vector<std::string>{ "drive.eject(slot=\"drive_a\")" });
+    g_state["set.Drive_Bus_ID"] = "8";
     g_media[0] = F + "/2-cart.crt";
     CHECK(req(devrpc_media_unmount, "media/unmount", "{\"role\":\"auto\"}", &c) == std::string("{\"ok\":true") + WHERE && c == std::vector<std::string>{ "c64.remove_cart()" });
     g_media[0] = "";
