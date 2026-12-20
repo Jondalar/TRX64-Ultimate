@@ -6,8 +6,9 @@
 // U18 (the ring library on the SDK): the registrations are the static tables of ringops_record() (lib_ring.cc hands them out), settings are read
 // through api->ops->state("set.<Key>"), the dumps are operations the menu steps (trx_dump_*), the menu's write protocol and the target path are the ctx
 // group's; ring.init starts the engine (the core's start hook calls it), ring.poll is the library's poll and ring.unfreeze the menu's rewind at its close
-// (the core hook menu_closed calls it); the last two were calls of the core application's main loop. The machine a file describes is ringmachine.cc's,
-// for these operations and the exported table alike.
+// (the core hook menu_closed calls it); the last two were calls of the core application's main loop. ring.still opens and closes the Timewarp page's
+// still (the export "ringstill" calls it from the core hook menu_video, U47). The machine a file describes is ringmachine.cc's, for these operations
+// and the exported table alike.
 #include "ringops.h"
 #include "trx_ring.h"
 #include "trx_c64re.h"
@@ -552,12 +553,14 @@ static const char *st_stopped(CoreCtx *)
 static const ArgSpec value_arg[] = { ARG_INT("value", -100000, 100000) };
 static const ArgSpec name_arg[] = { ARG_STRING("name", 55) };
 static const ArgSpec path_arg[] = { ARG_PATH("path") };
+static const ArgSpec behind_arg[] = { ARG_INT("behind", 0, 1) };
 
 // ---- the engine's start, the library's poll and the menu's close (U18: calls of the core application's main loop before) ------------------------
 // ring.init: the core's start hook (core_hooks.h `start`, in the base library) calls it once the api's groups exist; ring_register cannot (they are null
 // there). The engine starts on the first call only; later calls answer the same and change nothing.
 static int op_start(CoreCtx *, const OpArgs &, OpOut &o)
 {
+    tw_still_init();                                // the still's mutex, before the menu can open (twstill.cc page)
     const char *why = trx_ring_engine_init();
     if (why) {
         r_snprintf(o.msg, o.msglen, "%s", why);
@@ -595,8 +598,8 @@ static int op_unfreeze(CoreCtx *, const OpArgs &, OpOut &)
     return OPE_OK;
 }
 
-// The registrations, in the order ringops_register() made them (contributor "timewarp"), plus ring.init (the engine), ring.poll and
-// ring.unfreeze.
+// The registrations, in the order ringops_register() made them (contributor "timewarp"), plus ring.init (the engine), ring.poll,
+// ring.unfreeze and ring.still (U47: the Timewarp page's still, twstill.cc).
 static const LibOpDecl ops[] = {
     { "tw.step", value_arg, 1, op_step },
     { "tw.seconds", value_arg, 1, op_seconds },
@@ -618,6 +621,7 @@ static const LibOpDecl ops[] = {
     { "ring.init", 0, 0, op_start },
     { "ring.poll", 0, 0, op_poll },
     { "ring.unfreeze", 0, 0, op_unfreeze },
+    { "ring.still", behind_arg, 1, tw_still_op },
 };
 static const LibStateDecl states[] = {
     { "machine.suggest.c64re", st_suggest_c64re },

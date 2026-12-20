@@ -18,6 +18,8 @@ typedef struct RingStill {
     uint32_t size;
     // The page came up (behind 1) or went (behind 0): menu_video's argument, on the task that draws the menu, without the core lock. With 1, rgb is the
     // palette the person set (16 colours, RGB, 8 bits each), whose colours the bar is painted in; it is read during the call only. Ignored with 0.
+    // It runs on the caller's account and takes nothing on it: it stages the palette and calls the ring library's operation ring.still, which takes,
+    // shows and removes the still on the ring library's account (twstill.cc, U47). The call returns when ring.still has.
     void (*page)(int behind, const uint8_t rgb[16][3]);
 } RingStill;
 

@@ -15,6 +15,11 @@ void ringops_bar(TwBar *b, char *pos, int poslen, char *info, int infolen);
 // with the bar's new state, and the base draws it again (twstill.cc). Nothing while the page is not up.
 void tw_still_scrubbed(void);
 
+// ring.still (twstill.cc): the Timewarp page came (`behind` 1) or went (0); the export "ringstill" calls it, so the still is taken, shown, updated and
+// removed on this library's account. tw_still_init makes the still's mutex; ring.init calls it.
+int tw_still_op(CoreCtx *c, const OpArgs &a, OpOut &o);
+void tw_still_init(void);
+
 // The export "ringstill" (ring_still.h) and its size, for ring_register (lib_ring.cc).
 const void *ring_still_table(uint32_t *size);
 

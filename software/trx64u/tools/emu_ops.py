@@ -33,6 +33,8 @@ The run, in a work directory made for it (--work: a new or empty directory, else
  - It waits for READY. from the C64 the application started (wait_ready: ue2emu's C64 shows READY. before the core's start) and
    prints the screen with the times of the steps; exports the list (when the service asks for a token, as it does when the core
    folder exists, POST /v1/ui/grant gets one); sends a JSON-RPC ping over WebSocket to TCP 4312 and prints the answer; runs the
+   Timewarp still checks (U47, u47_checks: the page opened through the menu shows the ring library's still, a scrub step paints it
+   again, the page's close removes it, ring.still through REST, and no failure line of the still or the base's heap budget); runs the
    ROM row checks (U45 step 2, u45_checks: the six file rows set by path through REST, a wrong file refused, "" back to the built-in
    ROM, a bare name read in the core's own roms folder, F3 is the row's operation) and the JiffyDOS checks (U42, k11_checks: test ROMs
    made from the emulator's own on the stick's k11/ and in the roms folder, the ROM set across menu Resets, the C64 reading the KERNAL
@@ -42,7 +44,7 @@ The run, in a work directory made for it (--work: a new or empty directory, else
  - It writes the list to --out (else stdout). --check compares the list with the golden as sets of lines (blank and # lines of the
    golden left out, as descrec.py's load_ops does).
 Everything but the list goes to stderr. Exit 0: done (and the list equals the golden); 1: the list differs from the golden; 2: no
-list, no ping answer, a ROM row or a JiffyDOS check failed (the reason, and the end of ue2emu's log).
+list, no ping answer, a Timewarp still, ROM row or JiffyDOS check failed (the reason, and the end of ue2emu's log).
 Defaults: --ue2emu $UE2EMU, else ~/Development/u64-emulator/target/release/ue2emu; --roms $UE2EMU_ROMS, else
 ~/Development/u64-emulator/firmware/1541ultimate/roms; --timeout 300, the seconds from ue2emu's start to the ping's answer (ue2emu
 gets --max-seconds of that plus 60, so it ends by itself when this script cannot end it).
@@ -904,6 +906,85 @@ def k11_checks(rest, ctl, stock_k, stock_d):
     expect("S1 back to Standard: the row In use is empty", note(), "")
 
 
+# ---- U47: the Timewarp page's still on the ring library's account (issue #58, docs/specs/U47-timewarp-still-owner.md) --------------------------------
+# The page as the person opens it: menu.screen asks for F1/timewarp (the row "Timewarp..." and its hotkey do the same), the menu button opens the menu
+# there, and the base calls the core hook menu_video(1) (trx64u's lib_trx64u.cc), whose export call hands the page to the operation ring.still. A scrub
+# step (tw.step, the LEFT key's operation) paints the still again; the menu button closes the menu, menu_video(0) removes it. Then ring.still through
+# REST, behind 1 and 0. Every failure of the still logs "[RING] Timewarp still: <why>" (twstill.cc: no memory, show, update, remove, the operation's
+# answer), the base's budget refusal "... over its declared heap peak ..." (libload.cc alloc_for): either line fails the check.
+U47_SHOWN = "[RING] Timewarp still shown"
+U47_PAINTED = "[RING] Timewarp still painted again"
+U47_BAD = re.compile(r"\[RING\] Timewarp still: |over its declared heap peak")
+
+
+class U47Log:
+    """ue2emu's log for the checks below: the lines a poll gave after the one a wait took stay for the next wait; every line read goes into `seen`, and a
+    failure line (U47_BAD) ends the check at once."""
+
+    def __init__(self, path):
+        self.log, self.queue, self.seen = Log(path), [], []
+        self.log.poll()                                             # the lines before the check
+
+    def lines(self):
+        self.queue += self.log.poll()
+        while self.queue:
+            l = self.queue.pop(0)
+            self.seen.append(l)
+            if U47_BAD.search(l):
+                raise Failed("u47: %s" % l)
+            yield l
+
+    def wait(self, ctl, want, what, limit_s=60):
+        """Emulated time in steps of 200 ms until a line contains `want`."""
+        t0 = time.time()
+        while True:
+            try:
+                for l in self.lines():
+                    if want in l:
+                        return l
+            except Failed as e:
+                raise Failed("%s (%s)" % (e, what))
+            if time.time() - t0 > limit_s:
+                raise Failed("u47: %s: no line with %r within %d s; the log since the check:\n%s" % (what, want, limit_s,
+                                                                                             "\n".join("  " + l for l in self.seen[-20:])))
+            ctl.cmd("wait 200")
+
+    def clean(self, ctl, what, ms):
+        """ms of emulated time, then every line since must be no failure line."""
+        ctl.cmd("wait %d" % ms)
+        try:
+            for _ in self.lines():
+                pass
+        except Failed as e:
+            raise Failed("%s (%s)" % (e, what))
+
+
+def u47_checks(rest, ctl, log_path):
+    """S2: the still shows when the Timewarp page comes, is painted again at a scrub step and goes with the page, without a failure line; ring.still
+    through REST answers done for 1 and 0."""
+    log = U47Log(log_path)
+    b = Bench(rest, ctl, "u47")
+
+    def step(what, want):
+        say("u47: %-62s ok (%s)" % (what, log.wait(ctl, want, what)))
+
+    b.op("menu.screen", screen="F1/timewarp", unless="")
+    ctl.cmd("button")
+    step("the menu opens on Timewarp: menu_video(1)", "[trx64u] menu_video(1)")
+    step("the page's still is shown (ring.still on ring's account)", U47_SHOWN)
+    rest.post("/v1/ops/tw.step?value=-1")                           # its own answer is the ring's; the still is painted again either way (ringops.cc painted)
+    step("a scrub step paints it again (tw.step -1)", U47_PAINTED)
+    ctl.cmd("button")
+    step("the menu closes: menu_video(0)", "[trx64u] menu_video(0)")
+    log.clean(ctl, "the page goes", 1000)
+    say("u47: %-62s ok" % "the still goes with the page (no remove failure)")
+    b.op("ring.still", behind=1)
+    step("REST ring.still behind=1: done, the still shown", U47_SHOWN)
+    b.op("ring.still", behind=0)
+    log.clean(ctl, "REST ring.still behind=0", 500)
+    say("u47: %-62s ok" % "REST ring.still behind=0: done, no failure line")
+
+
 # ---- the run --------------------------------------------------------------------------------------------------------------------------
 def run(args, work, state):
     """The run; `state` gets the log, the process and the control connection as they come, for finish() whatever happens."""
@@ -950,6 +1031,8 @@ def run(args, work, state):
     state["lines"], state["ops"], state["states"] = export(rest)
     answer = ping(mon_port, deadline)
     say("ping (TCP 4312 at 127.0.0.1:%d), %.1f s after ue2emu's start: %s" % (mon_port, time.time() - t0, answer))
+    u47_checks(rest, ctl, log)
+    say("u47: Timewarp still checks done, %.1f s after ue2emu's start" % (time.time() - t0))
     u45_checks(rest, ctl, (stock_k, stock_d, stock_b, stock_c))
     say("u45: ROM row checks done, %.1f s after ue2emu's start" % (time.time() - t0))
     k11_checks(rest, ctl, stock_k, stock_d)

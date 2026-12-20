@@ -35,7 +35,10 @@ const void *r_export(RExportId id, uint32_t off, uint32_t len);
 // compared as readings. Without the 3.3 member it is the low half of sys.ms (5 ms steps), which wraps the same way.
 uint16_t r_ms_timer(void);
 
-// ---- memory: api->mem, the library's own account ---------------------------------------------------------------------------------------------------------
+// ---- memory: api->mem, on the account the calling task runs on ------------------------------------------------------------------------------------------
+// A linked library has no image range (base 4.0), so the base charges a block to the task's scope (MultiCore 2fa7d7f0 libload.cc:156-165, 192-195): this
+// library's in its operations, poll and register function (ops.cc:419-423, libload.cc:1534), the caller's when another library calls an exported table
+// (ring_api.cc, twstill.cc page). A table that has to take memory on this library's account calls an operation of it (twstill.cc, U47).
 static inline void *r_malloc(uint32_t n) { return g_ring_api->mem->malloc(n); }
 static inline void r_free(void *p) { if (p) { g_ring_api->mem->free(p); } }
 void *r_calloc(uint32_t n, uint32_t size);

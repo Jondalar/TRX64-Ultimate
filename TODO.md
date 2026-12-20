@@ -153,6 +153,7 @@ ring, Timewarp, monitor and SID sockets, with Gideon's app until the generic cor
 | U43 | 🔨 | A fork's pull request builds no gateware: the maintainer reads it and pushes its commit to a branch here, whose ordinary run builds it (Alex) | On `integration` (PR #46); open: the first fork PR after it | [U43](docs/specs/U43-fork-prs-one-path.md) |
 | U44 | ✅ | Turbo: one write to $DF01 starts one REU transfer, not two (issue #43, PR #45 by NebulaSleuth) | Done 2026-12-17: on `integration` (PR #47, a273ee8), run 50053774483 green; board S4 passed (EXTRA 0); issue #43 closed | [U44](docs/specs/U44-reu-turbo-double-start.md) |
 | U45 | ✅ | trx64u's ROM rows: the core's own roms folder, not `/flash/roms` (#48), and the file selector, not a typed path (#49) (Alex) | Done 2026-12-18: step 1 (#48, PR #50) and step 2 (#49, PR #51) on `integration`, SDK 0.6.7; board S4 passed; release v0.4.3 next | [U45](docs/specs/U45-rom-rows-own-folder.md) |
+| U47 | 🔨 | trx64u Timewarp: the still and its bar come back, the picture follows the scrub (issue #58, Alex) | Built 2026-12-20 on `u58-timewarp-still`: emulator green, negative control red; open: board test (Alex) | [U47](docs/specs/U47-timewarp-still-owner.md) |
 | T69 | ❌ | SID filter profiles for reSID8 | – (won't do) | [T69](docs/todo/T69.md) |
 
 ## Parked: platform, other cores, the old U64

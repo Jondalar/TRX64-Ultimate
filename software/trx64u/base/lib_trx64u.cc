@@ -122,12 +122,15 @@ static void hook_menu_closed(void)
     }
 }
 
-// menu_video: the base's Timewarp page (layout "timeline") came up (1) or went (0); the menu task, no core lock. The base (SDK 0.4.3 and later) calls it for no
-// other screen: only screens.cc's timeline turns ui_live_key on (0.4.6: screens.cc:1437-1446). The picture under the page is the ring library's (U18 T-3, MultiCore T256 D11): its
-// export "ringstill" (ring/ring_still.h) takes the page's coming, with the palette the person set for the bar it paints, and its going; it paints the
-// frame of each scrub position itself. Without the ring library the page keeps the base's still, its capture of the menu's stop. c64_basic shows no
-// picture of a halted machine by itself: vic_scaler.v shows black while the whole machine is halted (top.v: .blank(c64_halted)). The still's colours are
-// the person's once the base has the source (u64cfg.cc u64cfg_still_palette, tried here too).
+// menu_video: the base's Timewarp page (layout "timeline") came up (1) or went (0); the menu task, no core lock. The base calls it for no other screen and
+// only on a change: only screens.cc's timeline turns ui_live_key on, and ui_live_key calls the hook when the value changes (SDK 0.6.7, MultiCore 2fa7d7f0
+// screens.cc:1803-1813, ui.cc:2290-2303). The picture under the page is the ring library's (U18 T-3, MultiCore T256 D11): its export "ringstill"
+// (ring/ring_still.h) takes the page's coming, with the palette the person set for the bar it paints, and its going, and hands both to its operation
+// ring.still. This hook runs on this library's account (the base's hook scope, hookhost.cc:130-137), and a linked library's allocation goes on the
+// account of the task's scope (libload.cc:156-165), so the still is not taken here: the registry runs ring.still on the ring library's account, where
+// its scrub steps update it too (ops.cc:419-423; U47, issue #58). Without the ring library the page keeps the base's still, its capture of the menu's
+// stop. c64_basic shows no picture of a halted machine by itself: vic_scaler.v shows black while the whole machine is halted (top.v: .blank(c64_halted)).
+// The still's colours are the person's once the base has the source (u64cfg.cc u64cfg_still_palette, tried here too).
 static void hook_menu_video(int behind)
 {
     u64cfg_still_palette();
