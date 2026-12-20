@@ -1,0 +1,319 @@
+# U46 — C64RE drives trx64u over the runtime RPC natively: no REST, no bridge
+
+**Status:** DRAFT 2026-12-20, under agreement with C64RE; not built. Input (§3.2) and the frame (§3.6) need two calls of the base that the SDK
+does not have (§6, B1 and B2); nothing is asked of MultiCore before Alex's go.
+**Repo:** TRX64-Ultimate: `software/trx64u/monitor/` (monsrv.cc/.h, lib_monitor.cc, a new devrpc.cc), `software/trx64u/trxmon/` (rpc.h,
+trxmon_rpc.c), `software/trx64u/app/toml_b.toml` (the monitor's heap), `software/trx64u/pack_cor.sh` (the core version), `tests/monsrv`, a new
+`tests/devrpc`, `tools/emu_ops.py`. C64ReverseEngineeringMCP changes its own side (§4, "C64RE"); not written from here.
+**Number:** U46 (registry: the TODO table in `TODO.md`). GitHub issue #57.
+**Origin:** Alex, 2026-12-20: *"Da wir das GideonUI jetzt gar nicht mehr brauchen, müssen wir den Gideon Rest weg auch nicht mehr unterstützen.
+... Im Grunde wäre es sinnvoll, wenn wir C64RE RPC nativ sprächen, mit Handshake / Token und dann ists gut."* On the one client: *"Wenn eine
+C64RE session connected ist das ist das Board ja belegt .. ist ja nur 1 runtime."* On picture and sound (the FPGA keeps its UDP streams,
+started over RPC): *"ok, dann b"*.
+
+---
+
+## 1. The problem (measured 2026-12-20)
+
+C64RE's `c64u` backend drives a C64 Ultimate through the device's REST on port 80, its bridge daemon, and one WebSocket to trxmon on TCP 4312
+(U24 §1). Against trx64u today:
+
+- `GET /v1/info` answers 401 "A token is needed". UDP 64 (the ident) gives no answer.
+- C64RE `master` (654e0a21) sends no token: its WebSocket URL is `ws://<host>:<port>/?av=0` (`src/runtime/c64u/rpc-link.ts:46`). The token
+  work (spec 922) is only on branch `spec/922-c64u-token` (d8790930).
+- trxmon refuses the input, media and machine methods by name: "media, machine and input are the Ultimate's REST API"
+  (`software/trx64u/trxmon/trxmon_rpc.c:1841-1855`).
+- The REST uploads of U24 cannot work on trx64u as it starts now. The base mounts its Temp RAM disk only on the board kind "monolith"
+  (MultiCore 2fa7d7f0 `coreapp/src/tempdisk_exports.cc:22-27`); the kind is "multicore" when the ICAP block answers 0x7A and the hand-over page
+  is valid (`coreapp/src/board.cc:11-16`). Our bitstream answers 0x7A (`designs/c64_basic/ultimate_sys.vhd:1418-1420`) and the host hands the
+  page over (the core finds its own folder through it: U45 S4 on the board), so trx64u has no `/Temp`.
+
+Gideon's UI firmware (trx64g) is not needed any more, so neither is the REST shape it defined. The device speaks the runtime's own method
+names and shapes (the TRX64 daemon, `crates/trx64-daemon/src/main.rs`, b947336), on the one socket it serves already.
+
+## 2. Decisions
+
+Alex's (2026-12-20, not reopened):
+
+- **D1 Native RPC.** C64RE speaks JSON-RPC 2.0 over WebSocket to trx64u's monitor socket, TCP 4312. No REST, no bridge, no UDP ident, nothing on
+  port 80 for C64RE. The board is named by its address; mDNS is not part of it.
+- **D2 The handshake.** `ws://<host>:4312/?av=0&t=<token>&client=<name>`, then `ping`. The token is the UI service's, checked once per
+  connection with `SvcNet::token_ok` (U24 T2, `monsrv.cc:241-265`). The token is the person's consent (U24 D4).
+- **D3 One client.** While a C64RE session is connected the board is held. A second connection is refused as `refuse_answer` does today
+  (`monsrv.cc:393-436`): the upgrade accepted, one JSON-RPC error with id null, code -32001 and data `{port}`, close 1013 with the same reason.
+  New: the reason names the holder by its `client=` value, else its address. No fan-out, no multiplexing.
+- **D4 -32001 means "board held" and nothing else.** Every other refusal gets its own code (§3.8).
+- **D5 Picture and sound: option (b).** The FPGA keeps sending the Ultimate's UDP video and audio packets (`designs/c64_basic/udp_stream.v`,
+  `udp_audio.v`). RPC starts and stops them (`stream/start`, `stream/stop`, §3.7); C64RE re-packs them in its own process. No `audio/start`,
+  `audio/stop` on the device.
+- **D6 C64RE's side.** Its REST code, its spec 922 and the bridge go once trx64u serves this contract. That is C64RE's work.
+
+Derived here (open to Alex's review, §7):
+
+- **D7 The token gate follows the base.** While the base gates (the state `net.gated`, `monsrv.cc:163-167`), a connection without a valid token
+  is refused at the handshake and does not hold the board: a client that cannot drive the board must not block the one that can. Without the
+  base's gate nothing is gated, as today.
+- **D8 Machine-changing methods are gated.** Today's list (`monsrv.h:26-36`) plus every new method that changes the machine, its media, its
+  input, a file on the device or where the picture goes: `session/type`, `session/key_`, `session/release_keys`, `session/joystick_`,
+  `runtime/run_prg`, `session/load_prg`, `session/drive_`, `session/reset`, `session/power`, `upload/`, `stream/` (`media/` is in it already).
+  `session/drive_status` and `session/frame_indices` only read and are not gated.
+- **D9 The holder's end cleans up after it.** When the holder goes (close, a dead connection, the keep-alive), the device lets go of every key
+  and joystick line it pressed, stops the streams it started, and removes an upload it did not end. The machine, its media and ended uploads
+  stay: a game keeps running after C64RE leaves.
+- **D10 New methods live in one new file.** `software/trx64u/monitor/devrpc.cc` (C++, reads the SDK through `g_mon_api`). trxmon_rpc.c keeps
+  the one method table (`trxmon_rpc.c:1774-1823`), which `ping` lists (`put_method_names`, :1825-1830); each new row calls into devrpc.cc.
+  The device registers no new operation: it calls existing ones by name (`SvcOps::call`, `svctab.h:60-64`), so the ops golden does not change.
+
+## 3. The contract
+
+The client is C64RE after its change (§4). Unknown params are ignored and `session_id` is ignored, as the daemon does. A param the device
+cannot serve is refused by name with -32602, never dropped in silence. "Op" means an operation of the registry called by name. It runs on the
+task of the monitor's poll (`op_serve`, `lib_monitor.cc:434-442`), directly, not through the executor (MultiCore `coreapp/src/libload.cc:296-307`:
+`svc_call` calls the registry). An op's refusal is -32013 with the op's own message. Results of machine and media methods carry `paused` and
+`pc`, read after the op returned (C64RE reads neither today; `debug/state` stays the full read).
+
+### 3.1 The handshake
+
+| Step | What the device does | Code |
+|---|---|---|
+| TCP accept | The first connection is the candidate holder (`monsrv.cc:478-486`); later ones go to the busy refusal | `monsrv.cc:472-491` |
+| Upgrade `GET /?av=0&t=<token>&client=<name>` | `client=`: at most 31 characters, anything outside `A-Za-z0-9._-` becomes `_`; `t=`: checked once (`upgrade_token`) | `monsrv.cc:267-289` |
+| The base gates, no `t=` | upgrade accepted, error id null -32010 "token missing: connect with t=<token> (the UI service's token)", close 1008; the board is not held | new |
+| The base gates, `t=` refused | upgrade accepted, error id null -32011 "token refused: t= is not the UI service's token", close 1008; the board is not held | new |
+| Otherwise | the holder; C64RE sends `ping` first | |
+| Second connection | upgrade accepted, error id null -32001 "port 4312 is held by `<client>` (`<address>`) (trxmon serves one RPC connection at a time)", data `{"port":4312}`, close 1013, same reason; a plain HTTP client gets 503 | `monsrv.cc:377-436` |
+| Keep-alive | as today: a ping after 20 s of silence, dropped after 50 s | `monsrv.cc:571-584` |
+
+C64RE already reports an id-null error and a close 1013 verbatim and does not read the code (`rpc-link.ts:82-85`, `:99`).
+
+### 3.2 Input (after B1)
+
+| Method | Params | Result | Device | Refusals |
+|---|---|---|---|---|
+| `session/type` | `text`, `hold_cycles` (80000), `gap_cycles` (80000) | `{c64Cycles, queued}` | each character a tap of its key through B1; `"\n"`, `"\r"` = RETURN; the daemon's table (TRX64 `trx64-core/src/keyboard.rs:18-71`) plus `^` UP_ARROW, `_` LARROW, `£` POUND (C64RE `rest-map.ts:15-53`); hold and gap become ticks of the base's 20 ms REST timer, rounded up, from the machine's `cpu_hz` (`monlib.h:23-33`) | the whole text is checked first: a character without a key -32602 naming it, nothing typed (the daemon skips it, `keyboard.rs:237`; C64RE refuses it, `c64u-backend.ts:679-681`); more than 1,024 characters -32602 |
+| `session/key_down`, `session/key_up` | `key` | `{ok, pressed}` | press / release the key's matrix bit through B1; `pressed` is what this connection holds | ids exactly as the daemon's (`keyboard.rs:18-46`); an unknown id -32602 by name (the daemon stores it, `keyboard.rs:268-272`); `at_cycle` -32602 (no cycle-timed input on hardware) |
+| (RESTORE) | `key: "RESTORE"` | as above | not a matrix key: `key_down` taps the RESTORE line once, `key_up` does nothing (as `keyboard.rs:313-320`) | |
+| `session/release_keys` | none | `{ok}` | every key this connection holds let go; joysticks stay | |
+| `session/joystick_set` | `port` 1 or 2, `up`, `down`, `left`, `right`, `fire` (false) | `{ok}` | the port's lines through B1, held until changed | another port -32602 (the daemon takes anything else as port 2, `main.rs:7519`); `at_cycle` -32602 |
+| `session/joystick_clear` | `port` (none: both) | `{ok}` | the lines let go | another port -32602 |
+
+A library has no way to the C64's keys or joystick lines today: §6 B1.
+
+### 3.3 Media and programs
+
+| Method | Params | Result | Device | Refusals |
+|---|---|---|---|---|
+| `media/mount` | `path`; `unit` (else `slot`, else `role` "driveN"; default 8); `write_protected` | disk: `{mountedPath, type, slot, sha256, paused, pc}`; cartridge: the same with `type` "crt", `slot` "cartridge" | type by content: `GCR-1541` g64, `GCR-1571` g71, `C64 CARTRIDGE   ` crt; by size d64 (174,848 / 175,531 / 196,608 / 197,376), d71 (349,696 / 351,062), d81 (819,200 / 822,400). Disk: op `drive.mount("drive_a", path, ro|rw)` (`base/ops_trx64u.txt:107`). Cartridge: op `crt.run(path)` (`base/lib_trx64u.cc:243`, `base/c64core.cc:735-740`), the cartridge's cold start. `sha256`: the file read in 4 KB pieces and hashed | not a medium -32602 ("a PRG goes to runtime/run_prg"); the path's extension not the content's type -32602 naming both (the drive library mounts by extension, U24 §7 T268 note); no drive at the unit -32602; `cart_type` -32602 (the device runs `.crt` files only); the op's refusal (a 1541 refusing a d81, a bad CRT) -32013 |
+| `media/unmount` | `unit`, `slot`, `role` | `{ok, paused, pc}` | `role` "cartridge" or `slot` 0: op `c64.remove_cart` (`lib_trx64u.cc:250`, `c64core.cc:742-746`); `role` "auto": the cartridge when one is in (`plat_media` role 0, `lib_monitor.cc:272`), else the drive; a unit: op `drive.eject("drive_a")` | no drive at the unit -32602 |
+| `runtime/run_prg` | `prg_path`; `run` (number, or `$0840` / `0x0840` / `0840`) | `{loadAddress, action}` | no `run`: op `prg.run(path)`: reset, the file placed, RUN for a BASIC program, else SYS at its load address (`c64core.cc:482-484`, `:377-391`); action "BASIC RUN" or "g $xxxx (default = load address)". With `run`: op `prg.load(path, run)`: the CPU's address set, or SYS typed (`c64core.cc:486-488`, `:393-405`); action "g $xxxx". `loadAddress` read from the file | `bytes_b64` -32602 ("upload it first"); a file shorter than 2 bytes -32602; the op's refusal -32013 |
+| `session/load_prg` | `prg_path`, `load_address` | `{loadAddress, endAddress, bytesLoaded}` | op `prg.load_reset(path)`: reset, the file placed with the BASIC pointers set, READY, nothing typed (`c64core.cc:491-493`, `:382-385`); `endAddress` = (load + bytes - 1) & 0xFFFF as the daemon (`main.rs:7795-7805`) | `load_address` other than the file's -32602 (C64RE rewrites the header before the upload, as today: `c64u-backend.ts:761-778`); `run` -32602 ("runtime/run_prg does it") |
+
+The program ops answer when their job is queued; the machine reaches READY and runs after the answer (`c64core.cc:348`, U24 §3).
+`queue_prg` reads the file before it answers (`c64core.cc:325`), so the file can go afterwards.
+
+### 3.4 Drives
+
+trx64u has one drive, `drive_a`, on the bus ID its setting "Drive Bus ID" names (8-11, `base/menu.toml:1137-1141`). A unit is that drive when
+the IDs match.
+
+| Method | Params | Result | Device | Refusals |
+|---|---|---|---|---|
+| `session/drive_status` | `unit` (8) | `{device, powered, type, busId, disk: {path, format} or null, kinds, paused, pc}` | states `hw.drive_a` ("1541" / "1571" / "1581", MultiCore `coreapp/cores/cbm1541.cc:459`), `drive.drive_a.path`, `drive.drive_a.image` (`:456-457`), `set.Drive`, `set.Drive_Bus_ID` (as `plat_config` reads a setting, `lib_monitor.cc:245-264`); `kinds`: the image types the drive type mounts (C64RE's UI tells device mode by `kinds`) | no drive at the unit -32602 |
+| `session/drive_power` | `unit`, `on` | with `on`: `{device, powered}`; without: off then on, `{device, reinitialized: true}` | op `settings.set("Drive", "Enabled" / "Disabled")`, the row whose apply is `drive.set_power` (`menu.toml:1129-1133`), so the menu and the `.cfg` agree | no drive at the unit -32602 |
+| `session/drive_reset` | `unit` | `{device}` | op `drive.reset("drive_a")` | `held` -32602 |
+
+`ledOn`, `motorOn`, `track` are not given: the drive's status word holds its PC and two state bits only (`trxmon/hw_trx.c:254`, read by
+`verb_r_drive`, `trxmon/mon.c:2224-2242`).
+
+### 3.5 Machine
+
+| Method | Params | Result | Device | Refusals |
+|---|---|---|---|---|
+| `session/reset` | `mode` "soft" / "cold" (default "cold", as the daemon: `main.rs:7820-7841`) | `{mode, c64Cycles, pc}` | soft: op `machine.warm_reset` (MultiCore `coreapp/src/boot.cc:645-660`); cold: op `machine.cold_reset` (`boot.cc:508-536`), the op the base's `machine:reboot` named (U24 B7). Then every key and line this connection holds is let go (B1) | the op's refusal (a write-back first, no program yet: `boot.cc:514-519`) -32013 |
+| `session/power` | `op` "off" / "on" | `{op, powered: false}` | off: the answer is sent first, then op `machine.power_off` (`lib_trx64u.cc:227`) at the next poll pass; the board and its network go | "on" -32013 "the board cannot switch itself on"; another `op` -32602 |
+
+### 3.6 The frame (after B2)
+
+| Method | Params | Result | Device |
+|---|---|---|---|
+| `session/frame_indices` | none | `{width, height, palette, indices, c64Cycles, frame, hz60}` | the last complete frame of the host's still capture through B2: the VIC's colour indices, 4 bits, 400 x 270 from raster x 96, line 16; 400 x 240 in the 60 Hz modes (`designs/c64_basic/pix_layer.v:33-53`, `:97-98`). Cropped to the video stream's 384 columns (still x 8-391 = raster x 104-487, `udp_stream.v:29-33`): 384 x 270, or 384 x 240. `palette`: base64 of 48 bytes, the 16 colours of the still (the source trx64u sets, `lib_trx64u.cc:127-133`). `indices`: base64, one byte per pixel |
+
+- The PAL frame is two lines short of the stream's 272: the still has no raster line 15 and 286. The daemon's NTSC frame is 384 x 247
+  (TRX64 `trx64-core/models.toml:74-75`); the device's 60 Hz frame is the stream's 384 x 240.
+- `rasterLine` and `rasterCycle` are not given: the frame is a finished one, not the beam now. `frame` is the capture's frame count.
+- The answer is 138,240 base64 characters plus the envelope. trxmon's reply buffer is 65,536 bytes (`trxmon_rpc.c:25`), so devrpc.cc sends
+  it as one WebSocket text frame written in parts (P8).
+- `session/screenshot` is not served: C64RE makes its picture from this frame or from the stream.
+
+### 3.7 Streams
+
+| Method | Params | Result | Device | Refusals |
+|---|---|---|---|---|
+| `stream/start` | `kind` "video" / "audio", `ip`, `port` (11000 + id) | `{kind, dest, message}` | op `stream.start_to(0 or 1, "<ip>:<port>", 0)` (MultiCore `coreapp/src/netops.cc:320`, `:367`; default port `:233`) | no `ip` -32602 (the op would stream to the configured host, `netops.cc:231`); a `dest` over 36 characters -32602 (`ops_trx64u.txt:73`); another `kind` -32602; the op's refusal (no IP yet, no MAC) -32013 |
+| `stream/stop` | `kind` | `{kind, stopped: true}` | op `stream.stop(0 or 1)` (`netops.cc:321-327`) | another `kind` -32602 |
+
+`stream.start_to` asks ARP up to 25 times 100 ms when the address is not in the table (`netops.cc:260-268`): the poll, and with it the
+socket, waits that long. The holder's end stops the streams it started (D9).
+
+### 3.8 Error codes
+
+| Code | Name | Meaning | Where |
+|---|---|---|---|
+| -32700 | | parse error | `trxmon_rpc.c:1891` (unchanged) |
+| -32600 | | invalid request, request too large | `trxmon_rpc.c:1891`, `:1913` (unchanged) |
+| -32601 | | unknown method | `not_offered` (unchanged; its REST list goes) |
+| -32602 | | bad params | (unchanged) |
+| -32603 | | internal: the answer does not fit, a step did not stop | `trxmon_rpc.c:95`, `:838` (unchanged) |
+| -32001 | `RPC_BUSY_CODE` | the board is held by another client; only on a refused connection, id null | `rpc.h:21`, `monsrv.cc:405` |
+| -32010 | `RPC_TOKEN_MISSING` | the base gates and the upgrade carried no `t=`; handshake refusal, id null, close 1008 | new |
+| -32011 | `RPC_TOKEN_REFUSED` | the upgrade's `t=` is not the UI service's token; handshake refusal, id null, close 1008 | new |
+| -32012 | `RPC_TOKEN_NEEDED` | a gated method on a connection that holds no accepted token (the base's gate came on after its upgrade) | replaces `monsrv.cc:206` |
+| -32013 | `RPC_REFUSED` | the device refused the request; the reason in the message (an op's message, "on", a full medium, a hash mismatch) | new |
+| -32014 | `RPC_NO_MEMORY` | no memory for the request | replaces `monsrv.cc:176` |
+| -32015 | `RPC_NOT_NOW` | the machine or the ring cannot do it now (a run waits for its stop, no debug block, a frame left the ring, ...) | replaces trxmon's 22 uses of -32001 (`trxmon_rpc.c:583` ... `:1699`) |
+
+None of -32010 to -32015 is used in trxmon or in the TRX64 daemon (which uses -32000 to -32003). The daemon uses -32001 for "cannot now"
+(94 places); on the device that meaning moves to -32015 (D4). C64RE compares no code but -32601 (`c64u-backend.ts:502`).
+
+### 3.9 ping
+
+`ping` keeps its fields (`trxmon_rpc.c:602-631`): `runtime_version` "trx64-runtime/2" (`rpc.h:23`; C64RE requires the 2), `backend` "c64u"
+(C64RE requires it, `c64u-backend.ts:263`), `version`, `project` null, `build` {`trxmon_git`, `firmware_git`, `firmware_version`},
+`capabilities` {`methods`, `notifications`}. `methods` is the method table, so every new method is listed by being in it. New:
+
+```
+"device": {
+  "product": <state diag.board: the board's product name, MultiCore coreapp/src/diag.cc:215>,
+  "core": <sys.core_name()>,
+  "core_version": <the .cor's version (pack_cor.sh --version), built into the app>,
+  "firmware_version": <sys.app_version: the base's version>, "firmware_git": <sys.app_git>,
+  "video": <identity(): model, videoStandard, chip, cyclesPerLine, linesPerFrame, cyclesPerFrame, cpuHz, frameRate, canvas>
+},
+"limits": { "max_upload": 8454144, "max_chunk": 11904 }
+```
+
+The core version is not reachable at run time through the SDK (it is the base's `CoreCtx::core_version`, MultiCore `coreapp/src/ctx.h:48`, in
+no table): pack_cor.sh writes it into a generated header of the app's build, as it makes the headers of setting.cc and twbar.cc
+(`pack_cor.sh:97-101`). `identity()` gives the canvas 384 x 272 also at 60 Hz (`trxmon_rpc.c:256-257`); it becomes the frame's size (§3.6).
+
+### 3.10 Uploads
+
+| Method | Params | Result | Refusals |
+|---|---|---|---|
+| `upload/begin` | `name`, `size`, `sha256` (64 hex) | `{id, max_chunk}` | an upload open already -32013 ("end or abort u<n>"); `size` 0 or over the maximum -32013 with the maximum; no core folder -32013; no name or a bad hash -32602 |
+| `upload/chunk` | `id`, `offset`, `data_b64` | `{received}` | `offset` not the bytes received so far -32602 (chunks come in order: the hash runs over them); more than `max_chunk` or past `size` -32602; a failed write -32013, the file removed, the upload ended |
+| `upload/end` | `id` | `{path, size, sha256}` | fewer bytes than `size` -32602; the hash not `sha256` -32013, the file removed |
+| `upload/abort` | `id` | `{ok}` | an unknown id -32602 |
+
+- **Folder.** The core's own folder `c64re`: `SvcCtx::core_folder("c64re")` (MultiCore `coreapp/src/svc_ctx.h:47`; U45 reads `roms` the same way), on Alex's board
+  `/SD/cores/trx64u/c64re`; devrpc.cc makes it (`SvcFs::mkdir`) at the first `upload/begin`. A core not started from a `.cor` has no folder:
+  uploads are refused. The files stay across a power-off; a disk the game writes keeps its writes.
+- **Names.** `<n>-<name>`: `n` counts the uploads since the start, `name` is the last part of the given name, at most 48 characters,
+  anything outside `A-Za-z0-9._-` made `_`. At `upload/end` the extension follows the content (§3.3: d64, g64, d71, g71, d81, crt; a PRG
+  keeps its name), so the returned `path` mounts.
+- **Maximum.** 8,454,144 bytes (8 MiB + 64 KiB): the largest file the device runs is an EasyFlash 3 CRT, 8 MiB of image (MultiCore
+  `coreapp/cores/c64_cart.cc:19-20`, `:538-544`) plus its CHIP headers (16 bytes per packet). Other cartridges have a 4 MiB window; disks are below
+  1 MB. The space on the medium is not known to a library (`SvcFs` has no call for it, `svctab.h:79-97`) and is never reported as free: a write
+  that fails refuses the upload and removes its file.
+- **max_chunk** 11,904 bytes: its base64 is 15,872 characters, which leaves 512 bytes of the 16 KB message buffer (`monsrv.cc:28`) for the
+  envelope. No new buffer: devrpc.cc decodes the base64 in place in the holder's message buffer (decoded bytes never overtake the text) and
+  writes them with `SvcFs::write`; monsrv drops the message after the dispatch (`monsrv.cc:335-336`).
+- **Hash.** SHA-256 over the chunks as they come, with the ring library's `trx_sha256.c` (`ring/trx_sha256.h:21-23`), linked once into
+  the app (`app/toml_b.toml:142-143`).
+- **Cleanup.** `upload/begin` first removes every file of the folder that no medium holds (`plat_media` roles 0 and 1). `upload/abort`, a
+  failed write, a hash mismatch and the holder's end (D9) remove the open upload's file.
+
+## 4. Parts
+
+One commit each, in this order. Each runs `ci/lint.sh core:trx64u` (lint, rtl_check, the monitor tests) and `pack_cor.sh --emu`. The ops
+golden (`base/ops_trx64u.txt`) does not change in any part (D10). Heap figures are the monitor library's `heap_peak`
+(`app/toml_b.toml:162-164`, today 50,244 = the holder 40,004 + the gate's tokens 10,240); its comment follows each change.
+
+- **P1 — the handshake and the codes.** monsrv.cc: `client=` parsed and kept (`Client` +32 bytes: 40,036); the busy reason names it; the
+  handshake refusals -32010 / -32011 with close 1008 when `gated()`; the gate's refusal -32012, its no-memory answer -32014. rpc.h: the codes
+  of §3.8. trxmon_rpc.c: its 22 -32001 become -32015. heap_peak 50,276. tests/monsrv: each refusal, its code and close, the next client gets in after
+  a token refusal, the busy reason with and without `client=`, -32001 only on a refused connection (a grep of the sources in the test).
+- **P2 — devrpc.cc and ping.** The new file, its rows in `methods[]`, the REST list cut from `not_offered` (`trxmon_rpc.c:1841-1844`, `:1853-1856`); `ping`'s
+  `device` and `limits`; the generated core-version header (pack_cor.sh); `monsrv_gated` (`monsrv.h:28-29`) takes D8's names; the D9 hook in
+  `drop_client` (`monsrv.cc:217-230`). New `tests/devrpc`: devrpc.cc against fake `SvcOps`, `SvcFs`, `SvcCtx` tables.
+- **P3 — streams** (§3.7), stopped at the holder's end.
+- **P4 — uploads** (§3.10). The open upload's state is 324 bytes of heap: heap_peak 50,600.
+- **P5 — media and programs** (§3.3). The hash of `media/mount` reads in 4 KB pieces (44,456 at most; below P4's peak).
+- **P6 — drives and machine** (§3.4, §3.5).
+- **P7 — input** (§3.2), when an SDK with B1 is pinned (`sdk.pin`, `fetch_sdk.sh --release`, as U45 D7). Release at the holder's end and after a
+  reset.
+- **P8 — the frame** (§3.6), when an SDK with B2 is pinned. monsrv.cc: `srv_send_begin(cid, total)` and `srv_send_part(p, n)` (one text
+  frame, its length known first). devrpc.cc: the still copy (54,000 bytes) and a base64 piece buffer (4,096) while it answers: heap_peak
+  98,456 (40,036 + an open upload 324 + 58,096). `identity()`'s canvas becomes the frame's size.
+- **P9 — docs.** This spec's status, the TODO row, `docs/board-tests-pending.md`, the manual's monitor chapter (the token, the new methods,
+  the codes).
+
+### C64RE (not written from here)
+
+- `t=<token>&client=<name>` in the URL (`rpc-link.ts:46`).
+- Route by the device's `ping` capabilities: today `REST_METHODS` wins before `served` (`routing.ts:155-156`).
+- The identity from `ping.device`, not `/v1/info` (`discovery.ts:40-52`).
+- Streams through `stream/start` / `stream/stop`, not `PUT /v1/streams/...` (`c64u-streams/control.ts:117-118`).
+- Uploads through `upload/*` before `media/mount`, `runtime/run_prg`, `session/load_prg`.
+- Then its REST code, spec 922 and the bridge go (D6).
+
+## 5. Tests
+
+- **Host.** `tests/monsrv` (P1) and `tests/devrpc` (P2-P8): every row of §3 with its params, its op and arguments, its refusal and code;
+  uploads: chunks out of order, over `max_chunk`, past `size`, a failed write, a hash mismatch, the cleanup keeping a held file; type by
+  content for each size and signature; the D9 cleanup on a dropped holder. A negative control per part (the change taken out, the test fails).
+- **Emulator** (`pack_cor.sh --emu`, `tools/emu_ops.py`). Today's ping goes without `t=` (`emu_ops.py:552-559`); under the gate it must take
+  the token from `POST /v1/ui/grant` (`emu_ops.py:446-450`). Checks: no `t=` and a wrong `t=` refused with -32010 / -32011; `ping` with
+  `t=&client=emu` lists every method of §3; a second connection is refused naming "emu"; a D64 uploaded, `media/mount`, `drive_status` shows
+  its path; a PRG uploaded, `runtime/run_prg`, the screen shows it ran (`c64_screen`); `session/load_prg` leaves READY; soft and cold reset.
+  Input (P7) types `PRINT 1+1` and reads 2 on the screen. What ue2emu does not model (the UDP packets, the still) is the board's.
+- **Board (Alex, with C64RE after its change).** C64RE selects the board by address with its token; without it, it reports the token
+  refusal. A second C64RE gets "held by ...". Type `PRINT 1+1`. Upload and run a PRG; `load_prg` leaves READY. Upload and run an EasyFlash
+  CRT, then the 4 MB test CRT. Upload a D64, mount it, `LOAD"$",8`. Joystick port 2 in a game. A picture from the video stream and one from
+  `session/frame_indices`, side by side. Soft and cold reset; power off. Pull the network cable while connected: after 50 s another client
+  gets in, and the keys and streams of the first are let go. Then Wasteland as in U24 §5.
+
+## 6. Base needs (MultiCore; not asked before Alex's go)
+
+- **B1 — the C64's keys and joystick lines for a library.** The base's REST input path is reachable only from its HTTP route:
+  `rest_input` is set to `restinput_serve` (MultiCore `coreapp/src/restsrv.cc:150-151`) and called only from `rest.cc:994-1000` and `:1257`.
+  `SvcIo` has no matrix or joystick write (its members, `svc_io.h:29-83`). A library cannot write the matrix itself: Keyboard_USB writes
+  all eleven matrix bytes from its own state on every pass (`host-app/software/io/usb/keyboard_usb.cc:225-245`). Needed: press, release and
+  tap of a matrix (8 bytes and the RESTORE line) with hold and gap in ticks; let go of all keys without the joysticks (`restinput.cc:323-325`
+  lets go of both); set and let go of a port's lines; all as `restinput.cc` applies them.
+- **B2 — the still for a library.** The base owns the still capture: it allocates the two slots and writes their address
+  (`coreapp/src/video.cc:422-434`); STILL_BASE is write-only (`designs/c64_basic/pix_layer.v:186-191`: only STILL_STATUS and PX_STATUS
+  read). A library gets the picture only through `SvcOverlay::frame` (`svc_overlay.h:79`), into a surface of 16-bit pixels
+  (`svc_overlay.h:30-34`) that the base's grab fills with RGB565 colours (`video.cc:538-561`), not colour indices. Needed: a copy of the
+  last complete slot (the raw nibbles, its rows 270 or 240, the 60 Hz bit and the frame count, read as `video.cc:540-548` does with its
+  count check) and the 16 colours of the still, into the caller's buffer.
+
+## 7. Open questions for Alex
+
+1. **Frame on the device?** `session/frame_indices` needs B2; C64RE makes the same frame from the video stream today. Recommendation: on the device (it works while paused and without a stream), B2 asked together with B1.
+2. **Token only while the base gates (D7)?** Or always, even with the base's gate off. Recommendation: follow the base, one policy for REST and the socket (U24 D4).
+3. **Uploads kept on the SD (§3.10)?** In `/SD/cores/trx64u/c64re/`, kept across power-off, cleaned at each `upload/begin` of every file no medium holds. Recommendation: yes; `/Temp` does not exist under the host (§1).
+
+Found on the way (no code changed here):
+
+- U24 §1 counts on the Temp volume for trx64u's uploads; under the MultiCore host it is not mounted (§1). U24's REST uploads answer 507 there.
+- The comment `monsrv.h:23-25` calls the gate list "the methods ... that change the machine's state"; `debug/run`, `debug/step`,
+  `session/run`, `debug/break_add` and `trxmon/quit` change it too and are not in the list. P2 fixes the comment.
+- TRX64 (not ours): `main.rs:8312` says "same 384×272 crop", the code gives NTSC 384 x 247; `keyboard.rs:228-233` says `type_text` returns
+  a count, it returns nothing.
+
+## 8. Out of scope
+
+- `download/*` (a written disk handed back): later.
+- mDNS, the UDP ident, anything on port 80 for C64RE.
+- More than one client: no fan-out, no multiplexing.
+- REST: the base's REST stays as MultiCore built it (T268); trx64u adds nothing there.
+- `audio/start`, `audio/stop`, `session/screenshot`: C64RE's, from the streams.
+- `media/list_paths`, `media/browse`, `media/recent`: host side.
+- Paddles and the mouse (`session/pot_`, `session/input_`), `at_cycle` input, the debug stream (id 2).
+
+## 9. Status and history
+
+- **2026-12-20:** spec draft. Read: trx64u's monitor library and trxmon (integration 1f7841f), MultiCore's base at 2fa7d7f0 (SDK 0.6.7), the
+  TRX64 daemon (b947336), C64RE `master` (654e0a21). Found: no library path to the keys and joystick lines (B1) or to the still's indices
+  (B2); no `/Temp` under the host; trxmon's 22 other uses of -32001.
