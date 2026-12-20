@@ -1,8 +1,8 @@
-// U24 T2, U46 P1: the monitor socket's handshake and gate (monsrv.cc): the upgrade's t=<token> and client=<name>, the token refusals at the handshake
-// (RPC_TOKEN_MISSING, RPC_TOKEN_REFUSED, close 1008, the board not held), the gate's refusal on a connection made before the gate came on
-// (RPC_TOKEN_NEEDED, RPC_NO_MEMORY), the busy refusal naming the holder (RPC_BUSY_CODE, close 1013). monsrv.cc and trxmon's ws.c, mlib.c, mjson.c are
-// compiled on the host as the library has them; the base's tables are fakes (net with several connections, mem, ops), and rpc_request records what got
-// through.
+// U24 T2, U46 P1, P2: the monitor socket's handshake and gate (monsrv.cc): the upgrade's t=<token> and client=<name>, the token refusals at the
+// handshake (RPC_TOKEN_MISSING, RPC_TOKEN_REFUSED, close 1008, the board not held), the gate's refusal on a connection made before the gate came on
+// (RPC_TOKEN_NEEDED, RPC_NO_MEMORY; the device's methods of D8 gated, session/drive_status not), the busy refusal naming the holder (RPC_BUSY_CODE,
+// close 1013), the holder's end calling devrpc.cc (D9). monsrv.cc and trxmon's ws.c, mlib.c, mjson.c are compiled on the host as the library has them;
+// the base's tables are fakes (net with several connections, mem, ops), rpc_request records what got through, devrpc_holder_gone counts its calls.
 #include "libapi.h"
 #include "../../monitor/monsrv.h"
 extern "C" {
@@ -98,6 +98,8 @@ uint32_t plat_ms(void) { return g_ms; }
 void rpc_request(int, const char *text, int len) { g_rpc.push_back(std::string(text, (size_t)len)); }
 void rpc_client_gone(int) { }
 }
+static int g_gone;
+extern "C" void devrpc_holder_gone(void) { g_gone++; }
 
 // ---- a client ---------------------------------------------------------------------------------------------------------------------------------
 static std::string upgrade(const std::string &target)
@@ -330,6 +332,25 @@ int main(void)
     s = seen(h);
     CHECK(g_rpc.empty()); CHECK(s.texts.size() == 2 && code_of(s.texts[1]) == RPC_NO_MEMORY && has(s.texts[1], "\"id\":null"));
     CHECK(monsrv_has_client());                                     // neither drops the holder
+    // U46 D8: the device's methods that change the machine, its input, a file or where the picture goes are gated; session/drive_status is not
+    static const char *const d8[] = { "session/type", "session/key_down", "session/key_up", "session/release_keys", "session/joystick_set",
+                                      "session/joystick_clear", "runtime/run_prg", "session/load_prg", "session/drive_power", "session/drive_reset",
+                                      "session/reset", "session/power", "upload/begin", "upload/chunk", "upload/end", "upload/abort", "stream/start",
+                                      "stream/stop", "media/mount", "media/unmount" };
+    for (const char *m : d8) {
+        size_t before = seen(h).texts.size();
+        g_rpc.clear();
+        put(h, call(m));
+        s = seen(h);
+        CHECK(g_rpc.empty() && s.texts.size() == before + 1 && code_of(s.texts.back()) == RPC_TOKEN_NEEDED && has(s.texts.back(), m));
+        if (!g_rpc.empty()) {
+            printf("    not gated: %s\n", m);
+        }
+    }
+    g_rpc.clear();
+    put(h, call("session/drive_status"));
+    CHECK(g_rpc.size() == 1);
+    CHECK(!monsrv_gated("session/drive_status") && !monsrv_gated("session/state") && !monsrv_gated("ping"));
     hang_up(h);
 
     // the busy refusal names the holder: by its address without client=, by client= and its address with it
@@ -365,6 +386,35 @@ int main(void)
         CHECK(!monsrv_has_client());
     }
     monsrv_stop();
+
+    // U46 D9: every end of the holder calls devrpc_holder_gone once: the peer's close, a dead connection, the keep-alive, monsrv_drop_client,
+    // monsrv_stop, a connection refused at the handshake (it had the holder's place for the pass); a busy refusal does not (it never held it)
+    tables(true);
+    g_gated = true;
+    monsrv_start();
+    g_gone = 0;
+    session(q, {}, &h);
+    CHECK(g_gone == 0);
+    busy_reason();
+    CHECK(g_gone == 0);
+    hang_up(h);
+    CHECK(g_gone == 1);
+    session(q, {}, &h);
+    g_c[h].open = false;                                            // the connection breaks: recv fails
+    polls(1);
+    CHECK(g_gone == 2); CHECK(!monsrv_has_client());
+    session(q, {}, &h);
+    g_ms += 50000;                                                  // 50 s of silence: the keep-alive drops it
+    polls(1);
+    CHECK(g_gone == 3); CHECK(!monsrv_has_client());
+    session(q, {}, &h);
+    monsrv_drop_client();
+    CHECK(g_gone == 4); CHECK(!monsrv_has_client());
+    session("/?av=0", {}, &h);                                      // refused at the handshake (no t=)
+    CHECK(g_gone == 5);
+    session(q, {}, &h);
+    monsrv_stop();
+    CHECK(g_gone == 6); CHECK(!monsrv_has_client());
 
     // a base without token_ok (its SvcNet ends before it): a token cannot be checked; under the gate t= is refused at the handshake (-32011, the reason
     // says why), without the gate the same upgrade holds and is served

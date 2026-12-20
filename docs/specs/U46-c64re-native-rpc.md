@@ -1,7 +1,7 @@
 # U46 — C64RE drives trx64u over the runtime RPC natively: no REST, no bridge
 
 **Status:** 2026-12-20, agreed with C64RE (its review the same day), Alex's three answers in (D11-D13). Building on branch `u46-c64re-rpc`:
-P1 built (§9); P2-P8 open. Input (§3.2) needs a call of the base that the SDK does not have (§6, B1); nothing is asked of MultiCore before
+P1 and P2 built (§9); P3-P8 open. Input (§3.2) needs a call of the base that the SDK does not have (§6, B1); nothing is asked of MultiCore before
 Alex's go.
 **Repo:** TRX64-Ultimate: `software/trx64u/monitor/` (monsrv.cc/.h, lib_monitor.cc, a new devrpc.cc), `software/trx64u/trxmon/` (rpc.h,
 trxmon_rpc.c), `software/trx64u/app/toml_b.toml` (the monitor's heap), `software/trx64u/pack_cor.sh` (the core version), `tests/monsrv`, a new
@@ -56,8 +56,8 @@ Derived here (open to Alex's review, §7):
   base's gate nothing is gated, as today.
 - **D8 Machine-changing methods are gated.** Today's list (`monsrv.h:26-36`) plus every new method that changes the machine, its media, its
   input, a file on the device or where the picture goes: `session/type`, `session/key_`, `session/release_keys`, `session/joystick_`,
-  `runtime/run_prg`, `session/load_prg`, `session/drive_`, `session/reset`, `session/power`, `upload/`, `stream/` (`media/` is in it already).
-  `session/drive_status` only reads and is not gated.
+  `runtime/run_prg`, `session/load_prg`, `session/drive_power`, `session/drive_reset`, `session/reset`, `session/power`, `upload/`, `stream/`
+  (`media/` is in it already). `session/drive_status` only reads and is not gated (so the two drive methods are named, not a prefix; P2).
 - **D9 The holder's end cleans up after it.** When the holder goes (close, a dead connection, the keep-alive), the device lets go of every key
   and joystick line it pressed, stops the streams it started, and removes an upload it did not end. The machine, its media and ended uploads
   stay: a game keeps running after C64RE leaves.
@@ -165,7 +165,7 @@ socket, waits that long. The holder's end stops the streams it started (D9).
 |---|---|---|---|
 | -32700 | | parse error | `trxmon_rpc.c:1891` (unchanged) |
 | -32600 | | invalid request, request too large | `trxmon_rpc.c:1891`, `:1913` (unchanged) |
-| -32601 | | unknown method | `not_offered` (unchanged; its REST list goes) |
+| -32601 | | unknown method | `not_offered` (unchanged; each REST row goes with the part that serves its methods) |
 | -32602 | | bad params | (unchanged) |
 | -32603 | | internal: the answer does not fit, a step did not stop | `trxmon_rpc.c:95`, `:838` (unchanged) |
 | -32001 | `RPC_BUSY_CODE` | the board is held by another client; only on a refused connection, id null | `rpc.h:21`, `monsrv.cc:405` |
@@ -197,9 +197,11 @@ None of -32010 to -32015 is used in trxmon or in the TRX64 daemon (which uses -3
 ```
 
 The core version is not reachable at run time through the SDK (it is the base's `CoreCtx::core_version`, MultiCore `coreapp/src/ctx.h:48`, in
-no table): pack_cor.sh writes it into a generated header of the app's build, as it makes the headers of setting.cc and twbar.cc
-(`pack_cor.sh:97-101`). `identity()` gives the canvas 384 x 272 also at 60 Hz (`trxmon_rpc.c:256-257`); P2 gives the stream's frame
-there, 384 x 240 (`udp_stream.v`).
+no table): pack_cor.sh writes its `--version` into `build/app/corever.h` (`TRX64U_CORE_VERSION`), as it makes the headers of setting.cc and
+twbar.cc, and refuses a version with characters outside `A-Za-z0-9.+_-`; CI passes `--version` already (`ci/lane.sh` package, `ci/cor.sh`:
+`cor_version`). What the base does not tell (no `diag.board`, a base before 3.3 without `app_version`, `app_git`) is null. `identity()` gave the
+canvas 384 x 272 also at 60 Hz; since P2 it is `rpc_identity()` (rpc.h; also `session/create`, `session/state`, `monitor/state`) with the
+stream's frame, 384 x 240 at 60 Hz (`udp_stream.v` `LINES_60`).
 
 ### 3.10 Uploads
 
@@ -241,9 +243,10 @@ golden (`base/ops_trx64u.txt`) does not change in any part (D10). Heap figures a
   handshake refusals -32010 / -32011 with close 1008 when `gated()`; the gate's refusal -32012, its no-memory answer -32014. rpc.h: the codes
   of §3.8. trxmon_rpc.c: its 22 -32001 become -32015. heap_peak 50,276. tests/monsrv: each refusal, its code and close, the next client gets in after
   a token refusal, the busy reason with and without `client=`, -32001 only on a refused connection (a grep of the sources in the test).
-- **P2 — devrpc.cc and ping.** The new file, its rows in `methods[]`, the REST list cut from `not_offered` (`trxmon_rpc.c:1841-1844`, `:1853-1856`); `ping`'s
-  `device` and `limits`; the generated core-version header (pack_cor.sh); `monsrv_gated` (`monsrv.h:28-29`) takes D8's names; the D9 hook in
-  `drop_client` (`monsrv.cc:217-230`). New `tests/devrpc`: devrpc.cc against fake `SvcOps`, `SvcFs`, `SvcCtx` tables.
+- **P2 — devrpc.cc and ping.** The new file; `ping`'s `device` and `limits`; the generated core-version header (pack_cor.sh); `monsrv_gated`
+  (`monsrv.h:28-29`) takes D8's names; the D9 hook in `drop_client` (`monsrv.cc:217-230`). New `tests/devrpc`: devrpc.cc against fake tables
+  (P2 reads `SvcSys` and `SvcOps`; `SvcFs` and `SvcCtx` come with the parts that use them). P2 serves no new method, so `methods[]` gains no
+  row and `not_offered` keeps its REST rows: each of P3-P7 cuts the rows of the methods it serves.
 - **P3 — streams** (§3.7), stopped at the holder's end.
 - **P4 — uploads** (§3.10). The open upload's state is 324 bytes of heap: heap_peak 50,600.
 - **P5 — media and programs** (§3.3). The hash of `media/mount` reads in 4 KB pieces (44,456 at most; below P4's peak).
@@ -339,3 +342,19 @@ Found on the way (no code changed here):
   `emu_ops.py` pings with the token of `POST /v1/ui/grant` and `client=emu`, then no `t=` -32010, a wrong `t=` -32011 (both close 1008),
   with `t=&client=emu` the ping answers and a second connection gets -32001 "port 4312 is held by emu (<ip>:<port>) ...", close 1013;
   the U45 and K11 checks pass as before.
+- **2026-12-20: P2 built** (devrpc.cc and ping). New `monitor/devrpc.cc`/`.h` (in the monitor library of `app/toml_b.toml`): `ping`'s
+  `device` and `limits` (`devrpc_ping`, called from `m_ping`); what the base does not tell is null. `pack_cor.sh` writes its `--version` into
+  `build/app/corever.h` and refuses characters outside `A-Za-z0-9.+_-`; CI passes the version already (`cor_version`). trxmon's `identity()`
+  is `rpc_identity()` with the canvas 384 x 240 at 60 Hz. `monsrv_gated` takes D8's names (`session/drive_power`, `session/drive_reset` by
+  name, so `session/drive_status` is not gated); `drop_client` calls `devrpc_holder_gone` (D9; nothing to let go before P3). `monsrv.cc`
+  asserts that `max_chunk`'s base64 and 512 bytes fit `MSG_SIZE`. No method is new, so `methods[]` and `not_offered` are unchanged (§4).
+  Heap: devrpc.cc allocates nothing, heap_peak stays 50,276. Checks: `tests/devrpc` 6 checks (the members exactly, nulls on a base without
+  them, escaping, the limits' arithmetic), `tests/monsrv` 148 (P1's and every D8 name -32012, `session/drive_status` through, the D9 hook
+  once per end of the holder: close, broken connection, keep-alive, `monsrv_drop_client`, `monsrv_stop`, a handshake refusal; not for a busy
+  refusal); negative controls, not committed, each failed: no D9 call (6 checks), `stream/` not gated (2), `session/drive_` as a prefix (2),
+  another core_version (2), no limits (2), "" for null (2), a max_chunk past the buffer (the test 3, monsrv.cc's static_assert stops the
+  build). `ci/lint.sh core:trx64u` green (the new check "the device methods of the monitor socket"); `pack_cor.sh --emu`: 433 lines, none
+  missing either way; `emu_ops.py` checks `device` and `limits` (core and core_version the .cor's, the firmware's as `build` says, the canvas
+  the stream's frame; packed at P1's commit before a doc-only amend, 4d991c40): `{"product":"C64 Ultimate","core":"TRX64U","core_version":"0.4.3-dev+4d991c40","firmware_version":"0.3.4-dev+2fa7d7f0",
+  "firmware_git":"2fa7d7f","video":{...,"canvas":{"width":384,"height":272}}}`, limits as §3.9; P1's handshake checks, U45 and K11 pass.
+  Not run: the 60 Hz canvas (the emulator runs PAL).

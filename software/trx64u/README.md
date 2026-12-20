@@ -94,7 +94,8 @@ firmware's copy is frozen, bug fixes only, each also here).
 `build.sh --check` only checks that the unpacked SDK matches `sdk.pin`. The libraries are compiled and linked into the app by `pack_cor.sh` (below),
 in `build/app/`, from their folders (`base/`, `ring/`, `monitor/`, `trxmon/`, `apps/online/`, `uci/`: app_build.py's `--src`); a source reaches a
 header of another folder by a relative path (`../ring/ring_still.h`, `../fwabi/u2p_app.h`, ...), the app's include path holds `drv/` (`drvtab.h`), `lib/`
-(`libslots.h`) and `build/app/` itself, where `pack_cor.sh` makes `setlists.h` (`base/setlists.py`) and `twfont.h` (`ring/twfont.py`). The objects are
+(`libslots.h`) and `build/app/` itself, where `pack_cor.sh` makes `setlists.h` (`base/setlists.py`), `twfont.h` (`ring/twfont.py`) and `corever.h`
+(its `--version`, which `monitor/devrpc.cc` gives in `ping`'s `device.core_version`, U46). The objects are
 named by the source's stem, so no two sources of the link may share one (trxmon's `ring.c`, `rpc.c` and `ui.c` are `trxmon_*.c` for that). The build
 folder keeps the sha256 of the SDK tarball it was built with in `.sdk`; a folder of another SDK starts clean (its objects' `.d` files name the old SDK's
 headers, which stay in `.sdk/`, so make would take them as up to date). Nothing of the firmware submodule is read (U20 A2).

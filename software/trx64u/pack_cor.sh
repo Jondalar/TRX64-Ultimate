@@ -12,9 +12,9 @@
 #  - The app (MultiCore T239.3 D31, P3-3, D58): record 6 is compiled against the TOML B's [sizes], then the SDK's tools/app_build.py links the app in
 #    build/app/ (the driver table and the I/O addresses of the TOML A, the library table and the slot table of the TOML B, the base archive, the
 #    sources that depend on the core, and our libraries' sources: base/ (trx64u), ring/, monitor/ with trxmon/, apps/online/ and uci/, --src; the
-#    headers setting.cc and twbar.cc include are made in build/app/ first) and the SDK's symbol check (libtab.py symcheck) runs over its objects. The TOML A is
-#    in the app, not in the .cor: the .cor has one record 6, and a TOML A record (version 7) holds nothing but TOML A (api.md 6.14.1), so it cannot
-#    ride with our description (U18 §5).
+#    headers setting.cc, twbar.cc and devrpc.cc include are made in build/app/ first) and the SDK's symbol check (libtab.py symcheck) runs over its
+#    objects. The TOML A is in the app, not in the .cor: the .cor has one record 6, and a TOML A record (version 7) holds nothing but TOML A (api.md
+#    6.14.1), so it cannot ride with our description (U18 §5).
 #  - The heap (T239.3 P4-1): word 0, the region left after the linked image and the stack reserve; cor_pack.py reports the figures, and this script
 #    checks them against the image: heap = 0xE70000 - align16(E), E the linker's _end of build/app/app.elf, 0xE70000 the end of the application region
 #    (__heap_limit) less the stack reserve, both as the image's heap record carries them.
@@ -51,6 +51,8 @@ if [ -z "$BIT" ] || [ -z "$BITC" ] || [ -z "$VER" ]; then
     echo "usage: pack_cor.sh --bit <c64_basic.bit> --bit-commit <commit8> --version <v> [--out <file>] [--no-build] [--emu <ue2emu>]" >&2
     exit 2
 fi
+# the version becomes a C string in devrpc.cc's corever.h (below): characters of a version only
+case "$VER" in *[!A-Za-z0-9.+_-]*) echo "pack_cor.sh: --version $VER: only A-Za-z0-9 . + _ - (it is built into the app as a C string)" >&2; exit 2 ;; esac
 [ -f "$BIT" ] || { echo "pack_cor.sh: no bitstream $BIT" >&2; exit 1; }
 [ -z "$EMU" ] || [ -x "$EMU" ] || { echo "pack_cor.sh: no emulator $EMU" >&2; exit 1; }
 sh "$HERE/build.sh" --check
@@ -93,10 +95,13 @@ except descrec.DescError as e:
 open(sys.argv[3], "wb").write(blob)
 PY
 # the headers our libraries' sources include that are made, not kept (base/Makefile and ring/Makefile made them until base 4.0): setting.cc's choice lists
-# of menu.toml, twbar.cc's font of the overlay (c64_basic's ovl_font8.mem). In build/app/, the app's -I.; each is written only when its text changes.
+# of menu.toml, twbar.cc's font of the overlay (c64_basic's ovl_font8.mem), devrpc.cc's corever.h with the .cor's version (--version; ping names it,
+# U46 §3.9: the base keeps it in no table a library reads). In build/app/, the app's -I.; each is written only when its text changes.
 python3 -I "$HERE/base/setlists.py" "$SDK/tools" "$HERE/base/menu.toml" "$A/setlists.h.new"
 python3 -I "$HERE/ring/twfont.py" "$ROOT/designs/c64_basic/mem/ovl_font8.mem" "$A/twfont.h.new"
-for h in setlists.h twfont.h; do
+printf '// made by pack_cor.sh from its --version: the version of the .cor the app is packed into (devrpc.cc, ping)\n#define TRX64U_CORE_VERSION "%s"\n' \
+    "$VER" > "$A/corever.h.new"
+for h in setlists.h twfont.h corever.h; do
     if cmp -s "$A/$h.new" "$A/$h"; then rm -f "$A/$h.new"; else mv "$A/$h.new" "$A/$h"; fi
 done
 python3 -I "$SDK/tools/app_build.py" build --sdk "$SDK" --toml-a "$HERE/gateware/c64_basic.toml" --toml-b "$TB" --out "$A" --record "$A/desc.bin" \

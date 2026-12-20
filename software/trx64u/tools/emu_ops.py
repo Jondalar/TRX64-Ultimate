@@ -32,8 +32,9 @@ The run, in a work directory made for it (--work: a new or empty directory, else
    runtime server) are on free ports of 127.0.0.1.
  - It waits for READY. from the C64 the application started (wait_ready: ue2emu's C64 shows READY. before the core's start) and
    prints the screen with the times of the steps; exports the list (when the service asks for a token, as it does when the core
-   folder exists, POST /v1/ui/grant gets one); sends a JSON-RPC ping over WebSocket to TCP 4312 with that token (t=) and client=emu and
-   prints the answer; checks the handshake (U46 P1, u46_handshake: under the gate an upgrade without t= is refused with -32010 and one
+   folder exists, POST /v1/ui/grant gets one); sends a JSON-RPC ping over WebSocket to TCP 4312 with that token (t=) and client=emu,
+   prints the answer and checks its "device" and "limits" (U46 P2, u46_ping: the core's name and version are the .cor's, the firmware's
+   the same as "build" says, the video's canvas the stream's frame); checks the handshake (U46 P1, u46_handshake: under the gate an upgrade without t= is refused with -32010 and one
    with a wrong t= with -32011, both close 1008 and hold nothing; with t= and client=emu the ping answers, and a second connection
    meanwhile is refused with -32001 naming "emu", close 1013); runs the ROM row checks (U45 step 2, u45_checks: the six file rows set by path through REST, a wrong file refused, "" back to the built-in
    ROM, a bare name read in the core's own roms folder, F3 is the row's operation) and the JiffyDOS checks (U42, k11_checks: test ROMs
@@ -654,7 +655,42 @@ def ping(port, deadline, target):
         time.sleep(1)
 
 
-# ---- U46 P1: the handshake (docs/specs/U46-c64re-native-rpc.md §3.1, D7) -------------------------------------------------------------------
+# ---- U46: ping's device and limits (P2), the handshake (P1) (docs/specs/U46-c64re-native-rpc.md §3.1, §3.9, D7) -----------------------------
+VIDEO_KEYS = ("model", "videoStandard", "chip", "cyclesPerLine", "linesPerFrame", "cyclesPerFrame", "cpuHz", "frameRate", "canvas")
+
+
+def u46_ping(answer, man):
+    """ping's "device" and "limits" (§3.9): product a name, core and core_version the .cor's (the hand-over names the core; pack_cor.sh's
+    --version is the manifest's and the app's), firmware_version and firmware_git what "build" says, video trxmon's identity with the canvas of
+    the stream's frame (384 x 272, 384 x 240 at 60 Hz); limits max_upload 8454144 and max_chunk 11904."""
+    r = json.loads(answer)["result"]
+    d, lim, b = r.get("device"), r.get("limits"), r.get("build", {})
+    bad = []
+    if lim != {"max_upload": 8454144, "max_chunk": 11904}:
+        bad.append("limits %s" % json.dumps(lim))
+    if not isinstance(d, dict) or sorted(d) != sorted(["product", "core", "core_version", "firmware_version", "firmware_git", "video"]):
+        raise Failed("u46: ping's device is not the six members of §3.9: %s" % json.dumps(d))
+    if not isinstance(d["product"], str) or not d["product"]:
+        bad.append("product %r" % d["product"])
+    if d["core"] != man["name"]:
+        bad.append("core %r, the .cor's name %r" % (d["core"], man["name"]))
+    if d["core_version"] != man["version"]:
+        bad.append("core_version %r, the .cor's version %r" % (d["core_version"], man["version"]))
+    for k in ("firmware_version", "firmware_git"):
+        if d[k] != b.get(k) or not d[k]:
+            bad.append("%s %r, build's %r" % (k, d[k], b.get(k)))
+    v = d["video"]
+    if not isinstance(v, dict) or tuple(v) != VIDEO_KEYS:
+        bad.append("video's members %s" % (list(v) if isinstance(v, dict) else v))
+    else:
+        want = {"width": 384, "height": 240 if v["videoStandard"] == "NTSC" else 272}
+        if v["canvas"] != want:
+            bad.append("canvas %s at %s, the stream's frame is %s" % (v["canvas"], v["videoStandard"], want))
+    if bad:
+        raise Failed("u46: ping: " + "; ".join(bad))
+    say("u46: ping's device and limits: %s" % json.dumps({"device": d, "limits": lim}))
+
+
 def u46_handshake(port, token, deadline):
     """Under the base's gate (the REST service asked for a token): no t= refused with -32010 and a wrong t= with -32011, both id null and close
     1008 with the message as the reason, and neither holds the board (the holder gets in right after); with t= and client=emu the ping answers;
@@ -1054,6 +1090,7 @@ def run(args, work, state):
         raise Failed("the REST service asked for no token: the base does not gate, which the U46 handshake checks need")
     answer = ping(mon_port, deadline, holder_target(rest.token))
     say("ping (TCP 4312 at 127.0.0.1:%d, t= and client=emu), %.1f s after ue2emu's start: %s" % (mon_port, time.time() - t0, answer))
+    u46_ping(answer, man)
     u46_handshake(mon_port, rest.token, deadline)
     say("u46: handshake checks done, %.1f s after ue2emu's start" % (time.time() - t0))
     u45_checks(rest, ctl, (stock_k, stock_d, stock_b, stock_c))

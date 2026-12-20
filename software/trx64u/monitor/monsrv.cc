@@ -7,6 +7,7 @@
 #include "monsrv.h"
 #include "monitor.h"
 #include "monlib.h"
+#include "devrpc.h"
 #include <stddef.h>
 
 extern "C" {
@@ -49,6 +50,9 @@ struct Client {
     uint8_t rx[RX_SIZE];
     char msg[MSG_SIZE + 1];
 };
+
+// U46 §3.10: an upload chunk's base64 and 512 bytes of envelope fit one message
+static_assert((DEVRPC_MAX_CHUNK + 2) / 3 * 4 + 512 <= MSG_SIZE, "devrpc.h's max_chunk does not fit the holder's message buffer");
 
 // app/toml_b.toml counts the holder at this size in the monitor's heap_peak (with the gate's tokens, GATE_TOK x jtok_t)
 static_assert(sizeof(Client) == 40036, "the holder's size changed: app/toml_b.toml's heap_peak of the monitor follows it");
@@ -234,6 +238,7 @@ void drop_client(void)
     }
     C->h = -1;
     rpc_client_gone(0);
+    devrpc_holder_gone();                                  // U46 D9: what the holder started on the device is let go
     g_mon_api->mem->free(C);
     C = 0;
 }

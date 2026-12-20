@@ -16,6 +16,7 @@
 #include "trace.h"
 #include "spans.h"
 #include "ws.h"
+#include "../monitor/devrpc.h"
 
 #define SESSION_ID   "c64u"
 #define MAX_TOK      512
@@ -231,7 +232,9 @@ static void debug_state(jw_t *w)
     jw_end_obj(w);
 }
 
-static void identity(jw_t *w)
+/* The canvas is the frame of the Ultimate's video stream (designs/c64_basic/udp_stream.v: 384 x 272, 384 x 240 at 60 Hz), the picture a client
+ * of the device has (U46 D11) */
+void rpc_identity(jw_t *w)
 {
     hw_video_t v;
     hw_video(&v);
@@ -254,7 +257,7 @@ static void identity(jw_t *w)
     jw_key(w, "canvas");
     jw_obj(w);
     jw_ku64(w, "width", 384);
-    jw_ku64(w, "height", 272);
+    jw_ku64(w, "height", v.hz60 ? 240 : 272);
     jw_end_obj(w);
 }
 
@@ -626,6 +629,7 @@ static void m_ping(void)
     }
     jw_end_arr(&W);
     jw_end_obj(&W);
+    devrpc_ping(&W); /* U46 §3.9: "device" and "limits" */
     jw_end_obj(&W);
     finish(Qcid);
 }
@@ -641,7 +645,7 @@ static void m_session_create(void)
     jw_ku64(&W, "pc", cur_pc());
     jw_knull(&W, "trace");
     jw_kbool(&W, "attached", 1);
-    identity(&W);
+    rpc_identity(&W);
     jw_end_obj(&W);
     finish(Qcid);
 }
@@ -748,7 +752,7 @@ static void m_session_state(void)
     }
     jw_kstr(&W, "controlOwner", M.owner);
     jw_kbool(&W, "streamPump", 0);
-    identity(&W);
+    rpc_identity(&W);
     jw_key(&W, "media");
     jw_obj(&W);
     jw_key(&W, "cart");
@@ -1073,7 +1077,7 @@ static void m_monitor_state(void)
         jw_null(&W);
     }
     jw_knull(&W, "asmCursor");
-    identity(&W);
+    rpc_identity(&W);
     jw_end_obj(&W);
     finish(Qcid);
 }

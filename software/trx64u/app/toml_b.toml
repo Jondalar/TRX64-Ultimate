@@ -149,12 +149,13 @@ needs = ["c64cart", "cbm1541", "uci"]
 heap_keep = 1486893
 heap_peak = 3968668
 
-# The machine code monitor of F4 (trxmon's engine, ../trxmon) and its RPC on TCP 4312. Exports "textgrid" (the F4 screen).
+# The machine code monitor of F4 (trxmon's engine, ../trxmon) and its RPC on TCP 4312 with the device's own methods (devrpc.cc, U46). Exports "textgrid"
+# (the F4 screen).
 [[library]]
 name = "monitor"
-sources = ["lib_monitor.cc", "monitor.cc", "monsrv.cc", "asm6502.c", "cond.c", "dis6502.c", "hw_trx.c", "mach.c", "mjson.c", "mlib.c", "mon.c",
+sources = ["lib_monitor.cc", "monitor.cc", "monsrv.cc", "devrpc.cc", "asm6502.c", "cond.c", "dis6502.c", "hw_trx.c", "mach.c", "mjson.c", "mlib.c", "mon.c",
            "spans.c", "trace.c", "trx_lens.c", "trxmon_ring.c", "trxmon_rpc.c", "trxmon_ui.c", "ws.c"]
-headers = ["monitor.h", "monlib.h", "monsrv.h"]
+headers = ["monitor.h", "monlib.h", "monsrv.h", "devrpc.h"]
 register = "monitor_register"
 exports = [{ name = "textgrid", major = 1 }]
 needs = ["ring"]

@@ -20,7 +20,9 @@ bool monsrv_listening(void);
 bool monsrv_has_client(void);          // a holder is connected (handshake done or not)
 void monsrv_drop_client(void);
 
-// The gated methods of the monitor socket: a restore of ring state or of a snapshot, a goto in the ring, the monitor's own commands, media, the sandbox.
+// The gated methods of the monitor socket: a restore of ring state or of a snapshot, a goto in the ring, the monitor's own commands, media, the sandbox,
+// and the device's methods that change the machine, its input, a file on the device or where the picture goes (U46 D8: typing, keys, joysticks,
+// programs, the drive's power and reset, reset, power, uploads, streams; session/drive_status only reads and is not in it).
 // While the core's UI service gates the network (the state net.gated) they are refused (gate_refused, RPC_TOKEN_NEEDED) on a connection whose upgrade did
 // not carry the UI service's token as t=<token> (U24 T2); since U46 P1 such a connection exists only when the gate came on after its upgrade (monsrv.cc
 // token_refuse). The list is not every method that changes the machine: debug/run, debug/continue, debug/step, debug/pause, session/run, transport/play,
@@ -29,7 +31,9 @@ void monsrv_drop_client(void);
 inline bool monsrv_gated(const char *m)
 {
     static const char *const gated[] = { "monitor/exec", "checkpoint/restore", "transport/goto", "mark/goto", "runtime/reverse_step", "ringbuffer/restore",
-                                         "snapshot/undump", "media/", "sandbox/" };
+                                         "snapshot/undump", "media/", "sandbox/", "session/type", "session/key_", "session/release_keys",
+                                         "session/joystick_", "runtime/run_prg", "session/load_prg", "session/drive_power", "session/drive_reset",
+                                         "session/reset", "session/power", "upload/", "stream/" };
     for (unsigned i = 0; i < sizeof(gated) / sizeof(gated[0]); i++) {
         if (!strncmp(m, gated[i], strlen(gated[i]))) {
             return true;

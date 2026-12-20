@@ -10,6 +10,7 @@
 #include <stdint.h>
 
 #include "mlib.h"
+#include "mjson.h"
 
 /* trxmon's build id: "in-trx64u", the one build of this copy (the monitor library, linked into trx64u's app: ../app/toml_b.toml, which names no
  * define); a host test may give its own with -DTRXMON_BUILD=\"...\" */
@@ -41,6 +42,9 @@ const char *plat_firmware_git(void);
 const char *plat_firmware_version(void);
 /* The file behind a medium: role 0 cartridge, 1 drive A. 0 when empty. */
 int plat_media(int role, char *buf, int len);
+/* The machine's identity (model, videoStandard, chip, the timing, frameRate, canvas) as members of the object w is in: session/create,
+ * session/state, monitor/state and ping's device.video (U46 §3.9, ../monitor/devrpc.cc) */
+void rpc_identity(jw_t *w);
 
 void rpc_init(void);
 /* One text message from client cid */
