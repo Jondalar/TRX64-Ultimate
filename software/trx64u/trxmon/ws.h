@@ -28,6 +28,7 @@ int ws_http_parse(const char *buf, int len, http_req_t *r);
 int ws_http_accept(const http_req_t *r, char *out, int cap);
 
 #define WS_BUSY_CLOSE 1013 /* "try again later": the one RPC connection is taken */
+#define WS_TOKEN_CLOSE 1008 /* "policy violation": the base gates and the upgrade carried no accepted token (U46 D7) */
 
 enum { WS_CONT = 0, WS_TEXT = 1, WS_BIN = 2, WS_CLOSE = 8, WS_PING = 9, WS_PONG = 10 };
 

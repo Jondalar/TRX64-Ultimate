@@ -149,19 +149,24 @@ needs = ["c64cart", "cbm1541", "uci"]
 heap_keep = 1486893
 heap_peak = 3968668
 
-# The machine code monitor of F4 (trxmon's engine, ../trxmon) and its RPC on TCP 4312. Exports "textgrid" (the F4 screen).
+# The machine code monitor of F4 (trxmon's engine, ../trxmon) and its RPC on TCP 4312 with the device's own methods (devrpc.cc, U46). Exports "textgrid"
+# (the F4 screen).
 [[library]]
 name = "monitor"
-sources = ["lib_monitor.cc", "monitor.cc", "monsrv.cc", "asm6502.c", "cond.c", "dis6502.c", "hw_trx.c", "mach.c", "mjson.c", "mlib.c", "mon.c",
+sources = ["lib_monitor.cc", "monitor.cc", "monsrv.cc", "devrpc.cc", "asm6502.c", "cond.c", "dis6502.c", "hw_trx.c", "mach.c", "mjson.c", "mlib.c", "mon.c",
            "spans.c", "trace.c", "trx_lens.c", "trxmon_ring.c", "trxmon_rpc.c", "trxmon_ui.c", "ws.c"]
-headers = ["monitor.h", "monlib.h", "monsrv.h"]
+headers = ["monitor.h", "monlib.h", "monsrv.h", "devrpc.h"]
 register = "monitor_register"
 exports = [{ name = "textgrid", major = 1 }]
 needs = ["ring"]
 heap_keep = 0
-# The holder (monsrv.cc Client, 40004 bytes since U24 T2's tok) and, while it holds, the gate's tokens (GATE_TOK 512 x jtok_t 20 = 10240); the other
-# blocks (PlatFile 24, a listing of 64 SvcFsEntry 4608) come after the gate has freed its tokens.
-heap_peak = 50244
+# The holder (monsrv.cc Client, 40036 bytes since U46 P1's client name, 32 bytes; monsrv.cc asserts the size), the open upload (devrpc.cc Upload, 236
+# bytes on the board since U46 P4: 232 and a 4-byte pointer; devrpc.cc asserts it), an open file of the monitor (lib_monitor.cc PlatFile, 24) and the
+# larger of the two listings (lib_monitor.cc plat_dir, 64 SvcFsEntry = 4608; upload/begin's of the folder, 16 SvcFsEntryLong = 4224, freed before the
+# upload's block is taken): 40036 + 236 + 24 + 4608 = 44904. Since U46 P1b the gate parses no request (its 512 jtok_t, 10240, are gone). U46 P5's
+# media/mount hashes in pieces of 4096 (devrpc.cc HASH_PIECE, asserted not above plat_dir's listing), freed before it answers: 40036 + 236 + 24 + 4096
+# = 44392 at most.
+heap_peak = 44904
 
 # The online search (MultiCore T239.3 L-3; ours since U20 D22): the F3 tabs Online and Results (its menu record, app.toml), the operations online.*, and
 # the export "online" the base's file manager reads the folder /Online through.

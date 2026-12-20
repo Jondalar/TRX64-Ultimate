@@ -27,7 +27,8 @@
 #  - software/trx64u (U18): the pinned SDK's reverse lint (rtl_check.py lint-src) on our libraries' sources and uci/; the SDK from SDK_FETCH
 #    (fetch_sdk.sh: --release, the default, MultiCore's release in the builds repository; --download, our Gitea registry, for a pin with sdk_package)
 #  - c64_basic's TOML A against designs/c64_basic (the same SDK's rtl_check.py check)
-#  - the monitor socket's gate (U24 T2): software/trx64u/tests/monsrv/run.sh, a host test against the same SDK's headers
+#  - the monitor socket's handshake and gate (U24 T2, U46 P1, P1b): software/trx64u/tests/monsrv/run.sh, a host test against the same SDK's headers
+#  - the device's methods of the monitor socket (U46 P2-P7): software/trx64u/tests/devrpc/run.sh, a host test against the same SDK's headers
 set -uo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 cd "$ROOT"
@@ -176,11 +177,16 @@ check "rtl_check (c64_basic's TOML A against the RTL)" bash -c '
   sh "$T/build.sh" --check || exit 1
   S="$T/.sdk/trx64-sdk-$(sed -n "s/^sdk_version=//p" "$T/sdk.pin")"
   python3 -I "$S/tools/rtl_check.py" check --design designs/c64_basic --toml-a software/trx64u/gateware/c64_basic.toml --maps "$S/maps"'
-check "the monitor socket's gate (host test, U24 T2)" bash -c '
+check "the monitor socket's handshake and gate (host test, U24 T2, U46 P1, P1b)" bash -c '
   T="$PWD/software/trx64u"
   [ -f "$T/sdk.pin" ] || exit 0
   sh "$T/build.sh" --check || exit 1
   sh "$T/tests/monsrv/run.sh"'
+check "the device methods of the monitor socket (host test, U46 P2-P7)" bash -c '
+  T="$PWD/software/trx64u"
+  [ -f "$T/sdk.pin" ] || exit 0
+  sh "$T/build.sh" --check || exit 1
+  sh "$T/tests/devrpc/run.sh"'
 fi
 
 if [ ${#fails[@]} -gt 0 ]; then echo "FAILED: ${fails[*]}"; exit 1; fi
