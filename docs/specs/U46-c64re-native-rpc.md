@@ -1,7 +1,7 @@
 # U46 — C64RE drives trx64u over the runtime RPC natively: no REST, no bridge
 
 **Status:** 2026-12-20, agreed with C64RE (its review the same day), Alex's three answers in (D11-D13). Building on branch `u46-c64re-rpc`:
-P1-P4 built (§9); P5-P8 open. Input (§3.2) needs a call of the base that the SDK does not have (§6, B1); nothing is asked of MultiCore before
+P1-P4 and P1b built (§9); P5-P8 open. Input (§3.2) needs a call of the base that the SDK does not have (§6, B1); nothing is asked of MultiCore before
 Alex's go.
 **Repo:** TRX64-Ultimate: `software/trx64u/monitor/` (monsrv.cc/.h, lib_monitor.cc, a new devrpc.cc), `software/trx64u/trxmon/` (rpc.h,
 trxmon_rpc.c), `software/trx64u/app/toml_b.toml` (the monitor's heap), `software/trx64u/pack_cor.sh` (the core version), `tests/monsrv`, a new
@@ -54,10 +54,14 @@ Derived here (open to Alex's review, §7):
 - **D7 The token gate follows the base** (Alex 2026-12-20: "a"). While the base gates (the state `net.gated`, `monsrv.cc:163-167`), a connection without a valid token
   is refused at the handshake and does not hold the board: a client that cannot drive the board must not block the one that can. Without the
   base's gate nothing is gated, as today.
-- **D8 Machine-changing methods are gated.** Today's list (`monsrv.h:26-36`) plus every new method that changes the machine, its media, its
-  input, a file on the device or where the picture goes: `session/type`, `session/key_`, `session/release_keys`, `session/joystick_`,
-  `runtime/run_prg`, `session/load_prg`, `session/drive_power`, `session/drive_reset`, `session/reset`, `session/power`, `upload/`, `stream/`
-  (`media/` is in it already). `session/drive_status` only reads and is not gated (so the two drive methods are named, not a prefix; P2).
+- **D8 A holder without the token is closed when the gate comes on** (Alex 2026-12-20; it replaces the list of gated methods). The gate
+  comes on once, when the UI service is up, and stays (MultiCore `uiapp.cc:1173`, `rest_uic`; `libboard.cc:349`); since P1 every
+  connection under the gate carries the token, so only a holder that connected before the gate came on can lack one. When the state
+  `net.gated` is on and the holder's upgrade carried no accepted token, the holder gets one error with id null, -32012
+  `RPC_TOKEN_NEEDED` "the network is gated since this connection's upgrade: connect again with t=<token> (the UI service's token)", close
+  1008 with the message as its reason, and is dropped (`drop_client`, so `devrpc_holder_gone` runs and the board is free). The server checks
+  it in its poll pass (`monsrv_poll`, `gate_close`), not only when a message comes, so such a holder gets no notification after it. No
+  method is checked by name: `monsrv_gated()`, the per-method refusal `gate_refused` and its request parse are gone (P1b).
 - **D9 The holder's end cleans up after it.** When the holder goes (close, a dead connection, the keep-alive), the device lets go of every key
   and joystick line it pressed, stops the streams it started, and removes an upload it did not end. The machine, its media and ended uploads
   stay: a game keeps running after C64RE leaves.
@@ -94,7 +98,9 @@ task of the monitor's poll (`op_serve`, `lib_monitor.cc:434-442`), directly, not
 | The base gates, `t=` refused | the same with -32011 "token refused: t= is not the UI service's token" (a value longer than a token is refused without asking the base); a base without `SvcNet::token_ok` cannot check it: -32011 "token refused: this base cannot check t= (no SvcNet::token_ok)" | P1 |
 | Otherwise | the holder; C64RE sends `ping` first | |
 | Second connection | upgrade accepted, error id null -32001 "port 4312 is held by `<client>` (`<address>`) (trxmon serves one RPC connection at a time)", without `client=` "held by `<address>`" (the address as the base's `SvcNet::peer` gives it: `<ip>:<port>`, in the emulator the guest network's gateway and the client's port), data `{"port":4312}`, close 1013, same reason (31 characters of name and the longest address make 123, all of a close reason); a plain HTTP client gets 503. A holder still in its handshake has no name yet: its address | `monsrv.cc` `refuse_text`, `refuse_answer` |
-| Keep-alive | as today: a ping after 20 s of silence, dropped after 50 s | `monsrv.cc:571-584` |
+| The gate comes on, the holder has no token | error id null -32012 "the network is gated since this connection's upgrade: connect again with t=<token> (the UI service's token)", close 1008 with the message as its reason, dropped in the same poll pass (D8) | `monsrv.cc` `gate_close` (P1b) |
+| The holder leaves as a new connection comes | the holder is read and dropped before the pass accepts: the new connection gets the board, not -32001 naming the one that left (measured by C64RE under ue2emu: release and select again at once) | `monsrv.cc` `monsrv_poll` (P1b) |
+| Keep-alive | as today: a ping after 20 s of silence, dropped after 50 s | `monsrv.cc` `monsrv_poll` |
 
 C64RE already reports an id-null error and a close 1013 verbatim and does not read the code (`rpc-link.ts:82-85`, `:99`).
 
@@ -172,9 +178,9 @@ the op answered OK, cleared by `stream/stop`); a stop that fails there is writte
 | -32001 | `RPC_BUSY_CODE` | the board is held by another client; only on a refused connection, id null | `rpc.h:21`, `monsrv.cc:405` |
 | -32010 | `RPC_TOKEN_MISSING` | the base gates and the upgrade carried no `t=`; handshake refusal, id null, close 1008 | new |
 | -32011 | `RPC_TOKEN_REFUSED` | the upgrade's `t=` is not the UI service's token; handshake refusal, id null, close 1008 | new |
-| -32012 | `RPC_TOKEN_NEEDED` | a gated method on a connection that holds no accepted token (the base's gate came on after its upgrade) | replaces `monsrv.cc:206` |
+| -32012 | `RPC_TOKEN_NEEDED` | the gate came on while a holder without an accepted token held the board (D8): id null, close 1008, the holder dropped | `monsrv.cc` `gate_close` (P1b; before it, the per-method refusal) |
 | -32013 | `RPC_REFUSED` | the device refused the request; the reason in the message (an op's message, "on", a full medium, a hash mismatch) | new |
-| -32014 | `RPC_NO_MEMORY` | no memory for the request | replaces `monsrv.cc:176`; `devrpc.cc` `upload/begin` (the folder's listing, the upload's block; P4) |
+| -32014 | `RPC_NO_MEMORY` | no memory for the request | `devrpc.cc` `upload/begin` (the folder's listing, the upload's block; P4), its only user since P1b took the gate's parse out of `monsrv.cc` |
 | -32015 | `RPC_NOT_NOW` | the machine or the ring cannot do it now (a run waits for its stop, no debug block, a frame left the ring, ...) | replaces trxmon's 22 uses of -32001 (`trxmon_rpc.c:583` ... `:1699`) |
 
 None of -32010 to -32015 is used in trxmon or in the TRX64 daemon (which uses -32000 to -32003). The daemon uses -32001 for "cannot now"
@@ -243,7 +249,8 @@ stream's frame, 384 x 240 at 60 Hz (`udp_stream.v` `LINES_60`).
 
 One commit each, in this order. Each runs `ci/lint.sh core:trx64u` (lint, rtl_check, the monitor tests) and `pack_cor.sh --emu`. The ops
 golden (`base/ops_trx64u.txt`) does not change in any part (D10). Heap figures are the monitor library's `heap_peak`
-(`app/toml_b.toml:162-164`, today 50,244 = the holder 40,004 + the gate's tokens 10,240); its comment follows each change.
+(`app/toml_b.toml`, at the draft 50,244 = the holder 40,004 + the gate's tokens 10,240; since P1b 44,904, its comment gives the sum); its
+comment follows each change.
 
 - **P1 — the handshake and the codes.** monsrv.cc: `client=` parsed and kept (`Client` +32 bytes: 40,036); the busy reason names it; the
   handshake refusals -32010 / -32011 with close 1008 when `gated()`; the gate's refusal -32012, its no-memory answer -32014. rpc.h: the codes
@@ -258,6 +265,9 @@ golden (`base/ops_trx64u.txt`) does not change in any part (D10). Heap figures a
 - **P4 — uploads** (§3.10). The open upload's state (`devrpc.cc` `Upload`) is 236 bytes of heap on the board (232 and a 4-byte pointer;
   asserted): heap_peak 50,512 (40,036 + 236 + the gate's 10,240). upload/begin's listing of the folder (16 x 264 = 4,224) is freed before the
   upload's block is taken.
+- **P1b — no method list, the holder before the accept** (Alex 2026-12-20, after P4). D8 as rewritten: a holder without the token is closed
+  when the gate comes on; `monsrv_gated()`, `gate_refused` and its 10,240 bytes of tokens go (heap_peak 44,904). `monsrv_poll` reads the
+  holder and drops it when it is dead before it accepts (a race C64RE measured under ue2emu).
 - **P5 — media and programs** (§3.3). The hash of `media/mount` reads in 4 KB pieces (44,456 at most; below P4's peak).
 - **P6 — drives and machine** (§3.4, §3.5).
 - **P7 — input** (§3.2), when an SDK with B1 is pinned (`sdk.pin`, `fetch_sdk.sh --release`, as U45 D7). Release at the holder's end and after a
@@ -283,7 +293,9 @@ golden (`base/ops_trx64u.txt`) does not change in any part (D10). Heap figures a
   the token from `POST /v1/ui/grant` (`emu_ops.py:446-450`). Checks: no `t=` and a wrong `t=` refused with -32010 / -32011; `ping` with
   `t=&client=emu` lists every method of §3; a second connection is refused naming "emu"; a D64 uploaded, `media/mount`, `drive_status` shows
   its path; a PRG uploaded, `runtime/run_prg`, the screen shows it ran (`c64_screen`); `session/load_prg` leaves READY; soft and cold reset.
-  Input (P7) types `PRINT 1+1` and reads 2 on the screen. Streams (P3): ue2emu models the FPGA's stream generators (u64-emulator's S24) and
+  Input (P7) types `PRINT 1+1` and reads 2 on the screen. D8's close of a holder without the token is the host test's: the emulator's UI
+  service gates the network before `emu_ops.py` can connect (the REST service already asks for a token), so it cannot easily hold the
+  board before the gate comes on. Streams (P3): ue2emu models the FPGA's stream generators (u64-emulator's S24) and
   hands their datagrams to its user-mode network, which delivers a datagram to the host as that network sees it on the host's own
   127.0.0.1 (the address the busy refusal names as the holder's); `emu_ops.py` receives them there. What it does not model is the board's:
   the packets spread over the frame (ue2emu sends a frame's datagrams in one burst, S24 §5), a real network between board and host (a
@@ -312,12 +324,8 @@ on its medium (D13). B1 waits for Alex's go to ask MultiCore.
 Found on the way (no code changed here):
 
 - U24 §1 counts on the Temp volume for trx64u's uploads; under the MultiCore host it is not mounted (§1). U24's REST uploads answer 507 there.
-- The comment `monsrv.h:23-25` calls the gate list "the methods ... that change the machine's state"; `debug/run`, `debug/step`,
-  `session/run`, `debug/break_add` and `trxmon/quit` change it too and are not in the list. Fixed in P1 (the comment names them, and
-  `debug/continue`, `debug/pause`, `debug/break_del`, `transport/play`, `transport/pause`, `transport/toggle` as well).
-- `transport/frame` lands a frame of the ring (`trxmon_ring.c` `ring_frame_move` calls `ring_land`, the restore `transport/goto` makes) and is
-  not in the gate list, though the old comment said every restore and goto of the method list was (found in P1; no code changed, the
-  comment says it). Since P1 a connection without the token exists under the gate only when the gate came on after its upgrade.
+- The comment `monsrv.h:23-25` called the gate list "the methods ... that change the machine's state"; several that do were not in it
+  (fixed in P1). Since P1b there is no list (D8).
 - TRX64 (not ours): `main.rs:8312` says "same 384×272 crop", the code gives NTSC 384 x 247; `keyboard.rs:228-233` says `type_text` returns
   a count, it returns nothing.
 
@@ -415,3 +423,17 @@ Found on the way (no code changed here):
   P3's streams, P1's handshake, P2's ping, U45 and K11 pass. Not run: the board's SD card, an EasyFlash CRT of 8 MiB (P5 with the board
   test), a full medium. Open for P5: whether `plat_media` role 0 names a `.crt` that `crt.run` started from the folder (else the next
   `upload/begin` removes it while it runs).
+- **2026-12-20: P1b built** (Alex's change of D8, after P4; a race C64RE measured). `monsrv.cc`: no method list (`monsrv_gated()`,
+  `gate_refused` and its 512 tokens gone, `monsrv.h` without the list and `monsrv_json_esc`); `gate_close`: when `net.gated` is on and
+  the holder's upgrade carried no accepted token, the poll pass sends the -32012 error (id null) and close 1008 and drops the holder (D9
+  runs). `monsrv_poll` reads the holder and drops it when it is dead (close frame, FIN, error, the handshake timeout, the keep-alive, the
+  gate) before `accept_one()`: in a pass where the holder's close and a new connection are both waiting, the new one gets the board instead
+  of -32001 naming the holder that left. Heap: heap_peak 44,904 (40,036 + 236 + 24 + 4,608; `app/toml_b.toml`). `rpc.h`'s comments of
+  -32012 and -32014 follow; -32014's only user is `upload/begin`. Checks: `tests/monsrv` 137 (the per-method tests gone; new: a tokenless
+  holder held across polls with the gate off, then -32012 with id null and close 1008 in the next pass without a message, dropped, the
+  holder's end once, nothing of it through after, the next client with the token in; a holder with the token stays when the gate comes on;
+  without the gate every method through; the holder's close frame and a new connection in one pass: the old one's end once, the new one
+  accepted with no refusal and its upgrade holding). Negative controls, not committed, each failed: the old order, accept before the read
+  (2), no close when the gate comes on (9), close 1013 (1), -32011 for -32012 (1), a holder with the token closed too (61). `ci/lint.sh
+  core:trx64u` green; `pack_cor.sh --emu`: 433 lines, none missing either way; the handshake, ping, stream, upload, U45 and K11 checks pass.
+  Not run in the emulator: D8's close (§5: the gate is on before `emu_ops.py` can connect) and the race (the host test makes it).

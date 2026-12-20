@@ -1,8 +1,9 @@
 // The RPC server of the monitor library (monsrv.h). PROVENANCE: the network half of trxmon's main.c (TREX/1541ultimate:apps/trxmon/src; Gideon
 // Zweijtzer's firmware with the TRX64 line's additions, GPL-3.0) as MultiCore's core application had it in monsrv.cc (TRX64U-MultiCore 3b8e2955), here over
 // the base's net table (api->net) as main.c is over the firmware's. Changed against main.c: no blocking wait (the library's poll calls monsrv_poll), the
-// holder's buffers come from api->mem while it is connected, the confirmation gate (gate_refused), the handshake's token refusals and the client's name (U46
-// P1: token_refuse, upgrade_client); the dispatch is trxmon's trxmon_rpc.c unchanged (srv_send, srv_broadcast, srv_cork, srv_holder_idle_ms).
+// holder's buffers come from api->mem while it is connected, the handshake's token refusals and the client's name (U46 P1: token_refuse, upgrade_client),
+// a holder without the token closed when the gate comes on (U46 D8: gate_close), the holder read and dropped before a new connection is accepted (U46
+// P1b); the dispatch is trxmon's trxmon_rpc.c (srv_send, srv_broadcast, srv_cork, srv_holder_idle_ms).
 #include "libapi.h"
 #include "monsrv.h"
 #include "monitor.h"
@@ -12,7 +13,6 @@
 
 extern "C" {
 #include "../trxmon/mlib.h"
-#include "../trxmon/mjson.h"
 #include "../trxmon/ws.h"
 #include "../trxmon/rpc.h"
 #include "../trxmon/mach.h"
@@ -30,7 +30,6 @@ extern "C" {
 #define SEND_SLOW_MS  1000u              // a holder that stopped reading fills the send buffer: the first send that took this long drops it
 #define CORK_MAX      3072
 #define NET_NONE      (-5)               // SvcNet recv: nothing waiting
-#define GATE_TOK      512                // trxmon_rpc.c's MAX_TOK: what rpc_request can parse, the gate parses too
 #define CLIENT_MAX    31                 // U46 §3.1: the characters of client=<name> kept
 #define STR_(x)       #x
 #define STR(x)        STR_(x)            // a code of rpc.h as the text of a JSON number
@@ -54,7 +53,7 @@ struct Client {
 // U46 §3.10: an upload chunk's base64 and 512 bytes of envelope fit one message
 static_assert((DEVRPC_MAX_CHUNK + 2) / 3 * 4 + 512 <= MSG_SIZE, "devrpc.h's max_chunk does not fit the holder's message buffer");
 
-// app/toml_b.toml counts the holder at this size in the monitor's heap_peak (with the gate's tokens, GATE_TOK x jtok_t)
+// app/toml_b.toml counts the holder at this size in the monitor's heap_peak
 static_assert(sizeof(Client) == 40036, "the holder's size changed: app/toml_b.toml's heap_peak of the monitor follows it");
 
 struct Refuse {
@@ -168,63 +167,14 @@ void send_frame(Client *c, int opcode, const void *p, int n)
     }
 }
 
-// D19a on the monitor's socket (T192 M1): it cannot hold a question. While the core's UI service gates the network (the state net.gated) an upgrade
-// without the UI service's token is refused at the handshake (U46 D7, token_refuse); a connection made before the gate came on and without the token
-// gets the methods of monsrv_gated() refused with RPC_TOKEN_NEEDED (gate_refused; U24 T2, U24 D4: the token is the person's consent, as it is for the
-// base's Ultimate routes). A core without the state gates nothing.
+// D19a on the monitor's socket (T192 M1): it cannot hold a question. While the core's UI service gates the network (the state net.gated) a connection
+// needs the UI service's token (U24 T2, U24 D4: the token is the person's consent, as it is for the base's Ultimate routes): an upgrade without it is
+// refused at the handshake (U46 D7, token_refuse), and a holder that came in before the gate came on and carried none is closed when it does (U46 D8,
+// gate_close). A core without the state gates nothing.
 bool gated(void)
 {
     const char *v = g_mon_api->ops && g_mon_api->ops->state ? g_mon_api->ops->state("net.gated", 0) : 0;
     return v && v[0] && strcmp(v, "0") && strcmp(v, "no");
-}
-
-bool gate_refused(Client *c)
-{
-    if (!gated() || c->tok) {
-        return false;
-    }
-    jtok_t *t = (jtok_t *)g_mon_api->mem->malloc(GATE_TOK * sizeof(jtok_t));
-    if (!t) {                                              // the request cannot be read: refused, so nothing gated slips through
-        static const char nomem[] = "{\"jsonrpc\":\"2.0\",\"id\":null,\"error\":{\"code\":" STR(RPC_NO_MEMORY) ",\"message\":\"no memory to check the "
-                                    "request against the confirmation gate\"}}";
-        send_frame(c, WS_TEXT, nomem, (int)sizeof(nomem) - 1);
-        return true;
-    }
-    bool refused = false;
-    int n = json_parse(c->msg, c->msglen, t, GATE_TOK);
-    int mi = n > 0 && json_is(t, 0, JT_OBJ) ? json_get(c->msg, t, 0, "method") : -1;
-    char m[64];                                            // trxmon_rpc.c's: a method rpc_request can read, the gate reads too
-    if (mi >= 0 && json_str(c->msg, t, mi, m, sizeof(m)) >= 0 && monsrv_gated(m)) {
-        refused = true;
-        char em[110], eid[80], id[40];
-        monsrv_json_esc(m, em, sizeof(em));
-        int ii = json_get(c->msg, t, 0, "id");
-        bool str = false;
-        memcpy(eid, "null", 5);
-        if (ii >= 0 && json_is(t, ii, JT_STR) && json_str(c->msg, t, ii, id, sizeof(id)) >= 0) {
-            monsrv_json_esc(id, eid, sizeof(eid));
-            str = true;
-        } else if (ii >= 0 && json_is(t, ii, JT_NUM) && t[ii].end - t[ii].start < (int)sizeof(eid)) {
-            memcpy(eid, c->msg + t[ii].start, (size_t)(t[ii].end - t[ii].start));     // a number is echoed as written, anything else answers null
-            eid[t[ii].end - t[ii].start] = 0;
-        }
-        char b[360];
-        sbuf_t s;
-        sb_init(&s, b, sizeof(b));
-        sb_put(&s, "{\"jsonrpc\":\"2.0\",\"id\":");
-        sb_put(&s, str ? "\"" : "");
-        sb_put(&s, eid);
-        sb_put(&s, str ? "\"" : "");
-        sb_put(&s, ",\"error\":{\"code\":" STR(RPC_TOKEN_NEEDED) ",\"message\":\"");
-        sb_put(&s, em);
-        sb_put(&s, " changes the machine, and the network is gated since this connection's upgrade: connect again with t=<token> (the UI service's "
-                   "token)\"}}");
-        if (!s.full) {
-            send_frame(c, WS_TEXT, b, s.len);
-        }
-    }
-    g_mon_api->mem->free(t);
-    return refused;
 }
 
 void drop_client(void)
@@ -363,6 +313,23 @@ void token_refuse(Client *c, int tok)
     c->dead = 1;
 }
 
+// U46 D8 (Alex 2026-12-20): the gate came on while a holder without the token holds the board (the gate comes on once, when the UI service is up, and
+// stays): one error with id null (RPC_TOKEN_NEEDED), close 1008 with the message as its reason, and the holder is dropped in this pass, so it hears
+// nothing more and the board is free.
+void gate_close(Client *c)
+{
+    ws_refusal(c->h, RPC_TOKEN_NEEDED, "the network is gated since this connection's upgrade: connect again with t=<token> (the UI service's token)", 0,
+               WS_TOKEN_CLOSE);
+    char t[120];
+    sbuf_t s;
+    sb_init(&s, t, sizeof(t));
+    sb_put(&s, "the RPC holder ");
+    sb_put(&s, c->client[0] ? c->client : c->peer);
+    sb_put(&s, " was closed: the network is gated and it has no token");
+    monlib_log(sb_str(&s));
+    c->dead = 1;
+}
+
 void http_head(Client *c)
 {
     http_req_t r;
@@ -431,10 +398,6 @@ void ws_frames(Client *c)
                 if (!mon_claim()) {                              // no debug block in this bitstream: nothing to talk to
                     close_ws(c, 1011);
                     return;
-                }
-                if (gate_refused(c)) {
-                    c->msglen = 0;
-                    break;
                 }
                 rpc_request(0, c->msg, c->msglen);
                 c->msglen = 0;
@@ -638,25 +601,18 @@ void monsrv_poll(void)
     if (s_listener < 0) {
         return;
     }
-    accept_one();
+    // The holder first, then the new connections (U46 P1b): a holder whose close frame or FIN came in the same pass as a new connection is dropped
+    // before that connection is accepted, so it gets the board and not a busy refusal naming the one that just left.
     if (C && C->h >= 0 && !C->dead) {
         client_read(C);
     }
     uint32_t now = plat_ms();
-    for (int i = 0; i < MAX_REFUSE; i++) {
-        if (X[i].h < 0) {
-            continue;
-        }
-        refuse_read(&X[i]);
-        if (X[i].h >= 0 && (uint32_t)(now - X[i].t0) >= REFUSE_MS) {
-            http_req_t none;
-            memset(&none, 0, sizeof(none));
-            refuse_answer(&X[i], 0, &none);                      // a client that never says anything: plain text
-        }
-    }
     if (C) {
         if (!C->ws && !C->dead && (uint32_t)(now - C->t0) >= HANDSHAKE_MS) {
             C->dead = 1;                                         // no upgrade: it must not hold the one place
+        }
+        if (C->ws && !C->dead && !C->tok && gated()) {
+            gate_close(C);
         }
         if (C->ws && !C->dead) {
             if ((uint32_t)(now - C->t_rx) >= KEEPALIVE_DEAD_MS) {
@@ -674,6 +630,18 @@ void monsrv_poll(void)
         }
         if (C->dead) {
             drop_client();
+        }
+    }
+    accept_one();
+    for (int i = 0; i < MAX_REFUSE; i++) {
+        if (X[i].h < 0) {
+            continue;
+        }
+        refuse_read(&X[i]);
+        if (X[i].h >= 0 && (uint32_t)(now - X[i].t0) >= REFUSE_MS) {
+            http_req_t none;
+            memset(&none, 0, sizeof(none));
+            refuse_answer(&X[i], 0, &none);                      // a client that never says anything: plain text
         }
     }
 }

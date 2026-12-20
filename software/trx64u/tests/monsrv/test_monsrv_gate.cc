@@ -1,7 +1,7 @@
-// U24 T2, U46 P1, P2: the monitor socket's handshake and gate (monsrv.cc): the upgrade's t=<token> and client=<name>, the token refusals at the
-// handshake (RPC_TOKEN_MISSING, RPC_TOKEN_REFUSED, close 1008, the board not held), the gate's refusal on a connection made before the gate came on
-// (RPC_TOKEN_NEEDED, RPC_NO_MEMORY; the device's methods of D8 gated, session/drive_status not), the busy refusal naming the holder (RPC_BUSY_CODE,
-// close 1013), the holder's end calling devrpc.cc (D9). monsrv.cc and trxmon's ws.c, mlib.c, mjson.c are compiled on the host as the library has them;
+// U24 T2, U46 P1, P2, P1b: the monitor socket's handshake and gate (monsrv.cc): the upgrade's t=<token> and client=<name>, the token refusals at the
+// handshake (RPC_TOKEN_MISSING, RPC_TOKEN_REFUSED, close 1008, the board not held), a holder without the token closed when the gate comes on
+// (RPC_TOKEN_NEEDED, close 1008, D8 since P1b), the busy refusal naming the holder (RPC_BUSY_CODE, close 1013), a holder that leaves in the pass a new
+// connection comes in (the new one gets the board, P1b), the holder's end calling devrpc.cc (D9). monsrv.cc and trxmon's ws.c, mlib.c, mjson.c are compiled on the host as the library has them;
 // the base's tables are fakes (net with several connections, mem, ops), rpc_request records what got through, devrpc_holder_gone counts its calls.
 #include "libapi.h"
 #include "../../monitor/monsrv.h"
@@ -32,7 +32,6 @@ static std::vector<int> g_pending;       // connections the next accepts give
 static int g_next_h = 10;
 static bool g_gated;
 static int g_token_calls;
-static bool g_fail_gate_alloc;           // the gate's token block (512 x jtok_t) cannot be had
 
 static int f_listen(uint16_t, int) { return 1; }
 static int f_accept(int)
@@ -78,7 +77,7 @@ static int f_close(int h)
 static int f_peer(int, char *buf, int len) { snprintf(buf, (size_t)len, "192.0.2.2"); return 0; }
 static void f_announce(uint16_t) { }
 static bool f_token_ok(const char *t) { g_token_calls++; return !strcmp(t, GOOD); }
-static void *f_malloc(uint32_t n) { return g_fail_gate_alloc && n == 512 * sizeof(jtok_t) ? 0 : malloc(n); }
+static void *f_malloc(uint32_t n) { return malloc(n); }
 static void f_free(void *p) { free(p); }
 static const char *f_state(const char *name, uint32_t *) { return !strcmp(name, "net.gated") ? (g_gated ? "yes" : 0) : 0; }
 
@@ -315,43 +314,63 @@ int main(void)
     r = session("/?av=0", { "monitor/exec", "sandbox/start" }, &h);
     CHECK(r.size() == 2); CHECK(seen(h).texts.empty());
 
-    // the gate comes on after the upgrade: a gated method -32012 with the request's id, an ungated one goes through
+    // U46 D8 (P1b): a holder without the token when the gate comes on gets one error with id null (-32012, naming t=), close 1008 with the message as its
+    // reason, in the next poll pass without saying anything; it is dropped (the holder's end runs once), nothing of it gets through, the board is free
+    g_gone = 0;
+    polls(3);
+    CHECK(seen(h).texts.empty() && monsrv_has_client() && g_gone == 0);             // the gate off: it holds, however long
     g_gated = true;
+    polls(1);
+    CHECK(refused_with(h, RPC_TOKEN_NEEDED, 1008)); CHECK(has(seen(h).reason, "t=<token>")); CHECK(!seen(h).texts.empty() && has(seen(h).texts[0], "\"id\":null"));
+    CHECK(!g_c[h].open); CHECK(!monsrv_has_client()); CHECK(g_gone == 1);
     g_rpc.clear();
-    put(h, call("monitor/exec"));
-    put(h, call("memory/read"));
-    CHECK(g_rpc.size() == 1 && has(g_rpc[0], "memory/read"));
-    Seen s = seen(h);
-    CHECK(s.texts.size() == 1 && code_of(s.texts[0]) == RPC_TOKEN_NEEDED && has(s.texts[0], "\"id\":7") && has(s.texts[0], "t=<token>") &&
-          has(s.texts[0], "monitor/exec"));
-    // no memory for the gate's tokens: the request is refused with -32014 (id null: it could not be read), nothing gets through
-    g_fail_gate_alloc = true;
-    g_rpc.clear();
-    put(h, call("memory/read"));
-    g_fail_gate_alloc = false;
-    s = seen(h);
-    CHECK(g_rpc.empty()); CHECK(s.texts.size() == 2 && code_of(s.texts[1]) == RPC_NO_MEMORY && has(s.texts[1], "\"id\":null"));
-    CHECK(monsrv_has_client());                                     // neither drops the holder
-    // U46 D8: the device's methods that change the machine, its input, a file or where the picture goes are gated; session/drive_status is not
-    static const char *const d8[] = { "session/type", "session/key_down", "session/key_up", "session/release_keys", "session/joystick_set",
-                                      "session/joystick_clear", "runtime/run_prg", "session/load_prg", "session/drive_power", "session/drive_reset",
-                                      "session/reset", "session/power", "upload/begin", "upload/chunk", "upload/end", "upload/abort", "stream/start",
-                                      "stream/stop", "media/mount", "media/unmount" };
-    for (const char *m : d8) {
-        size_t before = seen(h).texts.size();
-        g_rpc.clear();
-        put(h, call(m));
-        s = seen(h);
-        CHECK(g_rpc.empty() && s.texts.size() == before + 1 && code_of(s.texts.back()) == RPC_TOKEN_NEEDED && has(s.texts.back(), m));
-        if (!g_rpc.empty()) {
-            printf("    not gated: %s\n", m);
-        }
-    }
-    g_rpc.clear();
-    put(h, call("session/drive_status"));
-    CHECK(g_rpc.size() == 1);
-    CHECK(!monsrv_gated("session/drive_status") && !monsrv_gated("session/state") && !monsrv_gated("ping"));
+    g_c[h].in += call("monitor/exec");
+    polls(2);
+    CHECK(g_rpc.empty() && seen(h).texts.size() == 1 && g_gone == 1);
+    r = session(q, { "monitor/exec" }, &h);                                          // the next client, with the token, gets in
+    CHECK(r.size() == 1 && seen(h).texts.empty() && monsrv_has_client());
+    // a holder with the token stays when the gate comes on; so does one without it while the gate stays off
+    g_gated = false;
     hang_up(h);
+    r = session(q, {}, &h);
+    g_gated = true;
+    polls(3);
+    CHECK(seen(h).texts.empty() && monsrv_has_client());
+    r = session(q, { "media/mount", "sandbox/start" }, &h);                          // busy: refused, the holder above stays
+    CHECK(r.empty());
+    CHECK(monsrv_has_client());
+    monsrv_drop_client();
+    g_gated = false;
+    r = session("/?av=0", { "monitor/exec", "media/mount", "upload/begin", "stream/start" }, &h);
+    polls(5);
+    CHECK(r.size() == 4 && seen(h).texts.empty() && monsrv_has_client());           // no method list: everything goes through without the gate
+    hang_up(h);
+
+    // U46 P1b: the holder's close frame and a new connection in the same poll pass: the holder is read and dropped first, the new connection gets the
+    // board (no busy refusal naming the one that left), and its own upgrade then holds it
+    {
+        int a;
+        session(q, {}, &a);
+        std::string cl;
+        cl += (char)0x88;
+        cl += (char)(0x80 | 2);
+        const unsigned char m[4] = { 1, 2, 3, 4 };
+        cl.append((const char *)m, 4);
+        cl += (char)(0x03 ^ 1);
+        cl += (char)(0xE8 ^ 2);                                                       // close 1000, masked
+        g_c[a].in += cl;
+        int b2 = g_next_h++;
+        g_c[b2] = Conn();
+        g_pending.push_back(b2);
+        g_gone = 0;
+        polls(1);                                                                    // one pass: the close and the new connection
+        CHECK(g_gone == 1 && !g_c[a].open);
+        CHECK(monsrv_has_client() && g_c[b2].out.empty() && g_c[b2].open);
+        put(b2, upgrade(q));
+        Seen sb = seen(b2);
+        CHECK(has(sb.head, " 101 ") && sb.texts.empty() && monsrv_has_client());
+        hang_up(b2);
+    }
 
     // the busy refusal names the holder: by its address without client=, by client= and its address with it
     g_gated = false;

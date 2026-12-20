@@ -1,5 +1,5 @@
 #!/bin/sh
-# U24 T2, U46 P1: the host test of the monitor socket's handshake and gate (test_monsrv_gate.cc) against the pinned SDK's headers (fetch_sdk.sh first;
+# U24 T2, U46 P1, P1b: the host test of the monitor socket's handshake and gate (test_monsrv_gate.cc) against the pinned SDK's headers (fetch_sdk.sh first;
 # ci/lint.sh core:trx64u runs it after the reverse lint fetched the SDK). The objects go to a temporary directory. First a check of the sources: -32001
 # means "the board is held" and nothing else (U46 D4), so no source of the monitor library or of trxmon writes the number but rpc.h's RPC_BUSY_CODE,
 # and only the busy refusal (monsrv.cc refuse_answer) sends that.
