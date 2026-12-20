@@ -61,9 +61,10 @@ const char *state_sid_map1(CoreCtx *c);
 const char *state_sid_map2(CoreCtx *c);
 const char *state_sid_map3(CoreCtx *c);
 
-// The mixer's registers are write only: the SIDs are silenced through them and given back from the settings (Gideon u64_mute_sids / unmute). Nothing calls
-// the two (nor did anything in the core application at TRX64U-MultiCore 3b8e2955): a freeze hook of this library would.
+// The mixer's registers are write only: the SIDs are silenced through them and given back from the settings (Gideon u64_mute_sids / unmute). The
+// operation u64.mute_sids calls the two; the ring library calls it while its Timewarp scrub holds the machine (U47).
 void u64cfg_mute_sids(void);
+int op_mute_sids(CoreCtx *c, const OpArgs &a, OpOut &o);
 // T228 R21 (FW u64_config.cc:1277-1283): CTRL+P / CTRL+N held at power-on = PAL / NTSC for this start only (the setting is overridden, never stored). Once per
 // start; the init hook calls it (c64core.cc).
 void u64cfg_power_on_keys(void);

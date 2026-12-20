@@ -18,6 +18,7 @@
 #include "ringsys.h"
 #include "ring_still.h"
 #include "ringops.h"
+#include "trx_ring.h"
 #include "twbar.h"
 
 // The still element is the base's (its UI TOML's row "still": 960 x 540 at the top left, base_ui.toml); base/menu.toml has no [[element]] that replaces
@@ -167,6 +168,12 @@ int tw_still_op(CoreCtx *, const OpArgs &a, OpOut &out)
         r_snprintf(out.msg, out.msglen, "no memory for its mutex");
         r_log("[RING] Timewarp still: %s", out.msg);
         return OPE_FAILED;
+    }
+    if (a.i(0)) {
+        // the timeline up to the frozen frame, as the firmware's timewarp_action does before its page (trx_timewarp_ui.cc:333): ring.poll does not run
+        // while the menu is open (lib_ring.cc when_frozen false) and ran up to TRX_RING_POLL_MS before the freeze, so without it the page's newest
+        // frame and every step from it would be that many frames old.
+        trx_ring_poll();
     }
     s->mutex_lock(g_mu, SYNC_FOREVER);
     int rc = OPE_OK;

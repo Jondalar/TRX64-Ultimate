@@ -79,7 +79,6 @@ static int go_to(int idx, char *msg, int msglen)
         int i = was ? trx_ring_find(held.seq) : -1;
         if (i >= 0) {
             g_sel = i;
-            trx_ring_set_pending(i);
         }
         r_snprintf(msg, msglen, "%s", trx_ring_error(err));
         return OPE_FAILED;
@@ -95,9 +94,8 @@ static int go_to(int idx, char *msg, int msglen)
     } else if (k == 0) {
         g_glyph = 3;
     }
-    g_sel = k;
-    trx_ring_set_pending(k);
-    return OPE_OK;
+    g_sel = k;                                                     // no rewind made pending: only RETURN does that (op_resume), as the firmware's
+    return OPE_OK;                                                 // timewarp_action (trx_timewarp_ui.cc:345-347); any other way out goes to the newest
 }
 
 // After a move the machine stands on another frame (also after a failed run, which may have drawn one): the still under the Timewarp page shows it with the
@@ -135,15 +133,15 @@ static int op_live(CoreCtx *, const OpArgs &, OpOut &o)
     return painted(to_newest(o));
 }
 
-// RUN/STOP and the left arrow: the menu closes and the machine goes on from the newest frame (a frame shown is not a place to run on from). The still is
-// not painted again: the key closes the menu right after this (menu.toml), so the page goes, and a paint would hold the close for its time (a frame()
-// of the whole still). A caller that runs tw.cancel with the page left open (REST) sees the still of the frame shown before until the next step.
-static int op_cancel(CoreCtx *, const OpArgs &, OpOut &o)
+// RUN/STOP and the left arrow: the menu closes and the machine goes on from the newest frame (a frame shown is not a place to run on from), as the
+// firmware's leave(false) (trx_timewarp_ui.cc:241-257, 297-299): no frame is run here; the rewind from the scrub's state to the newest frame is the
+// unfreeze's (ring.cc trx_ring_unfreeze, with nothing pending). The still is not painted again: the key closes the menu right after this (menu.toml).
+// A caller that runs tw.cancel with the page left open (REST) sees the still of the frame shown before until the next step.
+static int op_cancel(CoreCtx *, const OpArgs &, OpOut &)
 {
-    if (g_sel >= 0 && trx_ring_count() > 0) {
-        to_newest(o);
-    }
+    g_sel = -1;
     g_glyph = 0;
+    trx_ring_set_pending(-1);
     return OPE_OK;
 }
 
@@ -586,6 +584,8 @@ static int op_poll(CoreCtx *, const OpArgs &, OpOut &)
 static int op_unfreeze(CoreCtx *, const OpArgs &, OpOut &)
 {
     dump_drop();
+    g_sel = -1;                                                    // the next page starts at the newest frame (the firmware's init: back = 0)
+    g_glyph = 0;
     if (trx_ring_pending()) {
         trx_ring_unfreeze();
     }

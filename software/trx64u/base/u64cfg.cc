@@ -476,6 +476,19 @@ void u64cfg_restore_mixer(CoreCtx *)
     write_speaker();
 }
 
+// u64.mute_sids (U47, issue #58): value 1 silences the SIDs through the mixer (u64cfg_mute_sids), 0 writes the gains back from the settings, which are
+// the only source of what the mixer and the speaker hold (write_mixer and write_speaker; nothing else writes these registers). The ring library calls it
+// around the frames its Timewarp scrub runs (ring.cc scrub_hold), as the firmware silences the SIDs from its freeze to its unfreeze.
+int op_mute_sids(CoreCtx *c, const OpArgs &a, OpOut &)
+{
+    if (a.i(0)) {
+        u64cfg_mute_sids();
+    } else {
+        u64cfg_restore_mixer(c);
+    }
+    return OPE_OK;
+}
+
 // ---- SID sockets, addressing and the UltiSIDs ----------------------------------------------------------------------------------------------
 static const uint8_t sid_offsets[] = {
     0x01, 0x40, 0x42, 0x44, 0x46, 0x48, 0x4A, 0x4C, 0x4E, 0x50, 0x52, 0x54, 0x56, 0x58, 0x5A, 0x5C, 0x5E,

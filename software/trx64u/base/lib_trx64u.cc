@@ -107,7 +107,8 @@ static int hook_start(char *msg, int msglen)
     return 0;
 }
 
-// menu_closed: what the debugger held is given back, then the ring lands its pending frame and lets the machine go on (core_hooks.h: the menu task, the
+// menu_closed: what the debugger held is given back, then the ring puts the machine on the frame RETURN chose in Timewarp, after a scrub without one on
+// the newest frame (ring.unfreeze), and lets the machine go on (core_hooks.h: the menu task, the
 // machine still stopped, no core lock; the monitor's when_frozen poll and an executor operation may run meanwhile). The hook keeps no state of its own; the
 // two operations guard what they share with their own tasks. A library that is not loaded has no operation: OPE_NOT_FOUND is no failure.
 static void hook_menu_closed(void)
@@ -213,6 +214,7 @@ static const LibOpDecl ops[] = {
     // u64cfg.cc
     { "u64.fx_video", value_arg, 1, fx_video },
     { "u64.fx_audio", value_arg, 1, fx_audio },
+    { "u64.mute_sids", value_arg, 1, op_mute_sids },             // U47: the ring's scrub (1 mute, 0 the settings' gains)
     { "u64.fx_sid", value_arg, 1, fx_sid },
     { "u64.fx_fsid", value_arg, 1, fx_fsid },
     { "u64.fx_chip", value_arg, 1, fx_chip },

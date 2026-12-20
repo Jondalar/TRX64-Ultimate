@@ -122,6 +122,7 @@ op	drive.poll
 op	drive.resync
 op	u64.fx_video	value:int:-2000:2000:0:
 op	u64.fx_audio	value:int:-2000:2000:0:
+op	u64.mute_sids	value:int:-2000:2000:0:
 op	u64.fx_sid	value:int:-2000:2000:0:
 op	u64.fx_fsid	value:int:-2000:2000:0:
 op	u64.fx_chip	value:int:-2000:2000:0:
