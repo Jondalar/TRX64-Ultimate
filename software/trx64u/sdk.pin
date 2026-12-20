@@ -1,10 +1,15 @@
 # The TRX64 SDK that software/trx64u builds against (U18). fetch_sdk.sh checks the tarball against this file and
 # unpacks it into software/trx64u/.sdk/ (not in git).
-# RELEASE: 0.6.7 (base 4.3, ABI major 4), the GitHub release sdk_release of MultiCore's SDK lane in the builds repository (ci/pkg.env MC_BUILDS_REPO),
-# published by the first push to their main that carries the version (T303: one release per SDK version, the tag names no commit), commit
-# 2fa7d7f0 (U45 step 2). For trx64u: 0.6.7 descrec.py check_ops checks a file row's apply for one text `path`, as desc_check.cc does
-# (T239.3 D17; 0.6.6 asked for an int `value` and refused our six file rows at the pack), and a core without the library `mouse` drops USB
-# mouse reports (T321 S11; app/toml_b.toml links `mouse`, so not us). Before it: 0.6.6 (5e6bd9df): SvcSettings::set_text (T323, base 4.3: a file row's apply keeps the path it is given); 0.6.5 the
+# RELEASE: 0.6.8 (base 4.4, ABI major 4), the GitHub release sdk_release of MultiCore's SDK lane in the builds repository (ci/pkg.env MC_BUILDS_REPO),
+# from their integration 4efa895a (the merge of their #454), released by hand (Alex's go). For trx64u: T333's seven members at the end of SvcIo, the
+# C64's keys and joystick lines for a library on the sources of REST's machine:input (keys_tap, keys_press, keys_release, keys_release_all, joy_set,
+# joy_release_all, input_held; api.md 4.15.20-4.15.25), which U46 P7 calls; a reset through api->ops lets go of nothing (4.15.20.1). Else between
+# 2fa7d7f0 and 4efa895a for what trx64u links: base 0.3.5 (sys.app_version, ping's firmware_version); T284 took the partial cores out of the base
+# (Reload core, partial.h, hw_partial, hw_release_expansion_port, board.partition_linked: the MultiCore profile is the ICAP byte 0x7A and a valid
+# hand-over page; c64_basic links no block partition, so trx64u's profile is as before); FoFs::open_slot and busy_why (T327); comments of api.md 4.2.2.1,
+# 4.18.4 and 8.5.9 say whose account a linked library's calls go on (T333 §6: comments only); libs/shared.toml unchanged. Before it: 0.6.7
+# (2fa7d7f0, U45 step 2): descrec.py check_ops checks a file row's apply for one text `path` (T239.3 D17) and T321 S11 (a core without `mouse` drops
+# USB mouse reports); 0.6.6 (5e6bd9df): SvcSettings::set_text (T323, base 4.3: a file row's apply keeps the path it is given); 0.6.5 the
 # base's rows "ROM <role>" for desc.toml's four [[rom]] (T311: in no tab of our menu, every settings tab names its groups; a choice set through
 # REST or a .cfg is what the start and machine.put_builtin_rom put) and the host's "Joystick in menus" (T287, Off by default: the menu reads no
 # joystick line); 0.6.4 the base's operation config.load_job (T312; our slots load in one call). libs/shared.toml as in 0.6.3.
@@ -27,14 +32,14 @@
 # our Gitea registry (U20: Gitea is the archive; a registry upload is Alex's), so the pin names no sdk_package and --download refuses.
 # build.sh checks the unpacked VERSION against source_commit and the hashes below. The SDK ships no app image (since 0.4.0): the app is linked
 # here from the base archive (pack_cor.sh), and base_archive_sha256 is the hash of its lib/libtrxbase.a as VERSION names it.
-sdk_version=0.6.7
-sdk_tarball=trx64-sdk-0.6.7.tar.gz
-sdk_tarball_sha256=5f7f3234ff4c1924ff636fd8b6557a7daa892c406814eee8127cf323a5c294ef
-source_branch=main
-source_commit=2fa7d7f0
-base_api=4.3
+sdk_version=0.6.8
+sdk_tarball=trx64-sdk-0.6.8.tar.gz
+sdk_tarball_sha256=f8aa93bac19c952616507388b47874174668e4b9ed0820a2efd9010adc4d4640
+source_branch=integration
+source_commit=4efa895a
+base_api=4.4
 abi_major=4
-api_headers_sha256=8cfd1a020713c85651f9a52c269e963657d89facb3121eb79eb203f78de69ecb
-base_archive_sha256=af5e96719af1598d21539576985a4250de220cb686ca217ef7153c4d334c3b68
+api_headers_sha256=ad1b8db602275a89c11f6bbf4c97615123316bd3f62828c66b7e96e483165b13
+base_archive_sha256=a0e41dba95fcf081e78fca8e0c329b3134508d9ca4b6b4f605e261ddf79809b4
 # The online search is no sub-app any more (base 4.0, D58): apps/online is linked into the app from app/toml_b.toml. The release's unzip.u2a is not taken.
-sdk_release=sdk-0.6.7
+sdk_release=sdk-0.6.8

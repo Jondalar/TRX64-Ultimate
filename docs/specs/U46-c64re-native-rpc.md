@@ -1,8 +1,8 @@
 # U46 — C64RE drives trx64u over the runtime RPC natively: no REST, no bridge
 
 **Status:** 2026-12-20, agreed with C64RE (its review the same day), Alex's three answers in (D11-D13). Building on branch `u46-c64re-rpc`:
-P1-P6 and P1b built (§9); P7-P8 open. Input (§3.2) needs a call of the base that the SDK does not have (§6, B1); nothing is asked of MultiCore before
-Alex's go.
+P1-P6 and P1b built (§9); P7-P8 open. Input (§3.2) calls the base's B1 (§6), which SDK 0.6.8 carries (MultiCore T333, base 4.4); pinned
+2026-12-20.
 **Repo:** TRX64-Ultimate: `software/trx64u/monitor/` (monsrv.cc/.h, lib_monitor.cc, a new devrpc.cc), `software/trx64u/trxmon/` (rpc.h,
 trxmon_rpc.c), `software/trx64u/app/toml_b.toml` (the monitor's heap), `software/trx64u/pack_cor.sh` (the core version), `tests/monsrv`, a new
 `tests/devrpc`, `tools/emu_ops.py`. C64ReverseEngineeringMCP changes its own side (§4, "C64RE"); not written from here.
@@ -324,13 +324,14 @@ comment follows each change.
   `SvcIo` has no matrix or joystick write (its members, `svc_io.h:29-83`). A library cannot write the matrix itself: Keyboard_USB writes
   all eleven matrix bytes from its own state on every pass (`host-app/software/io/usb/keyboard_usb.cc:225-245`). Needed: press, release and
   tap of a matrix (8 bytes and the RESTORE line) with hold and gap in ticks; let go of all keys without the joysticks (`restinput.cc:323-325`
-  lets go of both); set and let go of a port's lines; all as `restinput.cc` applies them.
+  lets go of both); set and let go of a port's lines; all as `restinput.cc` applies them. Built by MultiCore T333 (Alex's go, 2026-12-20): seven
+  members at the end of `SvcIo` (base 4.4, SDK 0.6.8, api.md 4.15.20-4.15.25), pinned in `sdk.pin`.
 - **B2** (the still for a library) is not needed: the frame comes from the stream (D11).
 
 ## 7. Open questions for Alex
 
 None left. Answered 2026-12-20: the frame from the stream (D11), the token gate follows the base (D12), uploads in the core's own folder
-on its medium (D13). B1 waits for Alex's go to ask MultiCore.
+on its medium (D13). B1: Alex's go 2026-12-20, MultiCore T333, SDK 0.6.8.
 
 Found on the way (no code changed here):
 
@@ -510,3 +511,10 @@ Found on the way (no code changed here):
   `upload/begin`). `devrpc.cc` `HELD_PATH_MAX` 190 (the spec's 200 bytes with the NUL, less a drive spec's `unlinked `): `upload/begin` refuses
   with -32013 when the folder, the name and an extension of 4 pass it, before a file is made. `tests/devrpc` 263 checks (the first name that
   passes is refused, the ones before taken, nothing made); the negative control (no check) fails 35.
+- **2026-12-20: SDK 0.6.8 pinned** (B1). `sdk.pin`: the release `sdk-0.6.8` of MultiCore's integration 4efa895a (their #454, T333; base 4.4,
+  ABI 4), tarball SHA-256 as the release's SHA256SUMS, `VERSION` as the pin. For trx64u: the seven key and joystick members of `SvcIo`
+  (api.md 4.15.20-4.15.25); a reset through `api->ops` lets go of nothing (4.15.20.1), so §3.5's release after `session/reset` is P7's.
+  The rest between 2fa7d7f0 and 4efa895a that trx64u links: base 0.3.5, the partial cores gone from the base (T284; c64_basic links no
+  `partition`), comments on whose account a linked library's calls go (T333 §6). Heap unchanged. `ci/lint.sh core:trx64u` green (monsrv 137,
+  devrpc 263); `pack_cor.sh --emu` (bitstream fw-bit-c64u-2cb4558165227250, 4070f777): 433 lines, none missing either way; ping's
+  `firmware_version` "0.3.5-dev+4efa895a"; P1-P6's checks, U45 (50) and K11 (25) pass.
