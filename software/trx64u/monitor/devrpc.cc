@@ -1,6 +1,7 @@
 // The device's own methods of the TRX64 runtime contract (devrpc.h; docs/specs/U46-c64re-native-rpc.md D10): they read and drive the board through the
 // base's tables (g_mon_api) and call the registry's operations by name; the device registers no operation of its own. Built so far: ping's "device"
-// and "limits" (U46 P2), stream/start and stream/stop (P3), upload/begin, upload/chunk, upload/end and upload/abort (P4).
+// and "limits" (U46 P2), stream/start and stream/stop (P3), upload/begin, upload/chunk, upload/end and upload/abort (P4), media/mount, media/unmount,
+// runtime/run_prg and session/load_prg (P5).
 #include "libapi.h"
 #include "monlib.h"
 #include "devrpc.h"
@@ -360,6 +361,209 @@ int b64_decode(char *s, int n)
     return o;
 }
 
+// ---- media and programs (U46 §3.3) -------------------------------------------------------------------------------------------------------------
+// media/mount hashes the file in pieces of HASH_PIECE from api->mem, freed before it returns. It is smaller than lib_monitor.cc's listing of 64
+// SvcFsEntry, which with the holder, the open upload and an open file sets the monitor's heap_peak (app/toml_b.toml): 40036 + 236 + 24 + 4096 = 44392.
+#define HASH_PIECE 4096u
+static_assert(HASH_PIECE <= 64 * sizeof(SvcFsEntry), "media/mount's piece of the hash outgrew plat_dir's listing: app/toml_b.toml's heap_peak of the monitor follows it");
+#define DRIVE_SLOT "drive_a"              // drive A, the one drive of trx64u (the drive library's slot, MultiCore cbm1541.cc slot_ok)
+
+// The results of the media, program, drive and machine methods end with where the machine stands, read after the operation returned (§3)
+void where_end(jw_t *w, bool cycles = false)
+{
+    rpc_where(w, cycles);
+    jw_end_obj(w);
+    rpc_result_end();
+}
+
+// A string param into buf: its length; 0 when it is absent or empty; -1 when it is no string or does not fit
+int str_param(const devrpc_req_t *r, const char *k, char *buf, int cap)
+{
+    int i = param(r, k);
+    buf[0] = 0;
+    if (i < 0 || json_is(r->t, i, JT_NULL)) {
+        return 0;
+    }
+    return json_str(r->q, r->t, i, buf, cap);
+}
+
+bool present(const devrpc_req_t *r, const char *k)
+{
+    int i = param(r, k);
+    return i >= 0 && !json_is(r->t, i, JT_NULL);
+}
+
+// A path param (a file on the device, at most FS_PATH_MAX - 1 characters, the operations' ArgSpec path): false with -32602 for `m` when there is none.
+// bytes_b64 is refused first: the device runs files on its media, C64RE uploads them (§3.10).
+bool path_param(const devrpc_req_t *r, const char *m, const char *k, char *path)
+{
+    if (present(r, "bytes_b64")) {
+        refuse(-32602, m, "bytes_b64 is not taken: upload it first (upload/begin, upload/chunk, upload/end) and give the path upload/end answers");
+        return false;
+    }
+    if (str_param(r, k, path, FS_PATH_MAX) <= 0) {
+        refuse(-32602, m, k, " is needed: a file on the device (what upload/end answered), at most 519 characters");
+        return false;
+    }
+    return true;
+}
+
+// The extension of a path (after the last '.' of its last part), "" for none
+const char *path_ext(const char *path)
+{
+    const char *p = last_part(path), *dot = strrchr(p, '.');
+    return dot && dot != p ? dot + 1 : "";
+}
+
+// A state value of the base by name (null: none, or a base without the ops table)
+const char *state(const char *name) { return g_mon_api->ops && g_mon_api->ops->state ? g_mon_api->ops->state(name, 0) : 0; }
+
+// Drive A's bus ID: the value of its setting "Drive Bus ID" ("8" .. "11", the state set.<key>), 8 (the setting's default) when the base does not tell
+uint64_t bus_id()
+{
+    const char *id = state("set.Drive_Bus_ID");
+    uint64_t v = 0;
+    int n = 0;
+    for (; id && id[n] >= '0' && id[n] <= '9' && n < 3; n++) {
+        v = v * 10 + (uint64_t)(id[n] - '0');
+    }
+    return n ? v : 8;
+}
+
+// The unit of a drive method or a disk (as the TRX64 daemon reads it, main.rs unit_param): `unit`, else `slot` 8-11, else `role` "driveN", else 8.
+// Then the drive: trx64u has drive A only, on the bus ID its setting "Drive Bus ID" names (8-11, base/menu.toml). False with -32602 for `m`.
+bool drive_unit(const devrpc_req_t *r, const char *m, uint64_t *unit)
+{
+    uint64_t u = 8, s = 0;
+    char role[16];
+    if (json_u64(r->q, r->t, param(r, "unit"), &u)) {
+    } else if (json_u64(r->q, r->t, param(r, "slot"), &s) && s >= 8 && s <= 11) {
+        u = s;
+    } else if (str_param(r, "role", role, sizeof(role)) > 0) {
+        const char *d = !strncmp(role, "drive", 5) ? role + 5 : role;
+        uint64_t v = 0;
+        int n = 0;
+        for (; d[n] >= '0' && d[n] <= '9' && n < 4; n++) {
+            v = v * 10 + (uint64_t)(d[n] - '0');
+        }
+        u = n && !d[n] ? v : 8;
+    }
+    char t[64];
+    sbuf_t b;
+    sb_init(&b, t, sizeof(t));
+    sb_put(&b, "unit ");
+    sb_dec(&b, u);
+    if (u < 8 || u > 11) {
+        refuse(-32602, m, sb_str(&b), ": a drive answers to 8-11");
+        return false;
+    }
+    uint64_t bus = bus_id();
+    if (u != bus) {
+        sb_put(&b, ": no drive there; drive A answers to ");
+        sb_dec(&b, bus);
+        refuse(-32602, m, sb_str(&b), " (its setting Drive Bus ID)");
+        return false;
+    }
+    *unit = u;
+    return true;
+}
+
+// The load address of a program file (behind the 26 bytes of a .P00 header, as c64core.cc read_prg) and its bytes after it. 0, or -32602 sent for `m`.
+int prg_head(const char *m, const char *path, uint32_t *load, uint32_t *bytes)
+{
+    const SvcFs *fs = g_mon_api->fs;
+    SvcFile *f = fs ? fs->open(path, false) : 0;
+    if (!f) {
+        refuse(-32602, m, "cannot open ", path);
+        return -1;
+    }
+    uint64_t size = fs->fsize(f);
+    uint32_t skip = same_path(path_ext(path), "p00") ? 0x1A : 0;
+    uint8_t h[2] = { 0, 0 };
+    bool ok = size >= skip + 2 && size <= skip + 2 + 0x10000 && fs->read(f, skip, h, 2);
+    fs->close(f);
+    if (!ok) {
+        refuse(-32602, m, "the file is no program (shorter than its 2-byte load address, or longer than 64 KB): ", path);
+        return -1;
+    }
+    *load = (uint32_t)(h[0] | h[1] << 8);
+    *bytes = (uint32_t)(size - skip - 2);
+    return 0;
+}
+
+// `run` of runtime/run_prg (as the daemon reads it, main.rs parse_run_param): a number 0-65535, or hex text with $, 0x or nothing in front. 1: given,
+// 0: absent or null, -1: refused (-32602 sent).
+int run_param(const devrpc_req_t *r, const char *m, uint32_t *run)
+{
+    int i = param(r, "run");
+    uint64_t v;
+    char t[16];
+    if (i < 0 || json_is(r->t, i, JT_NULL)) {
+        return 0;
+    }
+    if (json_u64(r->q, r->t, i, &v)) {
+        if (v <= 0xFFFF) {
+            *run = (uint32_t)v;
+            return 1;
+        }
+    } else if (json_str(r->q, r->t, i, t, sizeof(t)) > 0) {
+        const char *h = t[0] == '$' ? t + 1 : (t[0] == '0' && (t[1] == 'x' || t[1] == 'X')) ? t + 2 : t;
+        uint32_t a = 0;
+        int n = (int)strlen(h);
+        bool hex = n >= 1 && n <= 4;
+        for (int k = 0; hex && k < n; k++) {
+            hex = hexval(h[k]) >= 0;
+            a = a << 4 | (uint32_t)(hex ? hexval(h[k]) : 0);
+        }
+        if (hex) {
+            *run = a;
+            return 1;
+        }
+    }
+    refuse(-32602, m, "run must be an address 0-65535: a number, or hex text such as 0840, $0840 or 0x0840");
+    return -1;
+}
+
+// The image's SHA-256 as 64 hex digits into hex: the file read in HASH_PIECE pieces. 0; RPC_NO_MEMORY: no piece; RPC_REFUSED: a read failed.
+int file_sha(const char *path, char *hex)
+{
+    const SvcFs *fs = g_mon_api->fs;
+    uint8_t *piece = (uint8_t *)g_mon_api->mem->malloc(HASH_PIECE);
+    if (!piece) {
+        return RPC_NO_MEMORY;
+    }
+    SvcFile *f = fs->open(path, false);
+    uint64_t size = f ? fs->fsize(f) : 0;
+    TrxSha256 s;
+    trx_sha_init(&s);
+    bool ok = f != 0;
+    for (uint64_t off = 0; ok && off < size; off += HASH_PIECE) {
+        uint32_t n = size - off < HASH_PIECE ? (uint32_t)(size - off) : HASH_PIECE;
+        ok = fs->read(f, off, piece, n);
+        trx_sha_add(&s, piece, n);
+    }
+    if (f) {
+        fs->close(f);
+    }
+    g_mon_api->mem->free(piece);
+    uint8_t h[32];
+    trx_sha_final(&s, h);
+    hex32(h, hex);
+    return ok ? 0 : RPC_REFUSED;
+}
+
+// A program operation (prg.run, prg.load, prg.load_reset): its refusal sent as -32013; true when it queued the program
+bool prg_op(const char *op, const char *path, int start)
+{
+    OpIn in[2] = { in_str("path", path), in_int("start", start) };
+    OpResult res;
+    if (op_call(op, in, start >= 0 ? 2 : 1, &res) != OPE_OK) {
+        op_refused(op, &res);
+        return false;
+    }
+    return true;
+}
+
 }   // namespace
 
 // The board's product name is the base's state diag.board (MultiCore coreapp/src/diag.cc, getProductString()); the core's name what the base was
@@ -702,6 +906,182 @@ extern "C" void devrpc_upload_abort(const devrpc_req_t *r)
     jw_kbool(w, "ok", 1);
     jw_end_obj(w);
     rpc_result_end();
+}
+
+// media/mount: the type by content (the extension upload/end gave it must agree: the drive library mounts by extension, MultiCore d1541_drive.cc
+// CbmDrive::mount). A disk goes into drive A by drive.mount("drive_a", path, rw | ro); a cartridge runs by crt.run(path), its cold start. The hash is
+// taken before the operation, so a file that cannot be read leaves the machine as it is.
+extern "C" void devrpc_media_mount(const devrpc_req_t *r)
+{
+    static const char *const M = "media/mount";
+    char path[FS_PATH_MAX];
+    if (!path_param(r, M, "path", path)) {
+        return;
+    }
+    if (present(r, "cart_type")) {
+        refuse(-32602, M, "cart_type is not taken: the device runs .crt files, whose header names the type");
+        return;
+    }
+    const SvcFs *fs = g_mon_api->fs;
+    SvcFile *f = fs ? fs->open(path, false) : 0;
+    if (!f) {
+        refuse(-32602, M, "cannot open ", path);
+        return;
+    }
+    uint64_t size = fs->fsize(f);
+    uint8_t head[16];
+    memset(head, 0, sizeof(head));
+    bool got = fs->read(f, 0, head, size < sizeof(head) ? (uint32_t)size : (uint32_t)sizeof(head));
+    fs->close(f);
+    const char *type = got && size <= 0xFFFFFFFFu ? media_ext(head, (uint32_t)size) : 0;
+    if (!type) {
+        refuse(-32602, M, "not a disk or cartridge image by its content (a PRG goes to runtime/run_prg): ", path);
+        return;
+    }
+    const char *ext = path_ext(path);
+    if (!same_path(ext, type)) {
+        char t[64];
+        sbuf_t b;
+        sb_init(&b, t, sizeof(t));
+        sb_put(&b, "its content is a ");
+        sb_put(&b, type);
+        sb_put(&b, ", its extension .");
+        sb_put(&b, ext);
+        refuse(-32602, M, sb_str(&b), " (the drive mounts by extension; upload/end names a file by its content)");
+        return;
+    }
+    bool cart = !strcmp(type, "crt");
+    uint64_t unit = 0;
+    if (!cart && !drive_unit(r, M, &unit)) {
+        return;
+    }
+    int wp = param(r, "write_protected");
+    if (!cart && wp >= 0 && !json_is(r->t, wp, JT_TRUE) && !json_is(r->t, wp, JT_FALSE) && !json_is(r->t, wp, JT_NULL)) {
+        refuse(-32602, M, "write_protected must be true or false");
+        return;
+    }
+    char sha[65];
+    int rc = file_sha(path, sha);
+    if (rc) {
+        refuse(rc, M, rc == RPC_NO_MEMORY ? "no memory to hash " : "the file cannot be read (the medium is gone?): ", path);
+        return;
+    }
+    OpResult res;
+    const char *op = cart ? "crt.run" : "drive.mount";
+    OpIn in[3] = { in_str("slot", DRIVE_SLOT), in_str("path", path), in_str("mode", json_is(r->t, wp, JT_TRUE) ? "ro" : "rw") };
+    if ((cart ? op_call(op, &in[1], 1, &res) : op_call(op, in, 3, &res)) != OPE_OK) {
+        op_refused(op, &res);
+        return;
+    }
+    jw_t *w = rpc_result();
+    jw_obj(w);
+    jw_kstr(w, "mountedPath", path);
+    jw_kstr(w, "type", type);
+    if (cart) {
+        jw_kstr(w, "slot", "cartridge");
+    } else {
+        jw_ku64(w, "slot", unit);
+    }
+    jw_kstr(w, "sha256", sha);
+    where_end(w);
+}
+
+// media/unmount: role "cartridge" or slot 0 takes the cartridge out (c64.remove_cart: the machine is cold reset); role "auto" the cartridge when one is
+// in (plat_media role 0), else the disk; else the disk of the unit's drive (drive.eject("drive_a")).
+extern "C" void devrpc_media_unmount(const devrpc_req_t *r)
+{
+    static const char *const M = "media/unmount";
+    char role[16], held[8];
+    uint64_t slot = 1, unit = 0;
+    str_param(r, "role", role, sizeof(role));
+    json_u64(r->q, r->t, param(r, "slot"), &slot);
+    bool cart = !strcmp(role, "cartridge") || slot == 0 || (!strcmp(role, "auto") && plat_media(0, held, sizeof(held)) > 0);
+    if (!cart && !drive_unit(r, M, &unit)) {
+        return;
+    }
+    OpResult res;
+    OpIn in = in_str("slot", DRIVE_SLOT);
+    const char *op = cart ? "c64.remove_cart" : "drive.eject";
+    if (op_call(op, &in, cart ? 0 : 1, &res) != OPE_OK) {
+        op_refused(op, &res);
+        return;
+    }
+    jw_t *w = rpc_result();
+    jw_obj(w);
+    jw_kbool(w, "ok", 1);
+    where_end(w);
+}
+
+// runtime/run_prg: without `run` prg.run(path) (reset, the file placed, RUN for a program at $0801, else SYS at its load address: c64core.cc's run
+// machine); with `run` prg.load(path, run) (the CPU's address set, or SYS typed). The operations answer when the job is queued, the machine runs it
+// once it is at READY; the file is read before they answer.
+extern "C" void devrpc_run_prg(const devrpc_req_t *r)
+{
+    static const char *const M = "runtime/run_prg";
+    char path[FS_PATH_MAX];
+    uint32_t load, bytes, run = 0;
+    if (!path_param(r, M, "prg_path", path)) {
+        return;
+    }
+    int given = run_param(r, M, &run);
+    if (given < 0 || prg_head(M, path, &load, &bytes) || !prg_op(given ? "prg.load" : "prg.run", path, given ? (int)run : -1)) {
+        return;
+    }
+    char action[48];
+    sbuf_t b;
+    sb_init(&b, action, sizeof(action));
+    if (given || load != 0x0801) {
+        sb_put(&b, "g $");
+        sb_hex(&b, given ? run : load, 4);
+        sb_put(&b, given ? "" : " (default = load address)");
+    } else {
+        sb_put(&b, "BASIC RUN");
+    }
+    jw_t *w = rpc_result();
+    jw_obj(w);
+    jw_ku64(w, "loadAddress", load);
+    jw_kstr(w, "action", sb_str(&b));
+    where_end(w);
+}
+
+// session/load_prg: prg.load_reset(path): the machine reset, the file placed where its header says with the BASIC pointers set, READY, nothing typed.
+// The daemon pokes without a reset; the device cannot place a file in a running machine, so the answer says reset: true.
+extern "C" void devrpc_load_prg(const devrpc_req_t *r)
+{
+    static const char *const M = "session/load_prg";
+    char path[FS_PATH_MAX];
+    uint32_t load, bytes;
+    if (!path_param(r, M, "prg_path", path)) {
+        return;
+    }
+    if (present(r, "run")) {
+        refuse(-32602, M, "run is not taken: runtime/run_prg does it");
+        return;
+    }
+    if (prg_head(M, path, &load, &bytes)) {
+        return;
+    }
+    uint64_t want = load;
+    if (present(r, "load_address") && (!json_u64(r->q, r->t, param(r, "load_address"), &want) || want != load)) {
+        char t[16];
+        sbuf_t b;
+        sb_init(&b, t, sizeof(t));
+        sb_putc(&b, '$');
+        sb_HEX(&b, load, 4);
+        refuse(-32602, M, "load_address must be the file's own (the device loads a file where its header says; rewrite the header before the upload): ",
+               sb_str(&b));
+        return;
+    }
+    if (!prg_op("prg.load_reset", path, -1)) {
+        return;
+    }
+    jw_t *w = rpc_result();
+    jw_obj(w);
+    jw_ku64(w, "loadAddress", load);
+    jw_ku64(w, "endAddress", (load + bytes - 1) & 0xFFFF);
+    jw_ku64(w, "bytesLoaded", bytes);
+    jw_kbool(w, "reset", 1);
+    where_end(w);
 }
 
 // The holder's end (D9): the streams it started and did not stop are stopped, an upload it did not end is removed. The keys and joystick lines (P7)

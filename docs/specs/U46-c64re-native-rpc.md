@@ -1,7 +1,7 @@
 # U46 — C64RE drives trx64u over the runtime RPC natively: no REST, no bridge
 
 **Status:** 2026-12-20, agreed with C64RE (its review the same day), Alex's three answers in (D11-D13). Building on branch `u46-c64re-rpc`:
-P1-P4 and P1b built (§9); P5-P8 open. Input (§3.2) needs a call of the base that the SDK does not have (§6, B1); nothing is asked of MultiCore before
+P1-P5 and P1b built (§9); P6-P8 open. Input (§3.2) needs a call of the base that the SDK does not have (§6, B1); nothing is asked of MultiCore before
 Alex's go.
 **Repo:** TRX64-Ultimate: `software/trx64u/monitor/` (monsrv.cc/.h, lib_monitor.cc, a new devrpc.cc), `software/trx64u/trxmon/` (rpc.h,
 trxmon_rpc.c), `software/trx64u/app/toml_b.toml` (the monitor's heap), `software/trx64u/pack_cor.sh` (the core version), `tests/monsrv`, a new
@@ -121,13 +121,15 @@ A library has no way to the C64's keys or joystick lines today: §6 B1.
 
 | Method | Params | Result | Device | Refusals |
 |---|---|---|---|---|
-| `media/mount` | `path`; `unit` (else `slot`, else `role` "driveN"; default 8); `write_protected` | disk: `{mountedPath, type, slot, sha256, paused, pc}`; cartridge: the same with `type` "crt", `slot` "cartridge" | type by content: `GCR-1541` g64, `GCR-1571` g71, `C64 CARTRIDGE   ` crt; by size d64 (174,848 / 175,531 / 196,608 / 197,376), d71 (349,696 / 351,062), d81 (819,200 / 822,400). Disk: op `drive.mount("drive_a", path, ro|rw)` (`base/ops_trx64u.txt:107`). Cartridge: op `crt.run(path)` (`base/lib_trx64u.cc:243`, `base/c64core.cc:735-740`), the cartridge's cold start. `sha256`: the file read in 4 KB pieces and hashed | not a medium -32602 ("a PRG goes to runtime/run_prg"); the path's extension not the content's type -32602 naming both (the drive library mounts by extension, U24 §7 T268 note); no drive at the unit -32602; `cart_type` -32602 (the device runs `.crt` files only); the op's refusal (a 1541 refusing a d81, a bad CRT) -32013 |
-| `media/unmount` | `unit`, `slot`, `role` | `{ok, paused, pc}` | `role` "cartridge" or `slot` 0: op `c64.remove_cart` (`lib_trx64u.cc:250`, `c64core.cc:742-746`); `role` "auto": the cartridge when one is in (`plat_media` role 0, `lib_monitor.cc:272`), else the drive; a unit: op `drive.eject("drive_a")` | no drive at the unit -32602 |
-| `runtime/run_prg` | `prg_path`; `run` (number, or `$0840` / `0x0840` / `0840`) | `{loadAddress, action}` | no `run`: op `prg.run(path)`: reset, the file placed, RUN for a BASIC program, else SYS at its load address (`c64core.cc:482-484`, `:377-391`); action "BASIC RUN" or "g $xxxx (default = load address)". With `run`: op `prg.load(path, run)`: the CPU's address set, or SYS typed (`c64core.cc:486-488`, `:393-405`); action "g $xxxx". `loadAddress` read from the file | `bytes_b64` -32602 ("upload it first"); a file shorter than 2 bytes -32602; the op's refusal -32013 |
-| `session/load_prg` | `prg_path`, `load_address` | `{loadAddress, endAddress, bytesLoaded, reset: true}` (the device resets first; the daemon pokes without a reset, `main.rs:7762`; C64RE tells the caller) | op `prg.load_reset(path)`: reset, the file placed with the BASIC pointers set, READY, nothing typed (`c64core.cc:491-493`, `:382-385`); `endAddress` = (load + bytes - 1) & 0xFFFF as the daemon (`main.rs:7795-7805`) | `load_address` other than the file's -32602 (C64RE rewrites the header before the upload, as today: `c64u-backend.ts:761-778`); `run` -32602 ("runtime/run_prg does it") |
+| `media/mount` | `path`; `unit` (else `slot` 8-11, else `role` "driveN"; default 8, as the daemon's `unit_param`, `main.rs:14510`); `write_protected` | disk: `{mountedPath, type, slot, sha256, paused, pc}`, `slot` the unit; cartridge: the same with `type` "crt", `slot` "cartridge" | type by content: `GCR-1541` g64, `GCR-1571` g71, `C64 CARTRIDGE   ` crt; by size d64 (174,848 / 175,531 / 196,608 / 197,376), d71 (349,696 / 351,062), d81 (819,200 / 822,400). Disk: op `drive.mount("drive_a", path, ro|rw)` (`base/ops_trx64u.txt:107`), `ro` for `write_protected: true`. Cartridge: op `crt.run(path)` (`base/lib_trx64u.cc:243`, `base/c64core.cc:735-740`), the cartridge's cold start; a unit means nothing to it. `sha256`: the file read in 4 KB pieces and hashed, before the op (a file that cannot be read leaves the machine as it is) | no `path`, or one over 519 characters (the ops' `path` argument) -32602; `bytes_b64` -32602 ("upload it first"); a file that cannot be opened -32602; not a medium -32602 ("a PRG goes to runtime/run_prg"); the path's extension not the content's type -32602 naming both (the drive library mounts by extension, MultiCore `app/lib/cbm1541/d1541_drive.cc` `CbmDrive::mount`); a unit outside 8-11 -32602; a unit that is not drive A's bus ID (its setting "Drive Bus ID", the state `set.Drive_Bus_ID`) -32602; `write_protected` not a boolean -32602; `cart_type` -32602 (the device runs `.crt` files only); a read of the hash that fails -32013, no memory for its piece -32014; the op's refusal (a 1541 refusing a d81, a bad CRT) -32013 |
+| `media/unmount` | `unit`, `slot`, `role` | `{ok, paused, pc}` | `role` "cartridge" or `slot` 0: op `c64.remove_cart` (`lib_trx64u.cc:250`, `c64core.cc:742-746`; the op cold resets the machine also when the port is empty, MultiCore `coreapp/cores/c64_cart.cc` `c64_cart_remove`); `role` "auto": the cartridge when one is in (`plat_media` role 0, `lib_monitor.cc:272`), else the drive; else the unit as `media/mount` reads it: op `drive.eject("drive_a")` | a unit outside 8-11, or not drive A's bus ID -32602; the op's refusal -32013 |
+| `runtime/run_prg` | `prg_path`; `run` (number, or `$0840` / `0x0840` / `0840`, as the daemon's `parse_run_param`, `main.rs:13838`) | `{loadAddress, action, paused, pc}` | no `run`: op `prg.run(path)`: reset, the file placed, RUN for a program at $0801, else SYS at its load address (`c64core.cc:482-484`, `:377-391`); action "BASIC RUN" or "g $xxxx (default = load address)". With `run`: op `prg.load(path, run)`: the CPU's address set, or SYS typed (`c64core.cc:486-488`, `:393-405`); action "g $xxxx". `loadAddress` read from the file (behind the 26-byte header of a `.p00`, as `c64core.cc` `read_prg`) | no `prg_path` -32602; `bytes_b64` -32602 ("upload it first"); a file that cannot be opened, shorter than its 2-byte load address or over 64 KB -32602; a `run` that is no address -32602; the op's refusal -32013 |
+| `session/load_prg` | `prg_path`, `load_address` | `{loadAddress, endAddress, bytesLoaded, reset: true, paused, pc}` (the device resets first; the daemon pokes without a reset, `main.rs:7762`; C64RE tells the caller) | op `prg.load_reset(path)`: reset, the file placed with the BASIC pointers set, READY, nothing typed (`c64core.cc:491-493`, `:382-385`); `endAddress` = (load + bytes - 1) & 0xFFFF as the daemon (`main.rs:7795-7805`), `bytesLoaded` the bytes after the load address | `load_address` other than the file's, or no number, -32602 (C64RE rewrites the header before the upload, as today: `c64u-backend.ts:761-778`); `run` -32602 ("runtime/run_prg does it"); `prg_path` and the file as `runtime/run_prg` -32602; the op's refusal -32013 |
 
 The program ops answer when their job is queued; the machine reaches READY and runs after the answer (`c64core.cc:348`, U24 §3).
-`queue_prg` reads the file before it answers (`c64core.cc:325`), so the file can go afterwards.
+`queue_prg` reads the file before it answers (`c64core.cc:325`), so the file can go afterwards. `paused` and `pc` are read after the op returned
+(trxmon_rpc.c `rpc_where`): an op that resets the machine has run control back with the base, so `paused` is read from the hardware's owner bit as
+`mach_poll` reads it, not from trxmon's own state; `pc` is where the CPU is at the answer, before the queued program runs.
 
 ### 3.4 Drives
 
@@ -180,7 +182,7 @@ the op answered OK, cleared by `stream/stop`); a stop that fails there is writte
 | -32011 | `RPC_TOKEN_REFUSED` | the upgrade's `t=` is not the UI service's token; handshake refusal, id null, close 1008 | new |
 | -32012 | `RPC_TOKEN_NEEDED` | the gate came on while a holder without an accepted token held the board (D8): id null, close 1008, the holder dropped | `monsrv.cc` `gate_close` (P1b; before it, the per-method refusal) |
 | -32013 | `RPC_REFUSED` | the device refused the request; the reason in the message (an op's message, "on", a full medium, a hash mismatch) | new |
-| -32014 | `RPC_NO_MEMORY` | no memory for the request | `devrpc.cc` `upload/begin` (the folder's listing, the upload's block; P4), its only user since P1b took the gate's parse out of `monsrv.cc` |
+| -32014 | `RPC_NO_MEMORY` | no memory for the request | `devrpc.cc` `upload/begin` (the folder's listing, the upload's block; P4) and `media/mount` (the hash's piece; P5); since P1b the gate's parse is out of `monsrv.cc` |
 | -32015 | `RPC_NOT_NOW` | the machine or the ring cannot do it now (a run waits for its stop, no debug block, a frame left the ring, ...) | replaces trxmon's 22 uses of -32001 (`trxmon_rpc.c:583` ... `:1699`) |
 
 None of -32010 to -32015 is used in trxmon or in the TRX64 daemon (which uses -32000 to -32003). The daemon uses -32001 for "cannot now"
@@ -241,7 +243,12 @@ stream's frame, 384 x 240 at 60 Hz (`udp_stream.v` `LINES_60`).
 - **Hash.** SHA-256 over the chunks as they come, with the ring library's `trx_sha256.c` (`ring/trx_sha256.h:21-23`), linked once into
   the app (`app/toml_b.toml:142-143`).
 - **Cleanup.** `upload/begin` first removes every file of the folder that no medium holds (`plat_media` roles 0 and 1, the paths compared
-  without regard to case); folders stay. It lists 16 entries at a time (`SvcFs::list_long`, whole names, base 3.3; else `SvcFs::list`)
+  without regard to case); folders stay. Role 0 names the `.crt` that `crt.run` started: the cartridge library keeps the path it was given
+  (MultiCore `coreapp/cores/c64_cart.cc` `c64_cart_path`), the slot "Cartridge" gives it as its spec (`base/c64core.cc` `c64_hook_slot_spec`),
+  `ctx.media_source` hands it on (P5, measured in the emulator). A program needs no keeping: `prg.run`, `prg.load` and `prg.load_reset` read the
+  file before they answer. The base passes a slot's spec in 200 bytes (MultiCore `coreapp/src/hookhost.cc` `s_spec`, `Settings::MOUNT_VAL_LEN`):
+  a held path of 200 characters or more is named by no role and would be removed (the folder `/SD/cores/trx64u/c64re` and a name of at most 64
+  make 87). It lists 16 entries at a time (`SvcFs::list_long`, whole names, base 3.3; else `SvcFs::list`)
   until a pass removes nothing. `upload/abort`, a failed write, a hash mismatch, a failed rename and the holder's end (D9) remove the open
   upload's file.
 
@@ -268,7 +275,8 @@ comment follows each change.
 - **P1b — no method list, the holder before the accept** (Alex 2026-12-20, after P4). D8 as rewritten: a holder without the token is closed
   when the gate comes on; `monsrv_gated()`, `gate_refused` and its 10,240 bytes of tokens go (heap_peak 44,904). `monsrv_poll` reads the
   holder and drops it when it is dead before it accepts (a race C64RE measured under ue2emu).
-- **P5 — media and programs** (§3.3). The hash of `media/mount` reads in 4 KB pieces (44,456 at most; below P4's peak).
+- **P5 — media and programs** (§3.3). The hash of `media/mount` reads in 4 KB pieces (40,036 + 236 + 24 + 4,096 = 44,392 at most; below P1b's
+  44,904, which the larger listing sets).
 - **P6 — drives and machine** (§3.4, §3.5).
 - **P7 — input** (§3.2), when an SDK with B1 is pinned (`sdk.pin`, `fetch_sdk.sh --release`, as U45 D7). Release at the holder's end and after a
   reset.
@@ -437,3 +445,33 @@ Found on the way (no code changed here):
   (2), no close when the gate comes on (9), close 1013 (1), -32011 for -32012 (1), a holder with the token closed too (61). `ci/lint.sh
   core:trx64u` green; `pack_cor.sh --emu`: 433 lines, none missing either way; the handshake, ping, stream, upload, U45 and K11 checks pass.
   Not run in the emulator: D8's close (§5: the gate is on before `emu_ops.py` can connect) and the race (the host test makes it).
+- **2026-12-20: P5 built** (media and programs). `devrpc.cc`: `media/mount` (the type by content, which the extension must name; a disk by
+  `drive.mount("drive_a", path, rw | ro)`, a cartridge by `crt.run(path)`; the SHA-256 in 4 KB pieces before the op), `media/unmount` (the cartridge
+  by `c64.remove_cart` for role "cartridge", slot 0, or role "auto" while `plat_media` role 0 names one; else `drive.eject("drive_a")`),
+  `runtime/run_prg` (`prg.run`, or `prg.load` with `run`), `session/load_prg` (`prg.load_reset`, `reset: true`); every result ends with `paused`
+  and `pc` (trxmon_rpc.c `rpc_where`, new in rpc.h). trxmon_rpc.c: the four rows in `methods[]`; `not_offered`'s REST rows `media/`,
+  `session/load_prg`, `runtime/run_prg` cut. The P4 question settled from the code and measured: `plat_media` role 0 names the `.crt` that `crt.run`
+  started (§3.10 Cleanup), so the cleanup keeps a running cartridge; nothing in P4 changed. Heap: the hash's piece, 4,096, freed before the answer
+  (asserted below `plat_dir`'s listing); heap_peak stays 44,904 (`app/toml_b.toml`'s comment gives 44,392 for the hash). Differences from the draft
+  (§3.3 fixed): `bytes_b64` refused by all four methods; a file that cannot be opened -32602 (as the daemon's read errors); `write_protected` must be a
+  boolean; the unit as the daemon reads it, compared with drive A's bus ID; a `.p00` read behind its header; a hash read that fails -32013, no memory
+  for its piece -32014; `paused` and `pc` also in `runtime/run_prg` and `session/load_prg` (§3's rule). Checks: `tests/devrpc` 198 (P4's 107, then
+  91: the op and its arguments for each type and both modes, the unit four ways and on bus ID 9, 13 refusals of `media/mount` with no op called, a
+  failed hash read, no memory, the op's refusal; `media/unmount` seven ways and "auto" with a cartridge in; `run_prg` with `run` as a number and five
+  texts, the `.p00`, 11 refusals; `load_prg` with the end address wrapping past $FFFF, 6 refusals; nothing held after); negative controls, not
+  committed, each failed: no type by content (1), no extension check (1), the unit not compared with the bus ID (5), `write_protected` ignored (1),
+  the hash over its first piece only (5), a refused mount as -32602 (2), "auto" without `plat_media` (1), `run` ignored (7), `load_address` not
+  checked (1), no `paused`/`pc` (24), `bytes_b64` taken (3), the `.p00` header not skipped (1), `endAddress` without the -1 (2), the piece not freed
+  (3). `ci/lint.sh core:trx64u` green; `pack_cor.sh --emu` (bitstream fw-bit-c64u-2cb4558165227250, 4070f777): 433 lines, none missing either way;
+  `emu_ops.py`'s media check (test media made by the script, no game data): a BASIC file (10 POKE828,66:POKE829,67) by `runtime/run_prg`, "BASIC
+  RUN", $033C reads 66 67 over the RPC; machine code at $C000, "g $c000 (default = load address)", its byte at $033C; the same with `run` "$C006",
+  "g $c006", its byte at $033D and `debug/state`'s pc in its loop at $C00B; `session/load_prg`: the file at $0801, $033C 00 00 (not run), READY.,
+  RUN typed on the keyboard ran it; a D64 with a directory on drive 8 (the base's `drive.drive_a.path`), LOAD"$",8 and LIST typed show
+  `0 "U46 DISK        " U4 2A` and `1    "HELLO"            PRG`, the next `upload/begin` kept it, `media/unmount` emptied the drive; an 8 KiB
+  cartridge (`test.bin`, renamed `.crt` by content) by `media/mount`: its cold start wrote "CRT" at $C000, the CPU sees CBM80 at $8004, the next
+  `upload/begin` kept its file; `media/unmount` role "auto" took it out (READY., no CBM80), the `upload/begin` after removed the file; the
+  refusals (`bytes_b64`, a missing file, unit 9, a PRG mounted, `run` "zz", `load_address` and `run` of `load_prg`) with -32602. Every result
+  `paused: false`. Measured: `pc` read right after an op that resets is still the CPU's address before the reset (after `session/load_prg` $C00B,
+  the loop of the program before; after the cartridge's `media/unmount` $801F, its loop): the base's hold and release have not run an instruction
+  yet. P1-P4's checks, U45 and K11 pass. Not run: the board (P8), an EasyFlash CRT of 8 MiB, a d71/g71/d81 in the emulator (host test only), an
+  extension that disagrees with the content in the emulator (`upload/end` names every upload by its content; host test).

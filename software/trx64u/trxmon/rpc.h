@@ -25,7 +25,7 @@
 #define RPC_TOKEN_REFUSED -32011 /* the upgrade's t= is not the UI service's token: refused at the handshake, id null, close 1008 */
 #define RPC_TOKEN_NEEDED  -32012 /* the gate came on while a holder without an accepted token held the board: id null, close 1008, dropped */
 #define RPC_REFUSED       -32013 /* the device refused the request, the reason in the message */
-#define RPC_NO_MEMORY     -32014 /* no memory for the request (upload/begin: the folder's listing, the upload's block) */
+#define RPC_NO_MEMORY     -32014 /* no memory for the request (upload/begin: the folder's listing, the upload's block; media/mount: the hash's piece) */
 #define RPC_NOT_NOW       -32015 /* the machine or the ring cannot do it now (a run waits for its stop, no debug block, a frame left the ring) */
 #define RUNTIME_VERSION "trx64-runtime/2"
 
@@ -45,6 +45,9 @@ int plat_media(int role, char *buf, int len);
 /* The machine's identity (model, videoStandard, chip, the timing, frameRate, canvas) as members of the object w is in: session/create,
  * session/state, monitor/state and ping's device.video (U46 §3.9, ../monitor/devrpc.cc) */
 void rpc_identity(jw_t *w);
+/* Where the machine stands, as members of the object w is in: "c64Cycles" (when `cycles`), "paused" and "pc", read when called (U46 §3: the results of
+ * the media, program, drive and machine methods of ../monitor/devrpc.cc, read after their operation returned) */
+void rpc_where(jw_t *w, int cycles);
 
 /* The answer to the request being dispatched, for a method outside trxmon_rpc.c (../monitor/devrpc.cc, U46 D10): rpc_result() begins it and gives the
  * writer its result's value goes into, rpc_result_end() sends it; rpc_error() answers an error instead. A request without an id (a notification) gets

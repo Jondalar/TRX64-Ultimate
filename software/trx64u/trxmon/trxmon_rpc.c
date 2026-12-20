@@ -272,6 +272,19 @@ void rpc_identity(jw_t *w)
     jw_end_obj(w);
 }
 
+/* U46 §3: where the machine stands after an operation of a media, program, drive or machine method. run_state() trusts M.running while trxmon owns run
+ * control; an operation that resets the machine (the base's machine.cold_reset holds and releases it) takes run control back before the next mach_poll
+ * sees it, so the hardware's owner bit is read here as mach_poll reads it: without it the machine runs or stands as ST_SHUT says. */
+void rpc_where(jw_t *w, int cycles)
+{
+    uint32_t st = hw_status();
+    if (cycles) {
+        jw_ku64(w, "c64Cycles", mach_cycles());
+    }
+    jw_kbool(w, "paused", (M.owned && (st & ST_OWNER)) ? !M.running : (st & ST_SHUT) != 0);
+    jw_ku64(w, "pc", cur_pc());
+}
+
 /* ---- params ------------------------------------------------------------ */
 
 static int param(const char *key) { return json_get(Q, s_tok, Qparams, key); }
@@ -1828,6 +1841,30 @@ static void m_upload_abort(void)
     devrpc_upload_abort(&r);
 }
 
+static void m_media_mount(void)
+{
+    devrpc_req_t r = dev_req();
+    devrpc_media_mount(&r);
+}
+
+static void m_media_unmount(void)
+{
+    devrpc_req_t r = dev_req();
+    devrpc_media_unmount(&r);
+}
+
+static void m_run_prg(void)
+{
+    devrpc_req_t r = dev_req();
+    devrpc_run_prg(&r);
+}
+
+static void m_load_prg(void)
+{
+    devrpc_req_t r = dev_req();
+    devrpc_load_prg(&r);
+}
+
 /* The one list of what is served: dispatch and ping's capabilities both read it */
 static const struct
 {
@@ -1884,6 +1921,10 @@ static const struct
     { "upload/chunk", m_upload_chunk },
     { "upload/end", m_upload_end },
     { "upload/abort", m_upload_abort },
+    { "media/mount", m_media_mount },
+    { "media/unmount", m_media_unmount },
+    { "runtime/run_prg", m_run_prg },
+    { "session/load_prg", m_load_prg },
 };
 
 static void put_method_names(jw_t *w)
@@ -1902,7 +1943,7 @@ static void not_offered(const char *m)
                                            "runtime/promote_branch", "runtime/snapshot_tree", "vic/", "recorder/", "vsf/",
                                            "session/model", "audio/", "batch/", "session/set_pacing",
                                            "session/turbo", "runtime/find_cheat", "runtime/component_diff", 0 };
-    static const char *const rest[] = { "media/", "session/load_prg", "runtime/run_prg", "session/type",
+    static const char *const rest[] = { "session/type",
                                         "session/key_down", "session/key_up", "session/release_keys", "session/joystick_",
                                         "session/pot_", "session/screenshot", "session/frame_indices", "session/reset",
                                         "session/power", "session/drive", "device/",

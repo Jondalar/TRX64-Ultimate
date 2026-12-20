@@ -40,7 +40,9 @@ The run, in a work directory made for it (--work: a new or empty directory, else
    sound to the address the guest sees this script come from, which ue2emu's user-mode network hands to a UDP port of 127.0.0.1 here; the
    datagrams as ue2emu's stream generators send them (its spec S24 §3), stream/stop ends them, the holder's end ends what it started); checks the
    uploads (U46 P4, u46_uploads: a PRG and a D64 in the core's folder on the stick, read on the host after ue2emu's usb-sync; the cleanup, the
-   refusals, the holder's end); runs the ROM row checks (U45 step 2, u45_checks: the six file rows set by path through REST, a wrong file refused, "" back to the built-in
+   refusals, the holder's end); checks the media and programs (U46 P5, u46_media: test media made here, uploaded over TCP 4312: runtime/run_prg and
+   session/load_prg proved by the C64's memory read over the RPC, a D64 on drive 8 proved by LOAD"$",8 and LIST typed, a cartridge run and taken out,
+   its file kept by the upload cleanup while it runs); runs the ROM row checks (U45 step 2, u45_checks: the six file rows set by path through REST, a wrong file refused, "" back to the built-in
    ROM, a bare name read in the core's own roms folder, F3 is the row's operation) and the JiffyDOS checks (U42, k11_checks: test ROMs
    made from the emulator's own on the stick's k11/ and in the roms folder, the ROM set across menu Resets, the C64 reading the KERNAL
    and the drive's ROM back); a failure is exit 2; ends ue2emu (control `quit`, then its process group) and prints the lines of its log
@@ -49,7 +51,7 @@ The run, in a work directory made for it (--work: a new or empty directory, else
  - It writes the list to --out (else stdout). --check compares the list with the golden as sets of lines (blank and # lines of the
    golden left out, as descrec.py's load_ops does).
 Everything but the list goes to stderr. Exit 0: done (and the list equals the golden); 1: the list differs from the golden; 2: no
-list, no ping answer, a handshake, stream, upload, ROM row or JiffyDOS check failed (the reason, and the end of ue2emu's log).
+list, no ping answer, a handshake, stream, upload, media, ROM row or JiffyDOS check failed (the reason, and the end of ue2emu's log).
 Defaults: --ue2emu $UE2EMU, else ~/Development/u64-emulator/target/release/ue2emu; --roms $UE2EMU_ROMS, else
 ~/Development/u64-emulator/firmware/1541ultimate/roms; --timeout 300, the seconds from ue2emu's start to the ping's answer (ue2emu
 gets --max-seconds of that plus 60, so it ends by itself when this script cannot end it).
@@ -973,6 +975,244 @@ def u46_uploads(port, token, deadline, rest, ctl, stick, cid):
         "removed; an upload left open removed at the holder's end (D9): the stick holds %s only" % dname)
 
 
+# ---- U46 P5: media and programs (§3.3) ---------------------------------------------------------------------------------------------------------------
+# The test media are made here, none of them game data: a BASIC line that pokes two bytes into the cassette buffer, a machine-code routine at $C000 with
+# two entries, a D64 with a directory and that BASIC file in it, an 8 KiB cartridge whose cold start writes three bytes into RAM at $C000 and then
+# cycles the border colour. RAMTAS clears pages 0, 2 and 3 at every reset, so a byte in the cassette buffer is the program's own.
+MARK = 0x033C
+CART_MARK = b"CRT"
+
+
+def u46_basic():
+    """10 POKE828,66:POKE829,67 at $0801 (the tokens: POKE $97)."""
+    body = b"\x97" + b"828,66:" + b"\x97" + b"829,67" + b"\x00"
+    nxt = 0x0801 + 4 + len(body)
+    return b"\x01\x08" + struct.pack("<HH", nxt, 10) + body + b"\x00\x00"
+
+
+def u46_code():
+    """At $C000: LDA #$41, STA $033C, RTS; at $C006: LDA #$5A, STA $033D, JMP $C00B (it stays there)."""
+    return b"\x00\xc0" + bytes([0xA9, 0x41, 0x8D, 0x3C, 0x03, 0x60, 0xA9, 0x5A, 0x8D, 0x3D, 0x03, 0x4C, 0x0B, 0xC0])
+
+
+def u46_d64(name, files):
+    """A 35-track D64: the BAM at 18/0 (disk name `name`, id "U4"), one directory block at 18/1, each file's bytes from track 17 on in one block (a file
+    here is less than 254 bytes)."""
+    secs = [21] * 17 + [19] * 7 + [18] * 6 + [17] * 5
+    img = bytearray(174848)
+
+    def off(t, s):
+        return (sum(secs[:t - 1]) + s) * 256
+
+    used = {(18, 0), (18, 1)} | {(17, i) for i in range(len(files))}
+    bam = bytearray(256)
+    bam[0:4] = bytes([18, 1, 0x41, 0])
+    for t in range(1, 36):
+        free = [s for s in range(secs[t - 1]) if (t, s) not in used]
+        bits = sum(1 << s for s in free)
+        bam[4 * t:4 * t + 4] = bytes([len(free), bits & 0xFF, (bits >> 8) & 0xFF, (bits >> 16) & 0xFF])
+    bam[0x90:0xAB] = name.encode().ljust(16, b"\xa0") + b"\xa0\xa0U4\xa02A\xa0\xa0\xa0\xa0"
+    img[off(18, 0):off(18, 0) + 256] = bam
+    d = bytearray(256)
+    d[0:2] = bytes([0, 0xFF])
+    for i, (fname, data) in enumerate(files):
+        if len(data) > 254:
+            raise ValueError("u46_d64: one block per file")
+        e = bytearray(30)
+        e[0], e[1], e[2] = 0x82, 17, i
+        e[3:19] = fname.encode().ljust(16, b"\xa0")
+        e[28:30] = struct.pack("<H", 1)
+        d[2 + 32 * i:32 + 32 * i] = e
+        blk = bytearray(256)
+        blk[0:2] = bytes([0, len(data) + 1])
+        blk[2:2 + len(data)] = data
+        img[off(17, i):off(17, i) + 256] = blk
+    img[off(18, 1):off(18, 1) + 256] = d
+    return bytes(img)
+
+
+def u46_crt():
+    """A normal 8 KiB cartridge (CRT type 0, EXROM low, GAME high): CBM80 at $8004; its cold start at $8009 writes "CRT" to $C000-$C002, then counts the
+    border colour up for ever."""
+    rom = bytearray(b"\xff" * 0x2000)
+    rom[0:9] = bytes([0x09, 0x80, 0x09, 0x80, 0xC3, 0xC2, 0xCD, 0x38, 0x30])
+    code = [0x78, 0xA2, 0xFF, 0x9A]
+    for i, ch in enumerate(CART_MARK):
+        code += [0xA9, ch, 0x8D, i, 0xC0]
+    loop = 0x8009 + len(code)
+    code += [0xEE, 0x20, 0xD0, 0x4C, loop & 0xFF, loop >> 8]
+    rom[9:9 + len(code)] = bytes(code)
+    head = b"C64 CARTRIDGE   " + struct.pack(">IHHBB", 0x40, 0x0100, 0, 0, 1) + bytes(6) + b"U46 TEST".ljust(32, b"\0")
+    return head + b"CHIP" + struct.pack(">IHHHH", 0x10 + len(rom), 0, 0, 0x8000, len(rom)) + bytes(rom)
+
+
+class Rpc:
+    """One connection that holds the board, for the checks of a part: calls with their answers checked, uploads, the C64's memory read over the RPC."""
+
+    def __init__(self, port, token, deadline, ctl, tag):
+        self.sock, self.f = holder(port, token, deadline)
+        self.ctl, self.tag = ctl, tag
+
+    def answer(self, method, params=None):
+        return json.loads(ws_call(self.sock, self.f, method, params=params))
+
+    def ok(self, method, params=None):
+        a = self.answer(method, params)
+        if "result" not in a:
+            raise Failed("%s: %s %s: %s" % (self.tag, method, json.dumps(params), json.dumps(a)))
+        return a["result"]
+
+    def refused(self, method, params, code, words):
+        a = self.answer(method, params)
+        e = a.get("error", {})
+        if e.get("code") != code or words not in e.get("message", ""):
+            raise Failed("%s: %s %s: want %d (%s), got %s" % (self.tag, method, json.dumps(params), code, words, json.dumps(a)))
+        return e["message"]
+
+    def upload(self, name, data):
+        r = self.ok("upload/begin", {"name": name, "size": len(data), "sha256": hashlib.sha256(data).hexdigest()})
+        for o in range(0, len(data), 11904):
+            self.ok("upload/chunk", {"id": r["id"], "offset": o, "data_b64": base64.b64encode(data[o:o + 11904]).decode()})
+        return self.ok("upload/end", {"id": r["id"]})["path"]
+
+    def mem(self, addr, n, lens="ram"):
+        return bytes(self.ok("session/read_memory", {"addr": addr, "length": n, "lens": lens})["bytes"])
+
+    def wait_mem(self, addr, want, what, lens="ram", seconds=30):
+        """Until the C64's memory at addr holds `want` (read over the RPC every 200 ms of the machine's time)."""
+        for _ in range(seconds * 5):
+            got = self.mem(addr, len(want), lens)
+            if got == want:
+                return
+            self.ctl.cmd("wait 200")
+        raise Failed("%s: %s: $%04X holds %s, not %s; the screen:\n%s" % (self.tag, what, addr, got.hex(), want.hex(),
+                                                                          "\n".join("  |" + l for l in self.ctl.c64_screen() if l.strip())))
+
+    def where(self, method, r, want):
+        """A result of a media, program, drive or machine method: `want`'s members as given, then "paused" false and a "pc" (§3)."""
+        rest = {k: v for k, v in r.items() if k not in ("paused", "pc")}
+        if rest != want or r.get("paused") is not False or not isinstance(r.get("pc"), int):
+            raise Failed("%s: %s: %s, want %s and paused false, a pc" % (self.tag, method, json.dumps(r), json.dumps(want)))
+        say("%s: %s -> %s" % (self.tag, method, json.dumps(r)))
+
+    def close(self):
+        ws_close(self.sock)
+
+
+def typed(ctl, line, done, what, seconds=60):
+    """A line typed on the C64's keyboard (ue2emu's control), RETURN, then until done(screen) (sampled every 500 ms of the machine's time)."""
+    ctl.cmd("type " + line)
+    ctl.cmd("key return")
+    for _ in range(seconds * 2):
+        ctl.cmd("wait 500")
+        screen = ctl.c64_screen()
+        if done(screen):
+            return screen
+    raise Failed("u46: %s: %r; the screen:\n%s" % (what, line, "\n".join("  |" + l for l in screen if l.strip())))
+
+
+def ready_last(screen):
+    lines = [l.strip() for l in screen if l.strip()]
+    return bool(lines) and lines[-1] == "READY."
+
+
+def u46_media(port, token, deadline, rest, ctl, stick, cid):
+    """§3.3 against the core in ue2emu. Programs uploaded over the RPC: runtime/run_prg runs a BASIC file (BASIC RUN: its bytes poked), the machine code
+    at its load address (SYS) and at a `run` address (it stays in its loop there); session/load_prg leaves the BASIC file placed, not run, with READY.:
+    RUN typed on the keyboard runs it. A D64 with a directory: media/mount on drive 8 (the drive's path in the base's state), LOAD"$",8 and LIST typed show
+    its name and its file; media/unmount empties the drive. A cartridge: media/mount runs it (its cold start writes RAM, CBM80 at $8004 through the CPU's
+    view); the next upload/begin keeps its file while it runs (plat_media's role 0 names it: the P4 cleanup), media/unmount role "auto" takes it out,
+    and the upload/begin after that removes the file. The results carry paused false and a pc; the refusals with their codes."""
+    host = os.path.join(stick, "cores", cid, "c64re")
+    b = Bench(rest, ctl, "u46")
+    x = Rpc(port, token, deadline, ctl, "u46")
+
+    def on_stick():
+        ctl.cmd("usb-sync")
+        return sorted(os.listdir(host)) if os.path.isdir(host) else []
+
+    try:
+        methods = x.ok("ping")["capabilities"]["methods"]
+        missing = [m for m in ("media/mount", "media/unmount", "runtime/run_prg", "session/load_prg") if m not in methods]
+        if missing:
+            raise Failed("u46: ping's methods lack %s" % missing)
+        x.refused("runtime/run_prg", {"bytes_b64": "AQhh"}, -32602, "upload it first")
+        x.refused("media/mount", {"path": "/Usb0/none.d64"}, -32602, "cannot open /Usb0/none.d64")
+
+        basic, code = u46_basic(), u46_code()
+        p = x.upload("basic.prg", basic)
+        x.where("runtime/run_prg", x.ok("runtime/run_prg", {"prg_path": p}), {"loadAddress": 0x0801, "action": "BASIC RUN"})
+        x.wait_mem(MARK, b"\x42\x43", "the BASIC file run")
+        q = x.upload("code.prg", code)
+        x.where("runtime/run_prg", x.ok("runtime/run_prg", {"prg_path": q}), {"loadAddress": 0xC000, "action": "g $c000 (default = load address)"})
+        x.wait_mem(MARK, b"\x41\x00", "the machine code run at its load address")
+        x.refused("runtime/run_prg", {"prg_path": q, "run": "zz"}, -32602, "run must be an address")
+        x.where("runtime/run_prg", x.ok("runtime/run_prg", {"prg_path": q, "run": "$C006"}), {"loadAddress": 0xC000, "action": "g $c006"})
+        x.wait_mem(MARK, b"\x00\x5a", "the machine code run at $C006")
+        pc = x.ok("debug/state")["pc"]
+        if pc not in (0xC00B, 0xC00C, 0xC00D):
+            raise Failed("u46: after run $C006 the CPU is at $%04X, not in the loop at $C00B" % pc)
+        say("u46: run_prg: the BASIC file poked 66 67, the code at $C000 poked $41, at $C006 $5A and stays in its loop ($%04X)" % pc)
+
+        p = x.upload("basic.prg", basic)
+        x.refused("session/load_prg", {"prg_path": p, "load_address": 0x1000}, -32602, "load_address must be the file's own")
+        x.refused("session/load_prg", {"prg_path": p, "run": 2049}, -32602, "runtime/run_prg does it")
+        x.where("session/load_prg", x.ok("session/load_prg", {"prg_path": p, "load_address": 0x0801}),
+                {"loadAddress": 0x0801, "endAddress": 0x0801 + len(basic) - 3, "bytesLoaded": len(basic) - 2, "reset": True})
+        x.wait_mem(0x0801, basic[2:], "the BASIC file placed")
+        if x.mem(MARK, 2) != b"\0\0":
+            raise Failed("u46: session/load_prg ran the program: $033C holds %s" % x.mem(MARK, 2).hex())
+        typed(ctl, "run", ready_last, "RUN after session/load_prg")
+        x.wait_mem(MARK, b"\x42\x43", "RUN typed after session/load_prg")
+        say("u46: load_prg: the file placed at $0801, not run ($033C 00 00), RUN typed ran it")
+
+        disk = u46_d64("U46 DISK", [("HELLO", basic)])
+        d = x.upload("disk.bin", disk)
+        x.refused("media/mount", {"path": d, "unit": 9}, -32602, "unit 9: no drive there; drive A answers to 8")
+        x.where("media/mount", x.ok("media/mount", {"path": d, "unit": 8}),
+                {"mountedPath": d, "type": "d64", "slot": 8, "sha256": hashlib.sha256(disk).hexdigest()})
+        if b.state("drive.drive_a.path") != d:
+            raise Failed("u46: drive A does not hold %s: %r" % (d, b.state("drive.drive_a.path")))
+        typed(ctl, 'load"$",8', lambda s: ready_last(s) and any("LOADING" in l for l in s), 'LOAD"$",8')
+        screen = typed(ctl, "list", ready_last, "LIST")
+        if not any('"U46 DISK' in l for l in screen) or not any('"HELLO"' in l for l in screen):
+            raise Failed("u46: LIST of the mounted D64 lacks its name or its file:\n%s" % "\n".join("  |" + l for l in screen if l.strip()))
+        say("u46: the D64 on drive 8: LOAD\"$\",8 and LIST show %s" % " / ".join(l.strip() for l in screen if "U46 DISK" in l or "HELLO" in l))
+        p = x.upload("basic.prg", basic)
+        x.refused("media/mount", {"path": p}, -32602, "a PRG goes to runtime/run_prg")
+        if os.path.basename(d) not in on_stick():
+            raise Failed("u46: the mounted D64 was removed by the next upload/begin")
+        x.where("media/unmount", x.ok("media/unmount", {"unit": 8}), {"ok": True})
+        if b.state("drive.drive_a.path"):
+            raise Failed("u46: media/unmount left drive A holding %r" % b.state("drive.drive_a.path"))
+
+        cart = u46_crt()
+        c = x.upload("test.bin", cart)
+        x.where("media/mount", x.ok("media/mount", {"path": c}),
+                {"mountedPath": c, "type": "crt", "slot": "cartridge", "sha256": hashlib.sha256(cart).hexdigest()})
+        x.wait_mem(0xC000, CART_MARK, "the cartridge's cold start")
+        sig = x.mem(0x8004, 5, "cpu")
+        if sig != b"\xc3\xc2\xcd\x38\x30":
+            raise Failed("u46: the CPU sees %s at $8004, not the cartridge's CBM80" % sig.hex())
+        x.ok("upload/abort", {"id": x.ok("upload/begin", {"name": "x.prg", "size": 1, "sha256": "0" * 64})["id"]})
+        if os.path.basename(c) not in on_stick():
+            raise Failed("u46: the running cartridge's file was removed by the next upload/begin (plat_media role 0 did not name it)")
+        say("u46: the cartridge %s runs (RAM $C000 \"CRT\", CBM80 at $8004 through the CPU); the next upload/begin kept its file" % c)
+        x.where("media/unmount", x.ok("media/unmount", {"role": "auto"}), {"ok": True})
+        for _ in range(100):
+            ctl.cmd("wait 200")
+            if ready_last(ctl.c64_screen()) and x.mem(0x8004, 5, "cpu") != sig:
+                break
+        else:
+            raise Failed("u46: after media/unmount role auto: no READY. or the cartridge still seen at $8004")
+        x.ok("upload/abort", {"id": x.ok("upload/begin", {"name": "y.prg", "size": 1, "sha256": "0" * 64})["id"]})
+        if os.path.basename(c) in on_stick():
+            raise Failed("u46: the cartridge's file stayed after it was taken out and the next upload/begin ran")
+        say("u46: media/unmount role auto took the cartridge out (READY., no CBM80 at $8004); the next upload/begin removed its file")
+    finally:
+        x.close()
+
+
 # ---- U42: JiffyDOS, the ROM set (docs/specs/U42-jiffydos.md S1-S4; Kawari's K11 test, the names kept) ----------------------------------------------
 # No JiffyDOS file may be in CI, so the test makes its ROMs from the emulator's own: the KERNAL 901227-03 and the 1541-II ROM with a marker in filler
 # bytes (28 bytes $AA from $E4B7 in the KERNAL, 108 from $FF79 in the 1541-II ROM: never run), and the KERNAL with its reset vector zeroed (refused).
@@ -1329,6 +1569,8 @@ def run(args, work, state):
     say("u46: stream checks done, %.1f s after ue2emu's start" % (time.time() - t0))
     u46_uploads(mon_port, rest.token, deadline, rest, ctl, stick, cid)
     say("u46: upload checks done, %.1f s after ue2emu's start" % (time.time() - t0))
+    u46_media(mon_port, rest.token, deadline, rest, ctl, stick, cid)
+    say("u46: media and program checks done, %.1f s after ue2emu's start" % (time.time() - t0))
     u45_checks(rest, ctl, (stock_k, stock_d, stock_b, stock_c))
     say("u45: ROM row checks done, %.1f s after ue2emu's start" % (time.time() - t0))
     k11_checks(rest, ctl, stock_k, stock_d)

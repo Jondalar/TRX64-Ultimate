@@ -1,6 +1,6 @@
-// U46 P2-P4: devrpc.cc on the host against fake tables of the base (sys, ops with a recording call, fs over a map of files, ctx with core_folder, mem
+// U46 P2-P5: devrpc.cc on the host against fake tables of the base (sys, ops with a recording call, fs over a map of files, ctx with core_folder, mem
 // that counts what it holds), with trxmon's mjson.c and mlib.c and the ring library's trx_sha256.c as the app has them, and fakes of what
-// trxmon_rpc.c and lib_monitor.cc give it (rpc_identity, the answer: rpc_result, rpc_result_end, rpc_error; plat_media, monlib_log; the emulator run
+// trxmon_rpc.c and lib_monitor.cc give it (rpc_identity, rpc_where, the answer: rpc_result, rpc_result_end, rpc_error; plat_media, monlib_log; the emulator run
 // checks those). run.sh writes the corever.h pack_cor.sh would, with the version TEST_CORE_VERSION.
 #include "libapi.h"
 #include "../../monitor/devrpc.h"
@@ -23,7 +23,15 @@ static const char *g_board = "C64 Ultimate";
 static const char *f_core_name(void) { return "TRX64U"; }
 static const char *f_app_version(void) { return "3.14.1"; }
 static const char *f_app_git(void) { return "abc1234"; }
-static const char *f_state(const char *name, uint32_t *) { return !strcmp(name, "diag.board") ? g_board : 0; }
+static std::map<std::string, std::string> g_state;                // the other state values the base answers (U46 P5, P6: set.*, hw.drive_a, drive.*)
+static const char *f_state(const char *name, uint32_t *)
+{
+    if (!strcmp(name, "diag.board")) {
+        return g_board;
+    }
+    auto it = g_state.find(name);
+    return it == g_state.end() ? 0 : it->second.c_str();
+}
 
 // The registry's call: each call recorded as "name(arg=value,...)", answered with g_op_code and g_op_msg
 static std::vector<std::string> g_calls;
@@ -47,6 +55,15 @@ static LibApi s_api;
 const LibApi *g_mon_api = &s_api;
 
 extern "C" void rpc_identity(jw_t *w) { jw_kstr(w, "model", "c64-pal"); }
+// where the machine stands (trxmon_rpc.c reads the hardware): fixed numbers here, so an answer shows that and where they were written
+extern "C" void rpc_where(jw_t *w, int cycles)
+{
+    if (cycles) {
+        jw_ku64(w, "c64Cycles", 987654);
+    }
+    jw_kbool(w, "paused", 0);
+    jw_ku64(w, "pc", 4660);
+}
 
 // The answer, as trxmon_rpc.c would send it: the result's value, or the error as "error <code> <message>"
 static std::string g_answer;
@@ -120,7 +137,8 @@ static std::string ping_members(void)
 static std::map<std::string, std::string> g_files;              // path -> bytes
 static std::set<std::string> g_dirs;
 static std::string g_media[2];                                  // plat_media's roles 0 (cartridge) and 1 (drive A)
-static bool g_has_folder = true, g_fail_write, g_fail_rename;
+static bool g_has_folder = true, g_fail_write, g_fail_rename, g_fail_mem;
+static uint64_t g_fail_read_from = UINT64_MAX;                   // a read at or past this offset fails (U46 P5: the hash's second piece)
 static uint32_t g_write_calls;
 struct SvcFile { std::string path; };
 static SvcFile *fs_open(const char *path, bool) { return g_files.count(path) ? new SvcFile{ path } : 0; }
@@ -137,6 +155,16 @@ static bool fs_write(SvcFile *f, uint64_t off, const void *buf, uint32_t len)
     d.replace((size_t)off, len, (const char *)buf, len);
     return true;
 }
+static bool fs_read(SvcFile *f, uint64_t off, void *buf, uint32_t len)
+{
+    const std::string &d = g_files[f->path];
+    if (off >= g_fail_read_from || off + len > d.size()) {
+        return false;
+    }
+    memcpy(buf, d.data() + off, len);
+    return true;
+}
+static uint64_t fs_fsize(SvcFile *f) { return g_files[f->path].size(); }
 static bool fs_writable(SvcFile *) { return true; }
 static bool fs_sync(SvcFile *) { return true; }
 static void fs_close(SvcFile *f) { delete f; }
@@ -217,6 +245,9 @@ static uint32_t g_held, g_peak;
 static std::vector<uint32_t> g_allocs;
 static void *mem_malloc(uint32_t n)
 {
+    if (g_fail_mem) {
+        return 0;
+    }
     void *p = malloc(n);
     g_blocks[p] = n;
     g_held += n;
@@ -239,6 +270,8 @@ static void file_tables(bool whole)
     memset(&s_fs, 0, sizeof(s_fs));
     s_fs.size = whole ? sizeof(s_fs) : (uint32_t)offsetof(SvcFs, list_long);       // a base before 3.3 has no list_long
     s_fs.open = fs_open;
+    s_fs.read = fs_read;
+    s_fs.fsize = fs_fsize;
     s_fs.write = fs_write;
     s_fs.writable = fs_writable;
     s_fs.sync = fs_sync;
@@ -545,6 +578,194 @@ static void streams(void)
     tables(true, true);
 }
 
+// Each refusal of `bad` answers its error and calls no operation
+struct Bad { std::string params, answer; };
+static void refusals(void (*fn)(const devrpc_req_t *), const char *m, const std::vector<Bad> &bad)
+{
+    for (auto &b : bad) {
+        std::vector<std::string> c;
+        std::string a = req(fn, m, b.params, &c);
+        CHECK(a == b.answer && c.empty());
+        if (a != b.answer || !c.empty()) {
+            printf("  %s %s -> %s (%zu calls)\n", m, b.params.c_str(), a.c_str(), c.size());
+        }
+    }
+}
+
+static const char *const WHERE = ",\"paused\":false,\"pc\":4660}";
+
+// U46 P5, §3.3: media/mount, media/unmount, runtime/run_prg, session/load_prg; the operations they call and with what, their answers, the refusals
+static void media(void)
+{
+    std::vector<std::string> c;
+    file_tables(true);
+    g_files.clear();
+    g_dirs = { "/Usb0", "/Usb0/cores", "/Usb0/cores/trx64u", F };
+    g_media[0] = g_media[1] = "";
+    g_state = { { "set.Drive_Bus_ID", "8" } };
+    g_op_code = OPE_OK;
+    g_op_msg = "";
+    std::string d64(174848, 'd'), crt = "C64 CARTRIDGE   " + std::string(9000, 'c');
+    std::string basic = std::string("\x01\x08", 2) + "basic", code = std::string("\x00\xc0", 2) + "code";
+    g_files[F + "/1-disk.d64"] = d64;
+    g_files[F + "/2-cart.crt"] = crt;
+    g_files[F + "/3-basic.prg"] = basic;
+    g_files[F + "/4-code.prg"] = code;
+    g_files[F + "/5-disk.g64"] = d64;                            // a d64 by content under a g64's name
+    g_files[F + "/6-x.prg"] = "x";
+    g_files[F + "/7-old.p00"] = std::string(26, 'h') + std::string("\x00\x10", 2) + "p00";
+    g_files[F + "/8-top.prg"] = std::string("\xf0\xff", 2) + std::string(32, 't');
+    std::string disk = "\"path\":\"" + F + "/1-disk.d64\"";
+
+    // media/mount, a disk: drive.mount(drive_a, path, rw), the answer; read only; the unit as unit, slot, role or the default 8; the hash over 43 pieces
+    g_peak = g_held = 0;
+    g_allocs.clear();
+    CHECK(req(devrpc_media_mount, "media/mount", "{" + disk + ",\"unit\":8}", &c)
+          == "{\"mountedPath\":\"" + F + "/1-disk.d64\",\"type\":\"d64\",\"slot\":8,\"sha256\":\"" + sha_hex(d64) + "\"" + WHERE);
+    CHECK(c == std::vector<std::string>{ "drive.mount(slot=\"drive_a\",path=\"" + F + "/1-disk.d64\",mode=\"rw\")" });
+    CHECK(g_allocs == std::vector<uint32_t>{ 4096 } && g_peak == 4096 && g_held == 0);
+    req(devrpc_media_mount, "media/mount", "{" + disk + ",\"write_protected\":true}", &c);
+    CHECK(c == std::vector<std::string>{ "drive.mount(slot=\"drive_a\",path=\"" + F + "/1-disk.d64\",mode=\"ro\")" });
+    req(devrpc_media_mount, "media/mount", "{" + disk + ",\"write_protected\":false,\"slot\":8}", &c);
+    CHECK(c.size() == 1 && c[0].find("mode=\"rw\"") != std::string::npos);
+    CHECK(req(devrpc_media_mount, "media/mount", "{" + disk + ",\"role\":\"drive8\"}", &c).find("\"slot\":8,") != std::string::npos && c.size() == 1);
+    // the drive on bus ID 9: unit 9 is it, 8 (also the default) is no drive
+    g_state["set.Drive_Bus_ID"] = "9";
+    CHECK(req(devrpc_media_mount, "media/mount", "{" + disk + ",\"unit\":9}", &c).find("\"slot\":9,") != std::string::npos && c.size() == 1);
+    CHECK(req(devrpc_media_mount, "media/mount", "{" + disk + ",\"role\":\"drive9\"}", &c).find("\"slot\":9,") != std::string::npos && c.size() == 1);
+    refusals(devrpc_media_mount, "media/mount", {
+        { "{" + disk + "}", "error -32602 media/mount: unit 8: no drive there; drive A answers to 9 (its setting Drive Bus ID)" },
+        { "{" + disk + ",\"slot\":10}", "error -32602 media/mount: unit 10: no drive there; drive A answers to 9 (its setting Drive Bus ID)" },
+    });
+    g_state["set.Drive_Bus_ID"] = "8";
+    // the other types by content: the operation and the type named
+    struct { std::string name, bytes, type; } kinds[] = {
+        { "a.g64", "GCR-1541" + std::string(500, 'g'), "g64" }, { "b.g71", "GCR-1571" + std::string(500, 'g'), "g71" },
+        { "c.d71", std::string(349696, 'e'), "d71" }, { "d.D81", std::string(819200, 'f'), "d81" },
+    };
+    for (auto &k : kinds) {
+        g_files[F + "/" + k.name] = k.bytes;
+        std::string a = req(devrpc_media_mount, "media/mount", "{\"path\":\"" + F + "/" + k.name + "\"}", &c);
+        CHECK(a == "{\"mountedPath\":\"" + F + "/" + k.name + "\",\"type\":\"" + k.type + "\",\"slot\":8,\"sha256\":\"" + sha_hex(k.bytes) + "\"" + WHERE);
+        CHECK(c.size() == 1 && c[0].find("drive.mount(") == 0);
+    }
+    // a cartridge: crt.run(path), slot "cartridge"; a unit means nothing to it
+    CHECK(req(devrpc_media_mount, "media/mount", "{\"path\":\"" + F + "/2-cart.crt\",\"unit\":12}", &c)
+          == "{\"mountedPath\":\"" + F + "/2-cart.crt\",\"type\":\"crt\",\"slot\":\"cartridge\",\"sha256\":\"" + sha_hex(crt) + "\"" + WHERE);
+    CHECK(c == std::vector<std::string>{ "crt.run(path=\"" + F + "/2-cart.crt\")" });
+    // the refusals before the operation
+    refusals(devrpc_media_mount, "media/mount", {
+        { "{}", "error -32602 media/mount: path is needed: a file on the device (what upload/end answered), at most 519 characters" },
+        { "{\"path\":\"\"}", "error -32602 media/mount: path is needed: a file on the device (what upload/end answered), at most 519 characters" },
+        { "{\"path\":7}", "error -32602 media/mount: path is needed: a file on the device (what upload/end answered), at most 519 characters" },
+        { "{\"path\":\"/" + std::string(519, 'p') + "\"}", "error -32602 media/mount: path is needed: a file on the device (what upload/end answered), at most 519 characters" },
+        { "{\"bytes_b64\":\"AAAA\",\"name\":\"x.d64\"}", "error -32602 media/mount: bytes_b64 is not taken: upload it first (upload/begin, upload/chunk, upload/end) and give the path upload/end answers" },
+        { "{" + disk + ",\"cart_type\":\"ef3\"}", "error -32602 media/mount: cart_type is not taken: the device runs .crt files, whose header names the type" },
+        { "{\"path\":\"" + F + "/9-none.d64\"}", "error -32602 media/mount: cannot open " + F + "/9-none.d64" },
+        { "{\"path\":\"" + F + "/3-basic.prg\"}", "error -32602 media/mount: not a disk or cartridge image by its content (a PRG goes to runtime/run_prg): " + F + "/3-basic.prg" },
+        { "{\"path\":\"" + F + "/5-disk.g64\"}", "error -32602 media/mount: its content is a d64, its extension .g64 (the drive mounts by extension; upload/end names a file by its content)" },
+        { "{" + disk + ",\"unit\":12}", "error -32602 media/mount: unit 12: a drive answers to 8-11" },
+        { "{" + disk + ",\"unit\":7}", "error -32602 media/mount: unit 7: a drive answers to 8-11" },
+        { "{" + disk + ",\"unit\":9}", "error -32602 media/mount: unit 9: no drive there; drive A answers to 8 (its setting Drive Bus ID)" },
+        { "{" + disk + ",\"write_protected\":\"yes\"}", "error -32602 media/mount: write_protected must be true or false" },
+    });
+    // a read of the hash that fails, no memory for the piece: refused, nothing mounted, nothing held
+    g_fail_read_from = 4096;
+    refusals(devrpc_media_mount, "media/mount", { { "{" + disk + "}", "error -32013 media/mount: the file cannot be read (the medium is gone?): " + F + "/1-disk.d64" } });
+    g_fail_read_from = UINT64_MAX;
+    g_fail_mem = true;
+    refusals(devrpc_media_mount, "media/mount", { { "{" + disk + "}", "error -32014 media/mount: no memory to hash " + F + "/1-disk.d64" } });
+    g_fail_mem = false;
+    CHECK(g_held == 0);
+    // the operation's refusal: -32013 with its message
+    g_op_code = OPE_FAILED;
+    g_op_msg = "A .d81 needs a 1581: the drive gateware of this machine is a 1541 only.";
+    CHECK(req(devrpc_media_mount, "media/mount", "{\"path\":\"" + F + "/d.D81\"}", &c) == std::string("error -32013 ") + g_op_msg && c.size() == 1);
+    g_op_msg = "";
+    CHECK(req(devrpc_media_mount, "media/mount", "{\"path\":\"" + F + "/2-cart.crt\"}") == "error -32013 crt.run refused it (OpErr -7)");
+
+    // media/unmount: a unit's drive, the default; the cartridge by role or slot 0; "auto" by what plat_media's role 0 holds
+    g_op_code = OPE_OK;
+    struct { std::string params, call; } un[] = {
+        { "{\"unit\":8}", "drive.eject(slot=\"drive_a\")" }, { "{}", "drive.eject(slot=\"drive_a\")" }, { "{\"role\":\"drive8\"}", "drive.eject(slot=\"drive_a\")" },
+        { "{\"slot\":8}", "drive.eject(slot=\"drive_a\")" }, { "{\"role\":\"cartridge\"}", "c64.remove_cart()" }, { "{\"slot\":0}", "c64.remove_cart()" },
+        { "{\"role\":\"auto\"}", "drive.eject(slot=\"drive_a\")" },
+    };
+    for (auto &u : un) {
+        CHECK(req(devrpc_media_unmount, "media/unmount", u.params, &c) == std::string("{\"ok\":true") + WHERE && c == std::vector<std::string>{ u.call });
+    }
+    g_media[0] = F + "/2-cart.crt";
+    CHECK(req(devrpc_media_unmount, "media/unmount", "{\"role\":\"auto\"}", &c) == std::string("{\"ok\":true") + WHERE && c == std::vector<std::string>{ "c64.remove_cart()" });
+    g_media[0] = "";
+    refusals(devrpc_media_unmount, "media/unmount", {
+        { "{\"unit\":9}", "error -32602 media/unmount: unit 9: no drive there; drive A answers to 8 (its setting Drive Bus ID)" },
+        { "{\"role\":\"drive11\"}", "error -32602 media/unmount: unit 11: no drive there; drive A answers to 8 (its setting Drive Bus ID)" },
+        { "{\"unit\":3}", "error -32602 media/unmount: unit 3: a drive answers to 8-11" },
+    });
+    g_op_code = OPE_FAILED;
+    g_op_msg = "No cartridge library";
+    CHECK(req(devrpc_media_unmount, "media/unmount", "{\"role\":\"cartridge\"}") == "error -32013 No cartridge library");
+
+    // runtime/run_prg: prg.run without run (BASIC RUN at $0801, else SYS at the load address), prg.load with it; the load address read from the file
+    g_op_code = OPE_OK;
+    g_op_msg = "";
+    CHECK(req(devrpc_run_prg, "runtime/run_prg", "{\"prg_path\":\"" + F + "/3-basic.prg\"}", &c) == std::string("{\"loadAddress\":2049,\"action\":\"BASIC RUN\"") + WHERE);
+    CHECK(c == std::vector<std::string>{ "prg.run(path=\"" + F + "/3-basic.prg\")" });
+    CHECK(req(devrpc_run_prg, "runtime/run_prg", "{\"prg_path\":\"" + F + "/4-code.prg\",\"run\":null}", &c)
+          == std::string("{\"loadAddress\":49152,\"action\":\"g $c000 (default = load address)\"") + WHERE);
+    CHECK(c == std::vector<std::string>{ "prg.run(path=\"" + F + "/4-code.prg\")" });
+    for (const char *run : { "2112", "\"$0840\"", "\"0x0840\"", "\"0X0840\"", "\"0840\"", "\"840\"" }) {
+        CHECK(req(devrpc_run_prg, "runtime/run_prg", "{\"prg_path\":\"" + F + "/3-basic.prg\",\"run\":" + run + "}", &c)
+              == std::string("{\"loadAddress\":2049,\"action\":\"g $0840\"") + WHERE);
+        CHECK(c == std::vector<std::string>{ "prg.load(path=\"" + F + "/3-basic.prg\",start=2112)" });
+    }
+    CHECK(req(devrpc_run_prg, "runtime/run_prg", "{\"prg_path\":\"" + F + "/4-code.prg\",\"run\":\"$c006\"}", &c).find("\"action\":\"g $c006\"") != std::string::npos
+          && c == std::vector<std::string>{ "prg.load(path=\"" + F + "/4-code.prg\",start=49158)" });
+    CHECK(req(devrpc_run_prg, "runtime/run_prg", "{\"prg_path\":\"" + F + "/7-old.p00\"}", &c).find("\"loadAddress\":4096,") != std::string::npos && c.size() == 1);
+    std::string runbad = "error -32602 runtime/run_prg: run must be an address 0-65535: a number, or hex text such as 0840, $0840 or 0x0840";
+    refusals(devrpc_run_prg, "runtime/run_prg", {
+        { "{}", "error -32602 runtime/run_prg: prg_path is needed: a file on the device (what upload/end answered), at most 519 characters" },
+        { "{\"path\":\"" + F + "/3-basic.prg\"}", "error -32602 runtime/run_prg: prg_path is needed: a file on the device (what upload/end answered), at most 519 characters" },
+        { "{\"bytes_b64\":\"AQhh\"}", "error -32602 runtime/run_prg: bytes_b64 is not taken: upload it first (upload/begin, upload/chunk, upload/end) and give the path upload/end answers" },
+        { "{\"prg_path\":\"" + F + "/9-none.prg\"}", "error -32602 runtime/run_prg: cannot open " + F + "/9-none.prg" },
+        { "{\"prg_path\":\"" + F + "/6-x.prg\"}", "error -32602 runtime/run_prg: the file is no program (shorter than its 2-byte load address, or longer than 64 KB): " + F + "/6-x.prg" },
+        { "{\"prg_path\":\"" + F + "/3-basic.prg\",\"run\":65536}", runbad },
+        { "{\"prg_path\":\"" + F + "/3-basic.prg\",\"run\":-1}", runbad },
+        { "{\"prg_path\":\"" + F + "/3-basic.prg\",\"run\":\"zz\"}", runbad },
+        { "{\"prg_path\":\"" + F + "/3-basic.prg\",\"run\":\"\"}", runbad },
+        { "{\"prg_path\":\"" + F + "/3-basic.prg\",\"run\":\"$10000\"}", runbad },
+        { "{\"prg_path\":\"" + F + "/3-basic.prg\",\"run\":true}", runbad },
+    });
+    g_op_code = OPE_FAILED;
+    g_op_msg = "$0300 is in the zero page, stack or KERNAL work area: a typed SYS cannot start it, and this bitstream cannot set the CPU's address";
+    CHECK(req(devrpc_run_prg, "runtime/run_prg", "{\"prg_path\":\"" + F + "/4-code.prg\",\"run\":768}", &c) == std::string("error -32013 ") + g_op_msg && c.size() == 1);
+
+    // session/load_prg: prg.load_reset; the end address of the last byte (wrapping at $FFFF), the bytes after the load address, reset: true
+    g_op_code = OPE_OK;
+    g_op_msg = "";
+    CHECK(req(devrpc_load_prg, "session/load_prg", "{\"prg_path\":\"" + F + "/3-basic.prg\",\"load_address\":2049,\"run\":null}", &c)
+          == std::string("{\"loadAddress\":2049,\"endAddress\":2053,\"bytesLoaded\":5,\"reset\":true") + WHERE);
+    CHECK(c == std::vector<std::string>{ "prg.load_reset(path=\"" + F + "/3-basic.prg\")" });
+    CHECK(req(devrpc_load_prg, "session/load_prg", "{\"prg_path\":\"" + F + "/8-top.prg\"}", &c)
+          == std::string("{\"loadAddress\":65520,\"endAddress\":15,\"bytesLoaded\":32,\"reset\":true") + WHERE);
+    refusals(devrpc_load_prg, "session/load_prg", {
+        { "{}", "error -32602 session/load_prg: prg_path is needed: a file on the device (what upload/end answered), at most 519 characters" },
+        { "{\"bytes_b64\":\"AQhh\",\"prg_path\":\"" + F + "/3-basic.prg\"}", "error -32602 session/load_prg: bytes_b64 is not taken: upload it first (upload/begin, upload/chunk, upload/end) and give the path upload/end answers" },
+        { "{\"prg_path\":\"" + F + "/3-basic.prg\",\"run\":2049}", "error -32602 session/load_prg: run is not taken: runtime/run_prg does it" },
+        { "{\"prg_path\":\"" + F + "/3-basic.prg\",\"load_address\":4096}", "error -32602 session/load_prg: load_address must be the file's own (the device loads a file where its header says; rewrite the header before the upload): $0801" },
+        { "{\"prg_path\":\"" + F + "/3-basic.prg\",\"load_address\":\"0801\"}", "error -32602 session/load_prg: load_address must be the file's own (the device loads a file where its header says; rewrite the header before the upload): $0801" },
+        { "{\"prg_path\":\"" + F + "/6-x.prg\"}", "error -32602 session/load_prg: the file is no program (shorter than its 2-byte load address, or longer than 64 KB): " + F + "/6-x.prg" },
+    });
+    g_op_code = OPE_FAILED;
+    g_op_msg = "No program loader: no library exports \"cbmprg\"";
+    CHECK(req(devrpc_load_prg, "session/load_prg", "{\"prg_path\":\"" + F + "/3-basic.prg\"}") == std::string("error -32013 ") + g_op_msg);
+    g_op_code = OPE_OK;
+    g_op_msg = "";
+    CHECK(g_held == 0);
+    g_state.clear();
+    tables(true, true);
+}
+
 int main(void)
 {
     tables(true, true);
@@ -571,6 +792,7 @@ int main(void)
 
     streams();
     uploads();
+    media();
 
     printf("test_devrpc: %d checks, %d failed\n", g_checks, g_fails);
     return g_fails ? 1 : 0;

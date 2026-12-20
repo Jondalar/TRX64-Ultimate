@@ -41,6 +41,18 @@ void devrpc_upload_chunk(const devrpc_req_t *r);
 void devrpc_upload_end(const devrpc_req_t *r);
 void devrpc_upload_abort(const devrpc_req_t *r);
 
+// U46 §3.3: media and programs, files on the device (what upload/end answered, or any path the base's operations take). Each result ends with
+// "paused" and "pc" (rpc.h rpc_where), read after the operation returned; an operation's refusal is RPC_REFUSED with its message.
+// media/mount {path, unit | slot | role "driveN" (8), write_protected}: the type by the file's content (d64, g64, d71, g71, d81, crt), which its
+// extension must name; a disk by drive.mount("drive_a", path, rw | ro), a cartridge by crt.run(path); {mountedPath, type, slot (the unit, or
+// "cartridge"), sha256}. media/unmount {unit | slot | role}: role "cartridge" or slot 0 by c64.remove_cart, role "auto" the cartridge when one is in,
+// else the drive by drive.eject("drive_a"); {ok}. runtime/run_prg {prg_path, run}: prg.run(path), or prg.load(path, run); {loadAddress, action}.
+// session/load_prg {prg_path, load_address}: prg.load_reset(path); {loadAddress, endAddress, bytesLoaded, reset: true}.
+void devrpc_media_mount(const devrpc_req_t *r);
+void devrpc_media_unmount(const devrpc_req_t *r);
+void devrpc_run_prg(const devrpc_req_t *r);
+void devrpc_load_prg(const devrpc_req_t *r);
+
 // The holder's end (U46 D9; monsrv.cc drop_client, every time the one connection goes): what the holder started on the device is let go here
 void devrpc_holder_gone(void);
 

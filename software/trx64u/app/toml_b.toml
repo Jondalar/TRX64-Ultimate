@@ -163,7 +163,9 @@ heap_keep = 0
 # The holder (monsrv.cc Client, 40036 bytes since U46 P1's client name, 32 bytes; monsrv.cc asserts the size), the open upload (devrpc.cc Upload, 236
 # bytes on the board since U46 P4: 232 and a 4-byte pointer; devrpc.cc asserts it), an open file of the monitor (lib_monitor.cc PlatFile, 24) and the
 # larger of the two listings (lib_monitor.cc plat_dir, 64 SvcFsEntry = 4608; upload/begin's of the folder, 16 SvcFsEntryLong = 4224, freed before the
-# upload's block is taken): 40036 + 236 + 24 + 4608 = 44904. Since U46 P1b the gate parses no request (its 512 jtok_t, 10240, are gone).
+# upload's block is taken): 40036 + 236 + 24 + 4608 = 44904. Since U46 P1b the gate parses no request (its 512 jtok_t, 10240, are gone). U46 P5's
+# media/mount hashes in pieces of 4096 (devrpc.cc HASH_PIECE, asserted not above plat_dir's listing), freed before it answers: 40036 + 236 + 24 + 4096
+# = 44392 at most.
 heap_peak = 44904
 
 # The online search (MultiCore T239.3 L-3; ours since U20 D22): the F3 tabs Online and Results (its menu record, app.toml), the operations online.*, and
