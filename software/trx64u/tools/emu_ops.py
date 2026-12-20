@@ -42,7 +42,9 @@ The run, in a work directory made for it (--work: a new or empty directory, else
    uploads (U46 P4, u46_uploads: a PRG and a D64 in the core's folder on the stick, read on the host after ue2emu's usb-sync; the cleanup, the
    refusals, the holder's end); checks the media and programs (U46 P5, u46_media: test media made here, uploaded over TCP 4312: runtime/run_prg and
    session/load_prg proved by the C64's memory read over the RPC, a D64 on drive 8 proved by LOAD"$",8 and LIST typed, a cartridge run and taken out,
-   its file kept by the upload cleanup while it runs); runs the ROM row checks (U45 step 2, u45_checks: the six file rows set by path through REST, a wrong file refused, "" back to the built-in
+   its file kept by the upload cleanup while it runs); checks the drive and the machine (U46 P6, u46_machine: session/reset soft and cold to READY.,
+   drive 8's status, its power off and on proved by LOAD"$",8, the bare press, drive_reset, session/power off answered and then logged); runs the ROM
+   row checks (U45 step 2, u45_checks: the six file rows set by path through REST, a wrong file refused, "" back to the built-in
    ROM, a bare name read in the core's own roms folder, F3 is the row's operation) and the JiffyDOS checks (U42, k11_checks: test ROMs
    made from the emulator's own on the stick's k11/ and in the roms folder, the ROM set across menu Resets, the C64 reading the KERNAL
    and the drive's ROM back); a failure is exit 2; ends ue2emu (control `quit`, then its process group) and prints the lines of its log
@@ -51,7 +53,7 @@ The run, in a work directory made for it (--work: a new or empty directory, else
  - It writes the list to --out (else stdout). --check compares the list with the golden as sets of lines (blank and # lines of the
    golden left out, as descrec.py's load_ops does).
 Everything but the list goes to stderr. Exit 0: done (and the list equals the golden); 1: the list differs from the golden; 2: no
-list, no ping answer, a handshake, stream, upload, media, ROM row or JiffyDOS check failed (the reason, and the end of ue2emu's log).
+list, no ping answer, a handshake, stream, upload, media, drive, machine, ROM row or JiffyDOS check failed (the reason, and the end of ue2emu's log).
 Defaults: --ue2emu $UE2EMU, else ~/Development/u64-emulator/target/release/ue2emu; --roms $UE2EMU_ROMS, else
 ~/Development/u64-emulator/firmware/1541ultimate/roms; --timeout 300, the seconds from ue2emu's start to the ping's answer (ue2emu
 gets --max-seconds of that plus 60, so it ends by itself when this script cannot end it).
@@ -1213,6 +1215,101 @@ def u46_media(port, token, deadline, rest, ctl, stick, cid):
         x.close()
 
 
+# ---- U46 P6: drives and machine (§3.4, §3.5) -------------------------------------------------------------------------------------------------------
+KINDS = {"1541": ["d64", "g64"], "1571": ["d64", "g64", "d71", "g71"], "1581": ["d81"]}
+
+
+def u46_machine(port, token, deadline, rest, ctl, log):
+    """§3.4 and §3.5 against the core in ue2emu. session/reset soft and cold: READY. again, a byte poked at $C000 still there (trx64u's core has no
+    warm reset of its own, so both are the base's reset of the C64: held and let go, RAM kept). session/drive_status of drive 8 (its type, its kinds,
+    the disk mounted for it); session/drive_power off: the status follows and LOAD"$",8 answers DEVICE NOT PRESENT; on: the disk is still in, LOAD"$",8
+    and LIST show it; the bare press reinitializes it; session/drive_reset pulses it. session/power "on" refused (-32013); "off" answered first, then the
+    log shows machine.power_off's answer (ue2emu's control module records it, the machine runs on). Each result with paused false and a pc."""
+    x = Rpc(port, token, deadline, ctl, "u46")
+    b = Bench(rest, ctl, "u46")
+    try:
+        methods = x.ok("ping")["capabilities"]["methods"]
+        missing = [m for m in ("session/drive_status", "session/drive_power", "session/drive_reset", "session/reset", "session/power") if m not in methods]
+        if missing:
+            raise Failed("u46: ping's methods lack %s" % missing)
+
+        for mode in ("soft", "cold"):
+            typed(ctl, "poke49152,77", ready_last, "POKE before session/reset")
+            r = x.ok("session/reset", {"mode": mode})
+            if not isinstance(r.get("c64Cycles"), int):
+                raise Failed("u46: session/reset %s: no c64Cycles: %s" % (mode, json.dumps(r)))
+            x.where("session/reset", r, {"mode": mode, "c64Cycles": r["c64Cycles"]})
+            for _ in range(100):
+                ctl.cmd("wait 200")
+                if ready_last(ctl.c64_screen()) and not any("POKE" in l.upper() for l in ctl.c64_screen()):
+                    break
+            else:
+                raise Failed("u46: no READY. after session/reset %s:\n%s" % (mode, "\n".join("  |" + l for l in ctl.c64_screen() if l.strip())))
+            if x.mem(0xC000, 1) != b"\x4d":
+                raise Failed("u46: session/reset %s: $C000 holds %s, not the 4D poked before" % (mode, x.mem(0xC000, 1).hex()))
+        x.refused("session/reset", {"mode": "warm"}, -32602, 'mode must be "soft" or "cold"')
+        say("u46: session/reset soft and cold: READY. again, $C000 kept (4D)")
+
+        s = x.ok("session/drive_status", {"unit": 8})
+        dtype = s.get("type")
+        if dtype not in KINDS:
+            raise Failed("u46: drive 8 has no type: %s" % json.dumps(s))
+        x.where("session/drive_status", s, {"device": 8, "powered": True, "type": dtype, "busId": 8, "disk": None, "kinds": KINDS[dtype]})
+        disk = u46_d64("U46 DRIVE", [("PROBE", u46_basic())])
+        d = x.upload("drive.bin", disk)
+        x.ok("media/mount", {"path": d, "unit": 8})
+        x.where("session/drive_status", x.ok("session/drive_status", {}),
+                {"device": 8, "powered": True, "type": dtype, "busId": 8, "disk": {"path": d, "format": "d64"}, "kinds": KINDS[dtype]})
+        x.refused("session/drive_status", {"unit": 9}, -32602, "unit 9: no drive there; drive A answers to 8")
+
+        x.where("session/drive_power", x.ok("session/drive_power", {"unit": 8, "on": False}), {"device": 8, "powered": False})
+        if x.ok("session/drive_status", {})["powered"] is not False or b.setting("Drive") != "Disabled":
+            raise Failed("u46: drive_power off: the status or the setting Drive did not follow")
+        typed(ctl, "?chr$(147)", ready_last, "the screen cleared")
+        typed(ctl, 'load"$",8', lambda sc: ready_last(sc) and any("DEVICE NOT PRESENT" in l for l in sc), 'LOAD"$",8 with drive 8 off')
+        x.where("session/drive_power", x.ok("session/drive_power", {"unit": 8, "on": True}), {"device": 8, "powered": True})
+        if b.setting("Drive") != "Enabled":
+            raise Failed("u46: drive_power on: the setting Drive is %r" % b.setting("Drive"))
+        typed(ctl, "?chr$(147)", ready_last, "the screen cleared")
+        typed(ctl, 'load"$",8', lambda sc: ready_last(sc) and any("LOADING" in l for l in sc), 'LOAD"$",8 with drive 8 on again')
+        screen = typed(ctl, "list", ready_last, "LIST")
+        if not any('"U46 DRIVE' in l for l in screen) or not any('"PROBE"' in l for l in screen):
+            raise Failed("u46: after drive_power off and on the disk is not listed:\n%s" % "\n".join("  |" + l for l in screen if l.strip()))
+        say("u46: drive_power off: status powered false, setting Disabled, LOAD\"$\",8 DEVICE NOT PRESENT; on: the disk still in, listed")
+        x.where("session/drive_power", x.ok("session/drive_power", {}), {"device": 8, "reinitialized": True})
+        x.refused("session/drive_power", {"on": 1}, -32602, "on must be true or false")
+        x.where("session/drive_reset", x.ok("session/drive_reset", {"unit": 8}), {"device": 8})
+        x.refused("session/drive_reset", {"held": True}, -32602, "cannot hold the line")
+        s = x.ok("session/drive_status", {})
+        if s["powered"] is not True or (s["disk"] or {}).get("path") != d:
+            raise Failed("u46: after the bare press and drive_reset: %s" % json.dumps(s))
+        typed(ctl, "?chr$(147)", ready_last, "the screen cleared")
+        typed(ctl, 'load"$",8', lambda sc: ready_last(sc) and any("LOADING" in l for l in sc), 'LOAD"$",8 after drive_reset')
+        x.ok("media/unmount", {"unit": 8})
+        say("u46: drive_power bare press: reinitialized, powered; drive_reset: powered, the disk in, LOAD\"$\",8 loads")
+
+        x.refused("session/power", {"op": "on"}, -32013, "the board cannot switch itself on")
+        x.refused("session/power", {"op": "cycle"}, -32602, 'op must be "off"')
+        lines = Log(log)
+        lines.poll()
+        r = x.ok("session/power", {"op": "off"})
+        x.where("session/power", r, {"op": "off", "powered": False, "c64Cycles": r.get("c64Cycles")})
+        want = "monitor: session/power off: Power off sent to the control module"
+        for _ in range(50):
+            ctl.cmd("wait 200")
+            got = [l for l in lines.poll() if "session/power off" in l]
+            if got:
+                if not any(want in l for l in got):
+                    raise Failed("u46: session/power off: the log says %s" % got)
+                break
+        else:
+            raise Failed("u46: session/power off: no log line of machine.power_off in 10 s of the machine's time")
+        x.ok("ping")
+        say("u46: session/power off answered %s, then the log: %s (ue2emu's control module recorded it; the machine runs on)" % (json.dumps(r), want))
+    finally:
+        x.close()
+
+
 # ---- U42: JiffyDOS, the ROM set (docs/specs/U42-jiffydos.md S1-S4; Kawari's K11 test, the names kept) ----------------------------------------------
 # No JiffyDOS file may be in CI, so the test makes its ROMs from the emulator's own: the KERNAL 901227-03 and the 1541-II ROM with a marker in filler
 # bytes (28 bytes $AA from $E4B7 in the KERNAL, 108 from $FF79 in the 1541-II ROM: never run), and the KERNAL with its reset vector zeroed (refused).
@@ -1571,6 +1668,8 @@ def run(args, work, state):
     say("u46: upload checks done, %.1f s after ue2emu's start" % (time.time() - t0))
     u46_media(mon_port, rest.token, deadline, rest, ctl, stick, cid)
     say("u46: media and program checks done, %.1f s after ue2emu's start" % (time.time() - t0))
+    u46_machine(mon_port, rest.token, deadline, rest, ctl, log)
+    say("u46: drive and machine checks done, %.1f s after ue2emu's start" % (time.time() - t0))
     u45_checks(rest, ctl, (stock_k, stock_d, stock_b, stock_c))
     say("u45: ROM row checks done, %.1f s after ue2emu's start" % (time.time() - t0))
     k11_checks(rest, ctl, stock_k, stock_d)

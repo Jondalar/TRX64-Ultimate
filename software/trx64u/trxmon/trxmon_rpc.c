@@ -1865,6 +1865,36 @@ static void m_load_prg(void)
     devrpc_load_prg(&r);
 }
 
+static void m_drive_status(void)
+{
+    devrpc_req_t r = dev_req();
+    devrpc_drive_status(&r);
+}
+
+static void m_drive_power(void)
+{
+    devrpc_req_t r = dev_req();
+    devrpc_drive_power(&r);
+}
+
+static void m_drive_reset(void)
+{
+    devrpc_req_t r = dev_req();
+    devrpc_drive_reset(&r);
+}
+
+static void m_reset(void)
+{
+    devrpc_req_t r = dev_req();
+    devrpc_reset(&r);
+}
+
+static void m_power(void)
+{
+    devrpc_req_t r = dev_req();
+    devrpc_power(&r);
+}
+
 /* The one list of what is served: dispatch and ping's capabilities both read it */
 static const struct
 {
@@ -1925,6 +1955,11 @@ static const struct
     { "media/unmount", m_media_unmount },
     { "runtime/run_prg", m_run_prg },
     { "session/load_prg", m_load_prg },
+    { "session/drive_status", m_drive_status },
+    { "session/drive_power", m_drive_power },
+    { "session/drive_reset", m_drive_reset },
+    { "session/reset", m_reset },
+    { "session/power", m_power },
 };
 
 static void put_method_names(jw_t *w)
@@ -1945,8 +1980,7 @@ static void not_offered(const char *m)
                                            "session/turbo", "runtime/find_cheat", "runtime/component_diff", 0 };
     static const char *const rest[] = { "session/type",
                                         "session/key_down", "session/key_up", "session/release_keys", "session/joystick_",
-                                        "session/pot_", "session/screenshot", "session/frame_indices", "session/reset",
-                                        "session/power", "session/drive", "device/",
+                                        "session/pot_", "session/screenshot", "session/frame_indices", "device/",
                                         "runtime/swap_disk_and_continue", "runtime/render_screen", 0 };
     static const char *const t20[] = { "checkpoint/", "transport/", "runtime/diff_checkpoints", "runtime/mark", 0 };
     for (int i = 0; sandbox[i]; i++) {

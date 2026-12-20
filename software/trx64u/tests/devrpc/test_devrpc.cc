@@ -1,4 +1,4 @@
-// U46 P2-P5: devrpc.cc on the host against fake tables of the base (sys, ops with a recording call, fs over a map of files, ctx with core_folder, mem
+// U46 P2-P6: devrpc.cc on the host against fake tables of the base (sys, ops with a recording call, fs over a map of files, ctx with core_folder, mem
 // that counts what it holds), with trxmon's mjson.c and mlib.c and the ring library's trx_sha256.c as the app has them, and fakes of what
 // trxmon_rpc.c and lib_monitor.cc give it (rpc_identity, rpc_where, the answer: rpc_result, rpc_result_end, rpc_error; plat_media, monlib_log; the emulator run
 // checks those). run.sh writes the corever.h pack_cor.sh would, with the version TEST_CORE_VERSION.
@@ -46,8 +46,18 @@ static int f_call(const char *name, const OpIn *in, int nin, OpResult *r)
     g_calls.push_back(c + ")");
     r->code = g_op_code;
     snprintf(r->msg, sizeof(r->msg), "%s", g_op_msg);
+    if (g_op_code == OPE_OK && !strcmp(name, "settings.set") && nin == 2) {        // the base keeps the value: its state set.<key> follows
+        std::string k = in[0].s;
+        for (auto &ch : k) {
+            ch = ch == ' ' ? '_' : ch;
+        }
+        g_state["set." + k] = in[1].s;
+    }
     return g_op_code;
 }
+
+static uint32_t g_ms = 1000;                                     // the base's milliseconds (sys.ms)
+static uint32_t f_ms(void) { return g_ms; }
 
 static SvcSys s_sys;
 static SvcOps s_ops;
@@ -107,6 +117,7 @@ static void tables(bool appended, bool with_ops)
     memset(&s_sys, 0, sizeof(s_sys));
     s_sys.size = appended ? sizeof(SvcSys) : (uint32_t)offsetof(SvcSys, ms_timer);   // a base before 3.3 has SvcSys without its appended members
     s_sys.core_name = f_core_name;
+    s_sys.ms = f_ms;
     s_sys.app_version = appended ? f_app_version : 0;
     s_sys.app_git = appended ? f_app_git : 0;
     s_ops.size = sizeof(s_ops);
@@ -766,6 +777,150 @@ static void media(void)
     tables(true, true);
 }
 
+// U46 P6, §3.4, §3.5: session/drive_status, session/drive_power, session/drive_reset, session/reset, session/power and devrpc_poll's power off
+static void machine(void)
+{
+    std::vector<std::string> c;
+    tables(true, true);
+    g_op_code = OPE_OK;
+    g_op_msg = "";
+    g_state = { { "set.Drive_Bus_ID", "8" }, { "set.Drive", "Enabled" }, { "hw.drive_a", "1541" } };
+
+    // session/drive_status: reads only; the disk, the type's kinds, the unit as the other drive methods read it
+    CHECK(req(devrpc_drive_status, "session/drive_status", "{}", &c)
+          == std::string("{\"device\":8,\"powered\":true,\"type\":\"1541\",\"busId\":8,\"disk\":null,\"kinds\":[\"d64\",\"g64\"]") + WHERE && c.empty());
+    g_state["drive.drive_a.image"] = "8-DISK.D64";
+    g_state["drive.drive_a.path"] = F + "/8-DISK.D64";
+    CHECK(req(devrpc_drive_status, "session/drive_status", "{\"unit\":8}", &c)
+          == "{\"device\":8,\"powered\":true,\"type\":\"1541\",\"busId\":8,\"disk\":{\"path\":\"" + F + "/8-DISK.D64\",\"format\":\"d64\"},\"kinds\":[\"d64\",\"g64\"]"
+             + WHERE && c.empty());
+    g_state.erase("drive.drive_a.path");                         // an unlinked or blank disk: an image without a file
+    g_state["drive.drive_a.image"] = "blank.g71";
+    g_state["hw.drive_a"] = "1571";
+    CHECK(req(devrpc_drive_status, "session/drive_status", "{\"role\":\"drive8\"}", &c)
+          == std::string("{\"device\":8,\"powered\":true,\"type\":\"1571\",\"busId\":8,\"disk\":{\"path\":null,\"format\":\"g71\"},"
+                         "\"kinds\":[\"d64\",\"g64\",\"d71\",\"g71\"]") + WHERE);
+    g_state.erase("drive.drive_a.image");
+    g_state["hw.drive_a"] = "1581";
+    CHECK(req(devrpc_drive_status, "session/drive_status", "{}").find("\"type\":\"1581\",\"busId\":8,\"disk\":null,\"kinds\":[\"d81\"]") != std::string::npos);
+    g_state["set.Drive"] = "Disabled";
+    CHECK(req(devrpc_drive_status, "session/drive_status", "{}").find("{\"device\":8,\"powered\":false,\"type\":\"1581\",") == 0);
+    g_state["set.Drive"] = "Enabled";
+    g_state.erase("hw.drive_a");                                 // no ROM made the drive a type: off whatever the setting says
+    CHECK(req(devrpc_drive_status, "session/drive_status", "{}") == std::string("{\"device\":8,\"powered\":false,\"type\":null,\"busId\":8,\"disk\":null,\"kinds\":[]") + WHERE);
+    g_state["hw.drive_a"] = "1541";
+    g_state["set.Drive_Bus_ID"] = "10";
+    CHECK(req(devrpc_drive_status, "session/drive_status", "{\"unit\":10}").find("{\"device\":10,\"powered\":true,\"type\":\"1541\",\"busId\":10,") == 0);
+    refusals(devrpc_drive_status, "session/drive_status", {
+        { "{}", "error -32602 session/drive_status: unit 8: no drive there; drive A answers to 10 (its setting Drive Bus ID)" },
+        { "{\"unit\":12}", "error -32602 session/drive_status: unit 12: a drive answers to 8-11" },
+    });
+    g_state["set.Drive_Bus_ID"] = "8";
+
+    // session/drive_power: the setting Drive by settings.set; the bare press off and on
+    CHECK(req(devrpc_drive_power, "session/drive_power", "{\"unit\":8,\"on\":false}", &c) == std::string("{\"device\":8,\"powered\":false") + WHERE);
+    CHECK(c == std::vector<std::string>{ "settings.set(key=\"Drive\",value=\"Disabled\")" } && g_state["set.Drive"] == "Disabled");
+    CHECK(req(devrpc_drive_power, "session/drive_power", "{\"on\":true}", &c) == std::string("{\"device\":8,\"powered\":true") + WHERE);
+    CHECK(c == std::vector<std::string>{ "settings.set(key=\"Drive\",value=\"Enabled\")" });
+    CHECK(req(devrpc_drive_power, "session/drive_power", "{\"unit\":8,\"on\":null}", &c) == std::string("{\"device\":8,\"reinitialized\":true") + WHERE);
+    CHECK(c == (std::vector<std::string>{ "settings.set(key=\"Drive\",value=\"Disabled\")", "settings.set(key=\"Drive\",value=\"Enabled\")" }));
+    g_state["set.Drive"] = "Disabled";                           // the press switches a drive that was off on
+    CHECK(req(devrpc_drive_power, "session/drive_power", "{}", &c) == std::string("{\"device\":8,\"reinitialized\":true") + WHERE && c.size() == 2);
+    CHECK(g_state["set.Drive"] == "Enabled");
+    refusals(devrpc_drive_power, "session/drive_power", {
+        { "{\"unit\":9,\"on\":true}", "error -32602 session/drive_power: unit 9: no drive there; drive A answers to 8 (its setting Drive Bus ID)" },
+        { "{\"on\":1}", "error -32602 session/drive_power: on must be true or false (none: the power switch pressed off and on)" },
+        { "{\"on\":\"true\"}", "error -32602 session/drive_power: on must be true or false (none: the power switch pressed off and on)" },
+    });
+    // no type (no ROM): switched on it stays off, refused; switched off it answers
+    g_state.erase("hw.drive_a");
+    std::string norom = "error -32013 session/drive_power: the setting Drive is Enabled but the drive stays off: it has no type yet (no drive ROM; the state hw.drive_a names none)";
+    CHECK(req(devrpc_drive_power, "session/drive_power", "{\"on\":true}", &c) == norom && c.size() == 1);
+    CHECK(req(devrpc_drive_power, "session/drive_power", "{}", &c) == norom && c.size() == 2);
+    CHECK(req(devrpc_drive_power, "session/drive_power", "{\"on\":false}") == std::string("{\"device\":8,\"powered\":false") + WHERE);
+    g_state["hw.drive_a"] = "1541";
+    // the operation's refusal: -32013, and the bare press stops at the first
+    g_op_code = OPE_IO;
+    g_op_msg = "Drive enable: the value holds for this session; the .cfg could not be written";
+    CHECK(req(devrpc_drive_power, "session/drive_power", "{}", &c) == std::string("error -32013 ") + g_op_msg && c.size() == 1);
+    g_op_code = OPE_OK;
+    g_op_msg = "";
+
+    // session/drive_reset: drive.reset(drive_a); held cannot be served
+    CHECK(req(devrpc_drive_reset, "session/drive_reset", "{\"unit\":8}", &c) == std::string("{\"device\":8") + WHERE);
+    CHECK(c == std::vector<std::string>{ "drive.reset(slot=\"drive_a\")" });
+    refusals(devrpc_drive_reset, "session/drive_reset", {
+        { "{\"unit\":8,\"held\":true}", "error -32602 session/drive_reset: held is not taken: the device pulses the drive's reset, it cannot hold the line" },
+        { "{\"held\":false}", "error -32602 session/drive_reset: held is not taken: the device pulses the drive's reset, it cannot hold the line" },
+        { "{\"unit\":11}", "error -32602 session/drive_reset: unit 11: no drive there; drive A answers to 8 (its setting Drive Bus ID)" },
+    });
+    g_op_code = OPE_FAILED;
+    g_op_msg = "No drive in slot drive_a";
+    CHECK(req(devrpc_drive_reset, "session/drive_reset", "{}") == std::string("error -32013 ") + g_op_msg);
+    g_op_code = OPE_OK;
+    g_op_msg = "";
+
+    // session/reset: cold (the default) machine.cold_reset, soft machine.warm_reset; c64Cycles with paused and pc
+    std::string cold = "{\"mode\":\"cold\",\"c64Cycles\":987654,\"paused\":false,\"pc\":4660}";
+    CHECK(req(devrpc_reset, "session/reset", "{}", &c) == cold && c == std::vector<std::string>{ "machine.cold_reset()" });
+    CHECK(req(devrpc_reset, "session/reset", "{\"mode\":null}", &c) == cold && c.size() == 1);
+    CHECK(req(devrpc_reset, "session/reset", "{\"mode\":\"cold\"}", &c) == cold && c.size() == 1);
+    CHECK(req(devrpc_reset, "session/reset", "{\"mode\":\"soft\"}", &c) == "{\"mode\":\"soft\",\"c64Cycles\":987654,\"paused\":false,\"pc\":4660}"
+          && c == std::vector<std::string>{ "machine.warm_reset()" });
+    refusals(devrpc_reset, "session/reset", {
+        { "{\"mode\":\"warm\"}", "error -32602 session/reset: mode must be \"soft\" or \"cold\" (none: cold)" },
+        { "{\"mode\":\"hard\"}", "error -32602 session/reset: mode must be \"soft\" or \"cold\" (none: cold)" },
+        { "{\"mode\":\"\"}", "error -32602 session/reset: mode must be \"soft\" or \"cold\" (none: cold)" },
+        { "{\"mode\":1}", "error -32602 session/reset: mode must be \"soft\" or \"cold\" (none: cold)" },
+    });
+    g_op_code = OPE_FAILED;
+    g_op_msg = "Nothing to reset yet: no program is loaded";
+    CHECK(req(devrpc_reset, "session/reset", "{\"mode\":\"soft\"}") == std::string("error -32013 ") + g_op_msg);
+    g_op_code = OPE_OK;
+    g_op_msg = "";
+
+    // session/power: off answered first, machine.power_off at the first poll pass 200 ms later, logged; on and anything else refused
+    g_log.clear();
+    g_calls.clear();
+    devrpc_poll();
+    CHECK(g_calls.empty() && g_log.empty());
+    refusals(devrpc_power, "session/power", {
+        { "{\"op\":\"on\"}", "error -32013 session/power: the board cannot switch itself on" },
+        { "{}", "error -32602 session/power: op must be \"off\" (\"on\": the board cannot switch itself on)" },
+        { "{\"op\":\"cycle\"}", "error -32602 session/power: op must be \"off\" (\"on\": the board cannot switch itself on)" },
+        { "{\"op\":0}", "error -32602 session/power: op must be \"off\" (\"on\": the board cannot switch itself on)" },
+    });
+    devrpc_poll();
+    CHECK(g_calls.empty());
+    g_ms = 0xFFFFFF81u;                                          // the base's clock wraps between the answer and the pass (odd: the | 1 adds nothing)
+    CHECK(req(devrpc_power, "session/power", "{\"op\":\"off\"}", &c) == "{\"op\":\"off\",\"powered\":false,\"c64Cycles\":987654,\"paused\":false,\"pc\":4660}"
+          && c.empty());
+    g_calls.clear();
+    g_ms += 199;
+    devrpc_poll();
+    CHECK(g_calls.empty() && g_log.empty());
+    g_ms += 1;
+    g_op_msg = "Power off sent to the control module";
+    devrpc_poll();
+    CHECK(g_calls == std::vector<std::string>{ "machine.power_off()" } && g_log == std::vector<std::string>{ "session/power off: Power off sent to the control module" });
+    g_calls.clear();
+    g_ms += 1000;
+    devrpc_poll();
+    CHECK(g_calls.empty());                                      // once
+    g_op_code = OPE_FAILED;
+    g_op_msg = "The ESP32 control module is not there (no link)";
+    g_ms |= 1;
+    req(devrpc_power, "session/power", "{\"op\":\"off\"}");
+    g_calls.clear();
+    g_log.clear();
+    g_ms += 200;
+    devrpc_poll();
+    CHECK(g_calls.size() == 1 && g_log == std::vector<std::string>{ "session/power off refused: The ESP32 control module is not there (no link)" });
+    g_op_code = OPE_OK;
+    g_op_msg = "";
+    g_state.clear();
+}
+
 int main(void)
 {
     tables(true, true);
@@ -793,6 +948,7 @@ int main(void)
     streams();
     uploads();
     media();
+    machine();
 
     printf("test_devrpc: %d checks, %d failed\n", g_checks, g_fails);
     return g_fails ? 1 : 0;

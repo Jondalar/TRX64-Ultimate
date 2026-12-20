@@ -12,6 +12,7 @@
 #include "textgrid.h"
 #include "monitor.h"
 #include "monlib.h"
+#include "devrpc.h"
 
 extern "C" {
 #include "../trxmon/mach.h"
@@ -436,6 +437,7 @@ static int op_serve(CoreCtx *, const OpArgs &, OpOut &o)
     o.msg[0] = 0;
     if (engine_try()) {
         mon_serve();
+        devrpc_poll();                          // a power off that session/power answered (U46 §3.5)
         engine_give();
     }
     return OPE_OK;

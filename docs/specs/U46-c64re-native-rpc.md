@@ -1,7 +1,7 @@
 # U46 — C64RE drives trx64u over the runtime RPC natively: no REST, no bridge
 
 **Status:** 2026-12-20, agreed with C64RE (its review the same day), Alex's three answers in (D11-D13). Building on branch `u46-c64re-rpc`:
-P1-P5 and P1b built (§9); P6-P8 open. Input (§3.2) needs a call of the base that the SDK does not have (§6, B1); nothing is asked of MultiCore before
+P1-P6 and P1b built (§9); P7-P8 open. Input (§3.2) needs a call of the base that the SDK does not have (§6, B1); nothing is asked of MultiCore before
 Alex's go.
 **Repo:** TRX64-Ultimate: `software/trx64u/monitor/` (monsrv.cc/.h, lib_monitor.cc, a new devrpc.cc), `software/trx64u/trxmon/` (rpc.h,
 trxmon_rpc.c), `software/trx64u/app/toml_b.toml` (the monitor's heap), `software/trx64u/pack_cor.sh` (the core version), `tests/monsrv`, a new
@@ -85,8 +85,8 @@ Answered by Alex (2026-12-20):
 The client is C64RE after its change (§4). Unknown params are ignored and `session_id` is ignored, as the daemon does. A param the device
 cannot serve is refused by name with -32602, never dropped in silence. "Op" means an operation of the registry called by name. It runs on the
 task of the monitor's poll (`op_serve`, `lib_monitor.cc:434-442`), directly, not through the executor (MultiCore `coreapp/src/libload.cc:296-307`:
-`svc_call` calls the registry). An op's refusal is -32013 with the op's own message. Results of machine and media methods carry `paused` and
-`pc`, read after the op returned (C64RE reads neither today; `debug/state` stays the full read).
+`svc_call` calls the registry). An op's refusal is -32013 with the op's own message. Results of the media, program, drive and machine methods
+(§3.3-§3.5) carry `paused` and `pc`, read after the op returned (C64RE reads neither today; `debug/state` stays the full read).
 
 ### 3.1 The handshake
 
@@ -138,19 +138,21 @@ the IDs match.
 
 | Method | Params | Result | Device | Refusals |
 |---|---|---|---|---|
-| `session/drive_status` | `unit` (8) | `{device, powered, type, busId, disk: {path, format} or null, kinds, paused, pc}` | states `hw.drive_a` ("1541" / "1571" / "1581", MultiCore `coreapp/cores/cbm1541.cc:459`), `drive.drive_a.path`, `drive.drive_a.image` (`:456-457`), `set.Drive`, `set.Drive_Bus_ID` (as `plat_config` reads a setting, `lib_monitor.cc:245-264`); `kinds`: the image types the drive type mounts (C64RE's UI tells device mode by `kinds`) | no drive at the unit -32602 |
-| `session/drive_power` | `unit`, `on` | with `on`: `{device, powered}`; without: off then on, `{device, reinitialized: true}` | op `settings.set("Drive", "Enabled" / "Disabled")`, the row whose apply is `drive.set_power` (`menu.toml:1129-1133`), so the menu and the `.cfg` agree | no drive at the unit -32602 |
-| `session/drive_reset` | `unit` | `{device}` | op `drive.reset("drive_a")` | `held` -32602 |
+| `session/drive_status` | `unit` (else `slot`, `role`, as `media/mount`; 8) | `{device, powered, type, busId, disk: {path, format} or null, kinds, paused, pc}` | reads only. States `hw.drive_a` ("1541" / "1571" / "1581", null before a ROM made the drive a type; MultiCore `coreapp/cores/cbm1541.cc` `cbm1541_register`), `drive.drive_a.path` (null for a disk without a file), `drive.drive_a.image` (its extension, lower case, is `format`), `set.Drive`, `set.Drive_Bus_ID` (as `plat_config` reads a setting, `lib_monitor.cc`). `powered`: `set.Drive` "Enabled" and a type (`CbmDrive::set_power` keeps a drive without one off). `kinds`: the image types the present type mounts (1541 d64 g64; 1571 d64 g64 d71 g71; 1581 d81; none: empty); a mount of another type switches the drive when its gateware and ROMs allow (`CbmDrive::mount`), which no state tells | a unit outside 8-11, or not drive A's bus ID -32602 |
+| `session/drive_power` | `unit`, `on` | with `on`: `{device, powered, paused, pc}`; without: off then on, `{device, reinitialized: true, paused, pc}` | op `settings.set("Drive", "Enabled" / "Disabled")`, the row whose apply is `drive.set_power` (`base/menu.toml`, key "Drive"), so the menu and the `.cfg` agree; the base applies it at once. The disk stays in (`CbmDrive::set_power` keeps the image), as the daemon's bare press | the unit as above -32602; `on` neither true, false nor null -32602; the op's refusal (the `.cfg` not written) -32013; switched on, a drive without a type stays off: -32013 (the setting stays Enabled) |
+| `session/drive_reset` | `unit` | `{device, paused, pc}` | op `drive.reset("drive_a")`: one pulse (`CbmDrive::reset` sets the bus ID again and switches the drive as its setting says) | the unit as above -32602; `held` -32602 (the drive library cannot hold the line); the op's refusal -32013 |
 
 `ledOn`, `motorOn`, `track` are not given: the drive's status word holds its PC and two state bits only (`trxmon/hw_trx.c:254`, read by
-`verb_r_drive`, `trxmon/mon.c:2224-2242`).
+`verb_r_drive`, `trxmon/mon.c:2224-2242`). The daemon's `session/drives`, `session/drive_stop`, `session/drive_type` and `session/drive_unit` are
+not in this table and not served: `not_offered`'s row `session/drive` went with P6, so they are "method not found" (-32601); C64RE routes by
+ping's list and refuses them itself (`src/runtime/c64u/routing.ts`).
 
 ### 3.5 Machine
 
 | Method | Params | Result | Device | Refusals |
 |---|---|---|---|---|
-| `session/reset` | `mode` "soft" / "cold" (default "cold", as the daemon: `main.rs:7820-7841`) | `{mode, c64Cycles, pc}` | soft: op `machine.warm_reset` (MultiCore `coreapp/src/boot.cc:645-660`); cold: op `machine.cold_reset` (`boot.cc:508-536`), the op the base's `machine:reboot` named (U24 B7). Then every key and line this connection holds is let go (B1) | the op's refusal (a write-back first, no program yet: `boot.cc:514-519`) -32013 |
-| `session/power` | `op` "off" / "on" | `{op, powered: false}` | off: the answer is sent first, then op `machine.power_off` (`lib_trx64u.cc:227`) at the next poll pass; the board and its network go | "on" -32013 "the board cannot switch itself on"; another `op` -32602 |
+| `session/reset` | `mode` "soft" / "cold" (default "cold", as the daemon: `main.rs:7820-7841`) | `{mode, c64Cycles, paused, pc}` | soft: op `machine.warm_reset` (MultiCore `coreapp/src/boot.cc` `boot_warm_reset`); cold: op `machine.cold_reset` (`boot_cold_reset`), the op the base's `machine:reboot` named (U24 B7). trx64u's core has no warm reset hook (`base/lib_trx64u.cc` `core_hooks`), so the base's warm reset is its cold reset: both hold the C64 in reset, apply the reset-time settings and let it go; RAM stays (measured: a byte at $C000), unlike the daemon's cold reset, which cycles the power. Then every key and line this connection holds is let go (B1, P7) | another `mode` -32602 (the daemon takes any other text as cold); the op's refusal (a write-back first, no program yet: `boot.cc` `flush_first`, `need_program`) -32013 |
+| `session/power` | `op` "off" / "on" | `{op, powered: false, c64Cycles, paused, pc}` | off: the answer is sent first, then op `machine.power_off` (`base/u64cfg.cc` `op_power_off`: the medium flushed, the ESP32 told) from the monitor's poll 200 ms later (`devrpc.cc` `devrpc_poll`, its outcome logged); the board and its network go | "on" -32013 "the board cannot switch itself on"; another `op` -32602 |
 
 ### 3.6 The frame
 
@@ -277,7 +279,7 @@ comment follows each change.
   holder and drops it when it is dead before it accepts (a race C64RE measured under ue2emu).
 - **P5 — media and programs** (§3.3). The hash of `media/mount` reads in 4 KB pieces (40,036 + 236 + 24 + 4,096 = 44,392 at most; below P1b's
   44,904, which the larger listing sets).
-- **P6 — drives and machine** (§3.4, §3.5).
+- **P6 — drives and machine** (§3.4, §3.5). Nothing on the heap: the power off that is due is one static word.
 - **P7 — input** (§3.2), when an SDK with B1 is pinned (`sdk.pin`, `fetch_sdk.sh --release`, as U45 D7). Release at the holder's end and after a
   reset.
 - **P8 — docs.** This spec's status, the TODO row, `docs/board-tests-pending.md`, the manual's monitor chapter (the token, the new methods,
@@ -475,3 +477,31 @@ Found on the way (no code changed here):
   the loop of the program before; after the cartridge's `media/unmount` $801F, its loop): the base's hold and release have not run an instruction
   yet. P1-P4's checks, U45 and K11 pass. Not run: the board (P8), an EasyFlash CRT of 8 MiB, a d71/g71/d81 in the emulator (host test only), an
   extension that disagrees with the content in the emulator (`upload/end` names every upload by its content; host test).
+- **2026-12-20: P6 built** (drives and machine). `devrpc.cc`: `session/drive_status` (reads the states only), `session/drive_power` (the
+  setting "Drive" by `settings.set`; without `on` Disabled then Enabled), `session/drive_reset` (`drive.reset("drive_a")`), `session/reset`
+  (`machine.warm_reset` for "soft", `machine.cold_reset` for "cold" and by default), `session/power` ("off" answered, then `machine.power_off`
+  from `devrpc_poll` 200 ms later, called by `lib_monitor.cc`'s poll after `mon_serve`, its outcome logged). trxmon_rpc.c: the five rows in
+  `methods[]`; `not_offered`'s REST rows `session/reset`, `session/power` and `session/drive` cut. Heap unchanged (44,904): nothing new is held.
+  Differences from the draft (§3.4, §3.5 fixed): every result with `paused` and `pc` (§3's rule; `session/power` too, with `c64Cycles` as the
+  daemon); `session/reset` refuses a `mode` other than "soft" and "cold" (the daemon takes any as cold); on trx64u both modes are the same reset
+  (the core has no warm reset hook, so `boot_warm_reset` runs `boot_cold_reset`: the C64 held and let go, RAM kept), measured; `session/drive_power`
+  refuses a non-boolean `on`, and a drive that stays off when switched on (no type: no ROM) with -32013; `session/drive_reset` answers `{device}`
+  (no `powered`, `resetHeld`); `kinds` are the present type's; the power off waits 200 ms after its answer (the draft said "the next poll pass"),
+  so the answer can leave before the network goes. The daemon's `session/drives`, `drive_stop`, `drive_type`, `drive_unit` are not served
+  (§3.4). Checks: `tests/devrpc` 248 (P5's 198, then 50: the status with and without a disk, an image without a file, the three types' kinds, off
+  by the setting and by no type, bus ID 10; `drive_power` on, off, the bare press from on and from off, three refusals, no type refused both ways,
+  the op's refusal stopping the press at its first call; `drive_reset` and four refusals; `session/reset` four ways, four refusals, the op's
+  refusal; `session/power` four refusals, "off" answered with no call, the poll before 200 ms (across the clock's wrap) calls nothing, at 200 ms
+  `machine.power_off` once with its log line, a refused power off logged); negative controls, not committed, each failed: `powered` without the
+  type (3), the status without the unit check (3), a 1571's kinds as a 1541's (1), the format not lowercased (1), the bare press without the off
+  (3), a non-boolean `on` taken (2), a drive that stays off answered (2), `held` ignored (2), soft by `cold_reset` (1), any mode as cold (4), no
+  `c64Cycles` (4), "on" as -32602 (1), the power off at once (2), the power off run again (1), the power off in the method (3), the setting's
+  refusal as -32602 (1). `ci/lint.sh core:trx64u` green; `pack_cor.sh --emu` (bitstream fw-bit-c64u-2cb4558165227250, 4070f777): 433 lines,
+  none missing either way; `emu_ops.py`'s drive and machine check: `session/reset` soft and cold, each after `POKE49152,77` typed: READY. again,
+  $C000 still 4D, `c64Cycles` given; drive 8 a 1541 with kinds d64 g64, no disk, then a generated D64 mounted (`disk` its path, "d64");
+  `drive_power` off: powered false, the setting "Drive" Disabled, LOAD"$",8 typed gives DEVICE NOT PRESENT; on: Enabled, LOAD"$",8 and LIST
+  show the disk still in; the bare press: reinitialized; `drive_reset`: the drive powered with the disk, LOAD"$",8 loads; refusals (`mode`
+  "warm", unit 9, `on` 1, `held`, `op` "on" -32013, "cycle"); `session/power` "off" answered, then the log `monitor: session/power off: Power
+  off sent to the control module` (ue2emu's control module records it, the machine runs on, ping answers after). P1-P5's checks, U45 and K11
+  pass. Not run: the board (P8), a 1571 or 1581 drive type in the emulator (host test only), a real power off (ue2emu's `run` does not act on
+  it), the answer of `session/power` reaching the client before the board goes.

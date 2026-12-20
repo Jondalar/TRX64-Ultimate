@@ -1,7 +1,7 @@
 // The device's own methods of the TRX64 runtime contract (devrpc.h; docs/specs/U46-c64re-native-rpc.md D10): they read and drive the board through the
 // base's tables (g_mon_api) and call the registry's operations by name; the device registers no operation of its own. Built so far: ping's "device"
 // and "limits" (U46 P2), stream/start and stream/stop (P3), upload/begin, upload/chunk, upload/end and upload/abort (P4), media/mount, media/unmount,
-// runtime/run_prg and session/load_prg (P5).
+// runtime/run_prg and session/load_prg (P5), session/drive_status, session/drive_power, session/drive_reset, session/reset and session/power (P6).
 #include "libapi.h"
 #include "monlib.h"
 #include "devrpc.h"
@@ -564,6 +564,46 @@ bool prg_op(const char *op, const char *path, int start)
     return true;
 }
 
+// ---- drives and machine (U46 §3.4, §3.5) -------------------------------------------------------------------------------------------------------
+// Drive A runs when its setting "Drive" is "Enabled" (base/menu.toml, apply drive.set_power) and the drive has a type: CbmDrive::set_power (MultiCore
+// app/lib/cbm1541/d1541_drive.cc) keeps it off without one, and the state hw.drive_a names the type once a ROM made the drive a 1541, 1571 or 1581.
+bool drive_powered()
+{
+    const char *on = state("set.Drive");
+    return on && !strcmp(on, "Enabled") && state("hw.drive_a");
+}
+
+// The setting "Drive" by settings.set, so the menu and the .cfg say what the drive does: the base applies it at once (drive.set_power). Its refusal
+// sent as -32013.
+bool drive_setting(bool on)
+{
+    OpIn in[2] = { in_str("key", "Drive"), in_str("value", on ? "Enabled" : "Disabled") };
+    OpResult res;
+    if (op_call("settings.set", in, 2, &res) != OPE_OK) {
+        op_refused("settings.set", &res);
+        return false;
+    }
+    return true;
+}
+
+// The image types a drive type mounts as it is (CbmDrive::mount: .d71 and .g71 in a 1571, .d81 in a 1581). A mount of another type makes the drive
+// that type when its gateware and ROMs allow, which no state tells.
+void drive_kinds(jw_t *w, const char *type)
+{
+    static const char *const k1541[] = { "d64", "g64", 0 }, *const k1571[] = { "d64", "g64", "d71", "g71", 0 }, *const k1581[] = { "d81", 0 };
+    const char *const *k = !type ? 0 : !strcmp(type, "1541") ? k1541 : !strcmp(type, "1571") ? k1571 : !strcmp(type, "1581") ? k1581 : 0;
+    jw_key(w, "kinds");
+    jw_arr(w);
+    for (; k && *k; k++) {
+        jw_str(w, *k);
+    }
+    jw_end_arr(w);
+}
+
+// session/power "off": the plat ms of its answer (| 1), 0 when none is due. devrpc_poll calls machine.power_off POWER_OFF_MS after it.
+#define POWER_OFF_MS 200u
+uint32_t s_power_off_at;
+
 }   // namespace
 
 // The board's product name is the base's state diag.board (MultiCore coreapp/src/diag.cc, getProductString()); the core's name what the base was
@@ -1082,6 +1122,164 @@ extern "C" void devrpc_load_prg(const devrpc_req_t *r)
     jw_ku64(w, "bytesLoaded", bytes);
     jw_kbool(w, "reset", 1);
     where_end(w);
+}
+
+// session/drive_status: drive A as the base's states tell it (its type, its setting, the image in it); reads only. ledOn, motorOn and track are not
+// given: the drive's status word holds its PC and two state bits (trxmon/hw_trx.c hw_drv_stat).
+extern "C" void devrpc_drive_status(const devrpc_req_t *r)
+{
+    static const char *const M = "session/drive_status";
+    uint64_t unit;
+    if (!drive_unit(r, M, &unit)) {
+        return;
+    }
+    const char *type = state("hw.drive_a"), *image = state("drive.drive_a.image");
+    jw_t *w = rpc_result();
+    jw_obj(w);
+    jw_ku64(w, "device", unit);
+    jw_kbool(w, "powered", drive_powered());
+    kstr_or_null(w, "type", type);
+    jw_ku64(w, "busId", unit);
+    if (image) {
+        char fmt[8];
+        const char *e = path_ext(image);
+        int n = 0;
+        for (; e[n] && n < (int)sizeof(fmt) - 1; n++) {
+            fmt[n] = (char)(e[n] >= 'A' && e[n] <= 'Z' ? e[n] + 32 : e[n]);
+        }
+        fmt[n] = 0;
+        jw_key(w, "disk");
+        jw_obj(w);
+        kstr_or_null(w, "path", state("drive.drive_a.path"));
+        jw_kstr(w, "format", fmt);
+        jw_end_obj(w);
+    } else {
+        jw_knull(w, "disk");
+    }
+    drive_kinds(w, type);
+    where_end(w);
+}
+
+// session/drive_power: with `on` the setting "Drive" to Enabled or Disabled; without it the drive's power switch pressed off and on (the disk stays
+// in it: CbmDrive::set_power keeps the image). A drive that stays off when switched on has no type (no ROM): refused, the setting stays Enabled.
+extern "C" void devrpc_drive_power(const devrpc_req_t *r)
+{
+    static const char *const M = "session/drive_power";
+    uint64_t unit;
+    if (!drive_unit(r, M, &unit)) {
+        return;
+    }
+    int i = param(r, "on");
+    bool bare = i < 0 || json_is(r->t, i, JT_NULL), on = !bare && json_is(r->t, i, JT_TRUE);
+    if (!bare && !on && !json_is(r->t, i, JT_FALSE)) {
+        refuse(-32602, M, "on must be true or false (none: the power switch pressed off and on)");
+        return;
+    }
+    if ((bare && !drive_setting(false)) || !drive_setting(bare || on)) {
+        return;
+    }
+    if ((bare || on) && !drive_powered()) {
+        refuse(RPC_REFUSED, M, "the setting Drive is Enabled but the drive stays off: it has no type yet (no drive ROM; the state hw.drive_a names none)");
+        return;
+    }
+    jw_t *w = rpc_result();
+    jw_obj(w);
+    jw_ku64(w, "device", unit);
+    if (bare) {
+        jw_kbool(w, "reinitialized", 1);
+    } else {
+        jw_kbool(w, "powered", drive_powered());
+    }
+    where_end(w);
+}
+
+// session/drive_reset: one pulse of the drive's reset (drive.reset("drive_a"): CbmDrive::reset sets its bus ID again and switches it as its setting
+// says). The line cannot be held: the drive library has no call for it.
+extern "C" void devrpc_drive_reset(const devrpc_req_t *r)
+{
+    static const char *const M = "session/drive_reset";
+    uint64_t unit;
+    if (!drive_unit(r, M, &unit)) {
+        return;
+    }
+    if (present(r, "held")) {
+        refuse(-32602, M, "held is not taken: the device pulses the drive's reset, it cannot hold the line");
+        return;
+    }
+    OpIn in = in_str("slot", DRIVE_SLOT);
+    OpResult res;
+    if (op_call("drive.reset", &in, 1, &res) != OPE_OK) {
+        op_refused("drive.reset", &res);
+        return;
+    }
+    jw_t *w = rpc_result();
+    jw_obj(w);
+    jw_ku64(w, "device", unit);
+    where_end(w);
+}
+
+// session/reset: "soft" machine.warm_reset (the reset line: RAM and media stay), "cold" (the default, as the daemon) machine.cold_reset, the op the
+// base's machine:reboot names. The keys and joystick lines this connection holds are let go here once input is built (P7).
+extern "C" void devrpc_reset(const devrpc_req_t *r)
+{
+    static const char *const M = "session/reset";
+    char mode[8];
+    int n = str_param(r, "mode", mode, sizeof(mode));
+    bool soft = n > 0 && !strcmp(mode, "soft");
+    if (present(r, "mode") && !soft && (n <= 0 || strcmp(mode, "cold"))) {
+        refuse(-32602, M, "mode must be \"soft\" or \"cold\" (none: cold)");
+        return;
+    }
+    const char *op = soft ? "machine.warm_reset" : "machine.cold_reset";
+    OpResult res;
+    if (op_call(op, 0, 0, &res) != OPE_OK) {
+        op_refused(op, &res);
+        return;
+    }
+    jw_t *w = rpc_result();
+    jw_obj(w);
+    jw_kstr(w, "mode", soft ? "soft" : "cold");
+    where_end(w, true);
+}
+
+// session/power: "off" is answered first; devrpc_poll calls machine.power_off POWER_OFF_MS later, so the answer is on its way before the board and its
+// network go. The board cannot switch itself on.
+extern "C" void devrpc_power(const devrpc_req_t *r)
+{
+    static const char *const M = "session/power";
+    char op[8];
+    int n = str_param(r, "op", op, sizeof(op));
+    if (n > 0 && !strcmp(op, "on")) {
+        refuse(RPC_REFUSED, M, "the board cannot switch itself on");
+        return;
+    }
+    if (n <= 0 || strcmp(op, "off")) {
+        refuse(-32602, M, "op must be \"off\" (\"on\": the board cannot switch itself on)");
+        return;
+    }
+    s_power_off_at = g_mon_api->sys->ms() | 1;
+    jw_t *w = rpc_result();
+    jw_obj(w);
+    jw_kstr(w, "op", "off");
+    jw_kbool(w, "powered", 0);
+    where_end(w, true);
+}
+
+// Each pass of the monitor's poll (monitor.cc mon_serve): a power off that session/power answered, once POWER_OFF_MS have passed; its outcome logged.
+extern "C" void devrpc_poll(void)
+{
+    if (!s_power_off_at || g_mon_api->sys->ms() - s_power_off_at < POWER_OFF_MS) {
+        return;
+    }
+    s_power_off_at = 0;
+    OpResult res;
+    int rc = op_call("machine.power_off", 0, 0, &res);
+    char t[OP_MSG_MAX + 64];
+    sbuf_t b;
+    sb_init(&b, t, sizeof(t));
+    sb_put(&b, rc == OPE_OK ? "session/power off: " : "session/power off refused: ");
+    sb_put(&b, res.msg[0] ? res.msg : "machine.power_off gave no message");
+    monlib_log(sb_str(&b));
 }
 
 // The holder's end (D9): the streams it started and did not stop are stopped, an upload it did not end is removed. The keys and joystick lines (P7)

@@ -1,5 +1,5 @@
 #!/bin/sh
-# U46 P2-P5: the host test of devrpc.cc (test_devrpc.cc) against the pinned SDK's headers (fetch_sdk.sh first; ci/lint.sh core:trx64u runs it after the
+# U46 P2-P6: the host test of devrpc.cc (test_devrpc.cc) against the pinned SDK's headers (fetch_sdk.sh first; ci/lint.sh core:trx64u runs it after the
 # reverse lint fetched the SDK). The objects and the corever.h pack_cor.sh would write go to a temporary directory.
 #   tests/devrpc/run.sh [<sdk dir>]      default: software/trx64u/.sdk/trx64-sdk-<sdk.pin's sdk_version>
 set -eu

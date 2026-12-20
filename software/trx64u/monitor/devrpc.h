@@ -53,6 +53,20 @@ void devrpc_media_unmount(const devrpc_req_t *r);
 void devrpc_run_prg(const devrpc_req_t *r);
 void devrpc_load_prg(const devrpc_req_t *r);
 
+// U46 §3.4, §3.5: drive A and the machine; the results end with "paused" and "pc" as above. session/drive_status {unit}: reads only; {device,
+// powered, type, busId, disk {path, format} | null, kinds}. session/drive_power {unit, on}: the setting "Drive" by settings.set; {device, powered},
+// without `on` off and on, {device, reinitialized: true}. session/drive_reset {unit}: drive.reset("drive_a"); {device}. session/reset {mode "soft" |
+// "cold"}: machine.warm_reset or machine.cold_reset; {mode, c64Cycles}. session/power {op "off"}: answered {op, powered: false, c64Cycles}, then
+// machine.power_off from devrpc_poll.
+void devrpc_drive_status(const devrpc_req_t *r);
+void devrpc_drive_power(const devrpc_req_t *r);
+void devrpc_drive_reset(const devrpc_req_t *r);
+void devrpc_reset(const devrpc_req_t *r);
+void devrpc_power(const devrpc_req_t *r);
+
+// Each pass of the monitor's poll (monitor.cc mon_serve), holder or not: the power off session/power answered
+void devrpc_poll(void);
+
 // The holder's end (U46 D9; monsrv.cc drop_client, every time the one connection goes): what the holder started on the device is let go here
 void devrpc_holder_gone(void);
 
