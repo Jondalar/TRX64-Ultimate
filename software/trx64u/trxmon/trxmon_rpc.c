@@ -580,7 +580,7 @@ int rpc_stops_armed(void)
 static int hold_pending(int kind, uint32_t ms)
 {
     if (P.kind != P_NONE) {
-        send_error(-32001, "another run is still waiting for its stop; debug/pause ends it", 0);
+        send_error(RPC_NOT_NOW, "another run is still waiting for its stop; debug/pause ends it", 0);
         return 0;
     }
     P.kind = kind;
@@ -781,7 +781,7 @@ static void m_debug_run(int is_continue)
     uint64_t cycles;
     if (!is_continue && param_u64("cycles", &cycles) && cycles) {
         if (!mach_own()) {
-            send_error(-32001, "the debug block is not available", 0);
+            send_error(RPC_NOT_NOW, "the debug block is not available", 0);
             return;
         }
         hw_cyc_cmp((uint32_t)(hw_cycles() + cycles - 1));
@@ -831,7 +831,7 @@ static void m_debug_step(void)
     take_source();
     rpc_poll();
     if (P.kind != P_NONE) {
-        send_error(-32001, "a run is waiting for its stop; debug/pause first", 0);
+        send_error(RPC_NOT_NOW, "a run is waiting for its stop; debug/pause first", 0);
         return;
     }
     if (mach_step(1, 0) < 0) {
@@ -854,7 +854,7 @@ static void m_session_run(void)
     take_source();
     rpc_poll();
     if (M.running) {
-        send_error(-32001, "session is running under the autonomous loop; use debug/pause before manual session/run", 0);
+        send_error(RPC_NOT_NOW, "session is running under the autonomous loop; use debug/pause before manual session/run", 0);
         return;
     }
     uint64_t cycles = 19705;
@@ -863,7 +863,7 @@ static void m_session_run(void)
         cycles = 1;
     }
     if (!mach_own()) {
-        send_error(-32001, "the debug block is not available", 0);
+        send_error(RPC_NOT_NOW, "the debug block is not available", 0);
         return;
     }
     if (!hold_pending(P_RUN, 2000u + (uint32_t)(cycles / 500u))) {
@@ -1098,11 +1098,11 @@ static void m_keep_alive(void)
 static int ring_or_error(void)
 {
     if (!ring_present()) {
-        send_error(-32001, "no frame ring (the bitstream has no T20 engine, or the firmware no ring table)", 0);
+        send_error(RPC_NOT_NOW, "no frame ring (the bitstream has no T20 engine, or the firmware no ring table)", 0);
         return 0;
     }
     if (ring_off_reason()) { /* A08 */
-        send_error(-32001, ring_off_reason(), 0);
+        send_error(RPC_NOT_NOW, ring_off_reason(), 0);
         return 0;
     }
     return 1;
@@ -1194,7 +1194,7 @@ static int cp_param(const char *method)
     }
     int i = ring_find_id(id);
     if (i < 0) {
-        send_error(-32001, method, ": unknown id (the frame has left the ring)");
+        send_error(RPC_NOT_NOW, method, ": unknown id (the frame has left the ring)");
     }
     return i;
 }
@@ -1209,7 +1209,7 @@ static void m_cp_capture(void)
     int i = ring_cursor();
     ring_entry_t e;
     if ((i < 0) || (ring_entry(i, &e) < 0)) {
-        send_error(-32001, "checkpoint/capture: no anchors yet (the ring fills while the machine runs)", 0);
+        send_error(RPC_NOT_NOW, "checkpoint/capture: no anchors yet (the ring fills while the machine runs)", 0);
         return;
     }
     begin_result();
@@ -1241,7 +1241,7 @@ static void m_cp_restore(void)
     ring_entry(i, &e);
     const char *er = ring_land(i);
     if (er) {
-        send_error(-32001, "checkpoint/restore: ", er);
+        send_error(RPC_NOT_NOW, "checkpoint/restore: ", er);
         return;
     }
     if (m_streq(then, "run") || (m_streq(then, "keep") && was)) {
@@ -1266,7 +1266,7 @@ static void m_cp_pin(void)
     if (cp_param("checkpoint/pin") < 0) {
         return;
     }
-    send_error(-32001, "checkpoint/pin: the C64 Ultimate's ring cannot hold a frame against eviction yet (T20 "
+    send_error(RPC_NOT_NOW, "checkpoint/pin: the C64 Ultimate's ring cannot hold a frame against eviction yet (T20 "
                        "keyframe slots); mark/set names it", 0);
 }
 
@@ -1308,7 +1308,7 @@ static void m_mark_set(void)
     ring_entry_t e;
     const char *er = ring_mark_set(name, &e);
     if (er) {
-        send_error(-32001, "mark/set: ", er);
+        send_error(RPC_NOT_NOW, "mark/set: ", er);
         return;
     }
     begin_result();
@@ -1365,7 +1365,7 @@ static void m_mark_drop(void)
     }
     uint64_t was;
     if (ring_mark_drop(name, &was)) {
-        send_error(-32001, "mark/drop: no mark named ", name);
+        send_error(RPC_NOT_NOW, "mark/drop: no mark named ", name);
         return;
     }
     begin_result();
@@ -1395,7 +1395,7 @@ static void m_goto_target(const char *method, const char *t)
     rpc_poll();
     const char *er = ring_goto(t);
     if (er) {
-        send_error(-32001, method, er);
+        send_error(RPC_NOT_NOW, method, er);
         return;
     }
     transport_reply(0);
@@ -1443,7 +1443,7 @@ static void m_tr_frame(void)
     int end;
     const char *er = ring_frame_move(neg ? -(int)v : (int)v, &end);
     if (er) {
-        send_error(-32001, er, 0);
+        send_error(RPC_NOT_NOW, er, 0);
         return;
     }
     transport_reply(end);
@@ -1488,7 +1488,7 @@ static void m_tr_play(void)
     char dir[8] = "fwd";
     json_str(Q, s_tok, param("direction"), dir, sizeof(dir));
     if (m_streq(dir, "back")) {
-        send_error(-32001, "transport/play back: not available on this host (no paced replay; transport/frame steps "
+        send_error(RPC_NOT_NOW, "transport/play back: not available on this host (no paced replay; transport/frame steps "
                            "back)", 0);
         return;
     }
@@ -1519,7 +1519,7 @@ static void m_reverse_step(void)
     ring_rstep_t r;
     const char *er = ring_rstep((int)(n ? n : 1), &r);
     if (er) {
-        send_error(-32001, er, 0);
+        send_error(RPC_NOT_NOW, er, 0);
         return;
     }
     begin_result();
@@ -1568,7 +1568,7 @@ static void m_rb_dump(void)
     int entries = 0;
     const char *er = hw_ring_save(path, (int)secs, (int)stride, &bytes, &entries);
     if (er) {
-        send_error(-32001, "ringbuffer/dump: ", er);
+        send_error(RPC_NOT_NOW, "ringbuffer/dump: ", er);
         return;
     }
     begin_result();
@@ -1598,7 +1598,7 @@ static void m_rb_save(void)
     uint32_t bytes = 0;
     const char *er = hw_ring_save_native(path, &bytes);
     if (er) {
-        send_error(-32001, "ringbuffer/save: ", er);
+        send_error(RPC_NOT_NOW, "ringbuffer/save: ", er);
         return;
     }
     begin_result();
@@ -1633,7 +1633,7 @@ static void m_load(const char *method)
     }
     mon_pending_t mp;
     if (mon_exec(sb_str(&c), &t, &mp) != MON_OK) {
-        send_error(-32001, sb_str(&t), 0);
+        send_error(RPC_NOT_NOW, sb_str(&t), 0);
         return;
     }
     begin_result();
@@ -1666,7 +1666,7 @@ static void m_snap_dump(void)
     sb_put(&c, path);
     mon_pending_t mp;
     if (mon_exec(sb_str(&c), &t, &mp) != MON_OK) {
-        send_error(-32001, sb_str(&t), 0);
+        send_error(RPC_NOT_NOW, sb_str(&t), 0);
         return;
     }
     begin_result();
@@ -1696,7 +1696,7 @@ static char s_tr[12288];
 static void trace_reply(const char *method, const char *er, sbuf_t *b)
 {
     if (er) {
-        send_error(-32001, method, er);
+        send_error(RPC_NOT_NOW, method, er);
         return;
     }
     begin_result();

@@ -1,7 +1,8 @@
 # U46 — C64RE drives trx64u over the runtime RPC natively: no REST, no bridge
 
-**Status:** DRAFT 2026-12-20, agreed with C64RE (its review the same day), Alex's three answers in (D11-D13); not built. Input (§3.2) needs
-a call of the base that the SDK does not have (§6, B1); nothing is asked of MultiCore before Alex's go.
+**Status:** 2026-12-20, agreed with C64RE (its review the same day), Alex's three answers in (D11-D13). Building on branch `u46-c64re-rpc`:
+P1 built (§9); P2-P8 open. Input (§3.2) needs a call of the base that the SDK does not have (§6, B1); nothing is asked of MultiCore before
+Alex's go.
 **Repo:** TRX64-Ultimate: `software/trx64u/monitor/` (monsrv.cc/.h, lib_monitor.cc, a new devrpc.cc), `software/trx64u/trxmon/` (rpc.h,
 trxmon_rpc.c), `software/trx64u/app/toml_b.toml` (the monitor's heap), `software/trx64u/pack_cor.sh` (the core version), `tests/monsrv`, a new
 `tests/devrpc`, `tools/emu_ops.py`. C64ReverseEngineeringMCP changes its own side (§4, "C64RE"); not written from here.
@@ -88,11 +89,11 @@ task of the monitor's poll (`op_serve`, `lib_monitor.cc:434-442`), directly, not
 | Step | What the device does | Code |
 |---|---|---|
 | TCP accept | The first connection is the candidate holder (`monsrv.cc:478-486`); later ones go to the busy refusal | `monsrv.cc:472-491` |
-| Upgrade `GET /?av=0&t=<token>&client=<name>` | `client=`: at most 31 characters, anything outside `A-Za-z0-9._-` becomes `_`; `t=`: checked once (`upgrade_token`) | `monsrv.cc:267-289` |
-| The base gates, no `t=` | upgrade accepted, error id null -32010 "token missing: connect with t=<token> (the UI service's token)", close 1008; the board is not held | new |
-| The base gates, `t=` refused | upgrade accepted, error id null -32011 "token refused: t= is not the UI service's token", close 1008; the board is not held | new |
+| Upgrade `GET /?av=0&t=<token>&client=<name>` | `client=`: URL-decoded (`%XX`; `+` a space; a `%` without two hex digits stays as it is), at most 31 characters kept, anything outside `A-Za-z0-9._-` becomes `_` (`upgrade_client`); `t=`: checked once (`upgrade_token`); an empty `t=` is none | `monsrv.cc` `http_head` |
+| The base gates, no `t=` | upgrade accepted, error id null -32010 "token missing: connect with t=<token> (the UI service's token)", close 1008 with the message as its reason; the connection is dropped in the same poll pass, the board is not held (`token_refuse`) | P1 |
+| The base gates, `t=` refused | the same with -32011 "token refused: t= is not the UI service's token" (a value longer than a token is refused without asking the base); a base without `SvcNet::token_ok` cannot check it: -32011 "token refused: this base cannot check t= (no SvcNet::token_ok)" | P1 |
 | Otherwise | the holder; C64RE sends `ping` first | |
-| Second connection | upgrade accepted, error id null -32001 "port 4312 is held by `<client>` (`<address>`) (trxmon serves one RPC connection at a time)", data `{"port":4312}`, close 1013, same reason; a plain HTTP client gets 503 | `monsrv.cc:377-436` |
+| Second connection | upgrade accepted, error id null -32001 "port 4312 is held by `<client>` (`<address>`) (trxmon serves one RPC connection at a time)", without `client=` "held by `<address>`" (the address as the base's `SvcNet::peer` gives it: `<ip>:<port>`, in the emulator the guest network's gateway and the client's port), data `{"port":4312}`, close 1013, same reason (31 characters of name and the longest address make 123, all of a close reason); a plain HTTP client gets 503. A holder still in its handshake has no name yet: its address | `monsrv.cc` `refuse_text`, `refuse_answer` |
 | Keep-alive | as today: a ping after 20 s of silence, dropped after 50 s | `monsrv.cc:571-584` |
 
 C64RE already reports an id-null error and a close 1013 verbatim and does not read the code (`rpc-link.ts:82-85`, `:99`).
@@ -296,7 +297,11 @@ Found on the way (no code changed here):
 
 - U24 §1 counts on the Temp volume for trx64u's uploads; under the MultiCore host it is not mounted (§1). U24's REST uploads answer 507 there.
 - The comment `monsrv.h:23-25` calls the gate list "the methods ... that change the machine's state"; `debug/run`, `debug/step`,
-  `session/run`, `debug/break_add` and `trxmon/quit` change it too and are not in the list. P2 fixes the comment.
+  `session/run`, `debug/break_add` and `trxmon/quit` change it too and are not in the list. Fixed in P1 (the comment names them, and
+  `debug/continue`, `debug/pause`, `debug/break_del`, `transport/play`, `transport/pause`, `transport/toggle` as well).
+- `transport/frame` lands a frame of the ring (`trxmon_ring.c` `ring_frame_move` calls `ring_land`, the restore `transport/goto` makes) and is
+  not in the gate list, though the old comment said every restore and goto of the method list was (found in P1; no code changed, the
+  comment says it). Since P1 a connection without the token exists under the gate only when the gate came on after its upgrade.
 - TRX64 (not ours): `main.rs:8312` says "same 384×272 crop", the code gives NTSC 384 x 247; `keyboard.rs:228-233` says `type_text` returns
   a count, it returns nothing.
 
@@ -320,3 +325,17 @@ Found on the way (no code changed here):
   `media/ingress` and `media/open` for `upload/*`. Its recommendation, the frame from the stream, Alex took (D11): `session/frame_indices`,
   B2 and P8's 58 KB of heap are gone. Alex: the token gate follows the base (D12); uploads in the core's folder on its own medium, not a
   hard-coded `/SD` (D13).
+- **2026-12-20: P1 built** (the handshake and the codes). `monsrv.cc`: `client=` parsed into the holder (`Client` 40,036 bytes, asserted;
+  heap_peak 50,276); the busy reason names it and the address; under the gate an upgrade without `t=` gets -32010, a refused one -32011,
+  both id null and close 1008 with the message as the reason, and the connection is dropped in the same poll pass (not held); the gate's
+  refusal -32012, its no-memory answer -32014. `rpc.h`: the codes of §3.8 (`RPC_BUSY_CODE_STR` gone, unused); `ws.h`: `WS_TOKEN_CLOSE`
+  1008; `trxmon_rpc.c`: the 22 uses of -32001 are `RPC_NOT_NOW` (-32015). The comment `monsrv.h:23-25` fixed (§7). Checks:
+  `tests/monsrv` 111 checks (each refusal with its code and close, the next client in after a token refusal, the busy reason with and without
+  `client=`, the decoding, -32012 and -32014 on a connection made before the gate) and `run.sh`'s source check (-32001 only as
+  `RPC_BUSY_CODE`, sent only by the busy refusal); negative controls, not committed, each failed: no handshake refusal (52 checks),
+  a token refusal that holds the board (49), the busy reason without the name (6), no decoding (3), a wrong token answered as missing (3),
+  -32012 and -32014 as another number (1 each), and -32001 written back in `monsrv.cc` or `trxmon_rpc.c` (the source check). `ci/lint.sh
+  core:trx64u` green; `pack_cor.sh --emu` (bitstream fw-bit-c64u-2cb4558165227250, 4070f777): 433 lines, none missing either way;
+  `emu_ops.py` pings with the token of `POST /v1/ui/grant` and `client=emu`, then no `t=` -32010, a wrong `t=` -32011 (both close 1008),
+  with `t=&client=emu` the ping answers and a second connection gets -32001 "port 4312 is held by emu (<ip>:<port>) ...", close 1013;
+  the U45 and K11 checks pass as before.

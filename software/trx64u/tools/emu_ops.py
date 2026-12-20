@@ -32,8 +32,10 @@ The run, in a work directory made for it (--work: a new or empty directory, else
    runtime server) are on free ports of 127.0.0.1.
  - It waits for READY. from the C64 the application started (wait_ready: ue2emu's C64 shows READY. before the core's start) and
    prints the screen with the times of the steps; exports the list (when the service asks for a token, as it does when the core
-   folder exists, POST /v1/ui/grant gets one); sends a JSON-RPC ping over WebSocket to TCP 4312 and prints the answer; runs the
-   ROM row checks (U45 step 2, u45_checks: the six file rows set by path through REST, a wrong file refused, "" back to the built-in
+   folder exists, POST /v1/ui/grant gets one); sends a JSON-RPC ping over WebSocket to TCP 4312 with that token (t=) and client=emu and
+   prints the answer; checks the handshake (U46 P1, u46_handshake: under the gate an upgrade without t= is refused with -32010 and one
+   with a wrong t= with -32011, both close 1008 and hold nothing; with t= and client=emu the ping answers, and a second connection
+   meanwhile is refused with -32001 naming "emu", close 1013); runs the ROM row checks (U45 step 2, u45_checks: the six file rows set by path through REST, a wrong file refused, "" back to the built-in
    ROM, a bare name read in the core's own roms folder, F3 is the row's operation) and the JiffyDOS checks (U42, k11_checks: test ROMs
    made from the emulator's own on the stick's k11/ and in the roms folder, the ROM set across menu Resets, the C64 reading the KERNAL
    and the drive's ROM back); a failure is exit 2; ends ue2emu (control `quit`, then its process group) and prints the lines of its log
@@ -42,7 +44,7 @@ The run, in a work directory made for it (--work: a new or empty directory, else
  - It writes the list to --out (else stdout). --check compares the list with the golden as sets of lines (blank and # lines of the
    golden left out, as descrec.py's load_ops does).
 Everything but the list goes to stderr. Exit 0: done (and the list equals the golden); 1: the list differs from the golden; 2: no
-list, no ping answer, a ROM row or a JiffyDOS check failed (the reason, and the end of ue2emu's log).
+list, no ping answer, a handshake, ROM row or JiffyDOS check failed (the reason, and the end of ue2emu's log).
 Defaults: --ue2emu $UE2EMU, else ~/Development/u64-emulator/target/release/ue2emu; --roms $UE2EMU_ROMS, else
 ~/Development/u64-emulator/firmware/1541ultimate/roms; --timeout 300, the seconds from ue2emu's start to the ping's answer (ue2emu
 gets --max-seconds of that plus 60, so it ends by itself when this script cannot end it).
@@ -524,8 +526,16 @@ def ws_read(f, n):
     return b
 
 
+class WsClosed(EOFError):
+    """The server's close frame: its code and reason."""
+
+    def __init__(self, code, reason):
+        EOFError.__init__(self, "the server closed the socket (%s%s)" % (code if code is not None else "no code", ": " + reason if reason else ""))
+        self.code, self.reason = code, reason
+
+
 def ws_message(f, sock):
-    """The next text or binary message; a ping is answered, a close ends it."""
+    """The next text or binary message; a ping is answered, a close ends it (WsClosed)."""
     parts = []
     while True:
         b0, b1 = ws_read(f, 2)
@@ -542,21 +552,21 @@ def ws_message(f, sock):
         if op == 9:
             ws_send(sock, 10, data)
         elif op == 8:
-            raise EOFError("the server closed the socket (%s)" % (struct.unpack(">H", data[:2])[0] if len(data) >= 2 else "no code"))
+            raise WsClosed(struct.unpack(">H", data[:2])[0] if len(data) >= 2 else None, data[2:].decode("utf-8", "replace"))
         elif op != 10:
             parts.append(data)
             if b0 & 0x80:
                 return b"".join(parts)
 
 
-def rpc_once(port, method):
-    """One JSON-RPC 2.0 call over the WebSocket of TCP 4312; the answer to it, as text."""
+def ws_open(port, target):
+    """A WebSocket to TCP 4312 upgraded with the request target `target` (its query: av=, t=, client=): the socket and its reader."""
     sock = socket.create_connection(("127.0.0.1", port), timeout=20)
     try:
         f = sock.makefile("rb")
         key = base64.b64encode(os.urandom(16)).decode()
-        sock.sendall(("GET /?av=0 HTTP/1.1\r\nHost: 127.0.0.1:%d\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: %s\r\n"
-                      "Sec-WebSocket-Version: 13\r\n\r\n" % (port, key)).encode())
+        sock.sendall(("GET %s HTTP/1.1\r\nHost: 127.0.0.1:%d\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: %s\r\n"
+                      "Sec-WebSocket-Version: 13\r\n\r\n" % (target, port, key)).encode())
         head = []
         while True:
             line = f.readline()
@@ -569,14 +579,50 @@ def rpc_once(port, method):
         accept = [h.split(":", 1)[1].strip() for h in head[1:] if h.lower().startswith("sec-websocket-accept:")]
         if not head or " 101 " not in head[0] + " " or accept != [want]:
             raise EOFError("no WebSocket upgrade: %s" % " / ".join(head))
-        ws_send(sock, 1, json.dumps({"jsonrpc": "2.0", "id": 1, "method": method}).encode())
+        return sock, f
+    except BaseException:
+        sock.close()
+        raise
+
+
+def ws_call(sock, f, method, rid=1):
+    """One JSON-RPC 2.0 call on an open WebSocket; the answer to it, as text (messages that answer something else are passed over)."""
+    ws_send(sock, 1, json.dumps({"jsonrpc": "2.0", "id": rid, "method": method}).encode())
+    while True:
+        text = ws_message(f, sock).decode("utf-8", "replace")
+        try:
+            if json.loads(text).get("id") == rid:
+                return text
+        except ValueError:
+            continue
+
+
+def ws_refused(port, target):
+    """The refusal a connection upgraded with `target` gets before it says anything: the first id-null error (as JSON, None when there was none)
+    and the close frame's code and reason."""
+    sock, f = ws_open(port, target)
+    try:
+        err = None
         while True:
-            text = ws_message(f, sock).decode("utf-8", "replace")
             try:
-                if json.loads(text).get("id") == 1:
-                    break
+                text = ws_message(f, sock).decode("utf-8", "replace")
+            except WsClosed as c:
+                return err, c.code, c.reason
+            try:
+                j = json.loads(text)
             except ValueError:
                 continue
+            if "error" in j and j.get("id") is None and err is None:
+                err = j
+    finally:
+        sock.close()
+
+
+def rpc_once(port, method, target="/?av=0"):
+    """One JSON-RPC 2.0 call over the WebSocket of TCP 4312, upgraded with `target`; the answer to it, as text."""
+    sock, f = ws_open(port, target)
+    try:
+        text = ws_call(sock, f, method)
         try:
             ws_send(sock, 8, struct.pack(">H", 1000))
         except OSError:
@@ -586,13 +632,18 @@ def rpc_once(port, method):
         sock.close()
 
 
-def ping(port, deadline):
-    """The answer to ping. No server yet, no upgrade, or the server's busy refusal (an id-null error, then close 1013) are tried
-    again until the deadline; an error answer to the ping itself is not."""
+def holder_target(token, client="emu"):
+    """The request target of a client that drives the board (U46 D2): av=0, the UI service's token, its name."""
+    return "/?av=0&t=%s&client=%s" % (urllib.parse.quote(token, safe=""), urllib.parse.quote(client, safe=""))
+
+
+def ping(port, deadline, target):
+    """The answer to ping on a connection upgraded with `target`. No server yet, no upgrade, or a refusal (an id-null error, then a close)
+    are tried again until the deadline; an error answer to the ping itself is not."""
     last = None
     while True:
         try:
-            text = rpc_once(port, "ping")
+            text = rpc_once(port, "ping", target)
             if "result" not in json.loads(text):
                 raise Failed("TCP 4312 (127.0.0.1:%d) answered ping with: %s" % (port, text))
             return text
@@ -601,6 +652,57 @@ def ping(port, deadline):
         if time.time() > deadline:
             raise Failed("TCP 4312 (127.0.0.1:%d) gave no ping result; last: %s" % (port, last))
         time.sleep(1)
+
+
+# ---- U46 P1: the handshake (docs/specs/U46-c64re-native-rpc.md §3.1, D7) -------------------------------------------------------------------
+def u46_handshake(port, token, deadline):
+    """Under the base's gate (the REST service asked for a token): no t= refused with -32010 and a wrong t= with -32011, both id null and close
+    1008 with the message as the reason, and neither holds the board (the holder gets in right after); with t= and client=emu the ping answers;
+    a second connection meanwhile is refused with -32001, data {port: 4312}, close 1013, its reason naming "emu". A busy refusal while the
+    connection before is still being dropped is tried again (at most 10 s)."""
+    def refusal(what, target, code, close):
+        t_end = min(deadline, time.time() + 10)
+        while True:
+            err, ccode, reason = ws_refused(port, target)
+            if code != -32001 and err and err["error"].get("code") == -32001 and time.time() < t_end:
+                time.sleep(0.2)                                    # the connection before is still the holder
+                continue
+            break
+        e = (err or {}).get("error", {})
+        ok = e.get("code") == code and ccode == close and bool(reason) and e.get("message") == reason
+        say("u46: %s: %s, close %s -> %s" % (what, json.dumps(err), ccode, "ok" if ok else "WRONG"))
+        if not ok:
+            raise Failed("u46: %s: want error %d with id null and close %d with the message as its reason; got %s, close %s %r"
+                         % (what, code, close, json.dumps(err), ccode, reason))
+        return e
+
+    refusal("no t=", "/?av=0&client=emu", -32010, 1008)
+    wrong = "0" * 32 if token != "0" * 32 else "1" * 32
+    refusal("a wrong t=", "/?av=0&t=%s&client=emu" % wrong, -32011, 1008)
+    t_end = min(deadline, time.time() + 10)
+    while True:
+        sock, f = ws_open(port, holder_target(token))
+        try:
+            text = ws_call(sock, f, "ping")
+            break
+        except WsClosed as c:                                      # the connection before is still being dropped
+            sock.close()
+            if time.time() > t_end:
+                raise Failed("u46: t= and client=emu: refused (%s %r)" % (c.code, c.reason))
+            time.sleep(0.2)
+    try:
+        if "result" not in json.loads(text):
+            raise Failed("u46: t= and client=emu: ping answered %s" % text)
+        say("u46: t= and client=emu: ping answers; the board is held")
+        e = refusal("a second connection while emu holds", "/?av=0", -32001, 1013)
+        if "held by emu (" not in e.get("message", "") or e.get("data") != {"port": 4312}:
+            raise Failed("u46: the busy refusal does not name emu or lacks data {port: 4312}: %s" % json.dumps(e))
+    finally:
+        try:
+            ws_send(sock, 8, struct.pack(">H", 1000))
+        except OSError:
+            pass
+        sock.close()
 
 
 # ---- U42: JiffyDOS, the ROM set (docs/specs/U42-jiffydos.md S1-S4; Kawari's K11 test, the names kept) ----------------------------------------------
@@ -948,8 +1050,12 @@ def run(args, work, state):
     wait_ready(ctl, proc, Log(log), name, t0, deadline)
     rest = Rest(rest_port, deadline)
     state["lines"], state["ops"], state["states"] = export(rest)
-    answer = ping(mon_port, deadline)
-    say("ping (TCP 4312 at 127.0.0.1:%d), %.1f s after ue2emu's start: %s" % (mon_port, time.time() - t0, answer))
+    if not rest.token:
+        raise Failed("the REST service asked for no token: the base does not gate, which the U46 handshake checks need")
+    answer = ping(mon_port, deadline, holder_target(rest.token))
+    say("ping (TCP 4312 at 127.0.0.1:%d, t= and client=emu), %.1f s after ue2emu's start: %s" % (mon_port, time.time() - t0, answer))
+    u46_handshake(mon_port, rest.token, deadline)
+    say("u46: handshake checks done, %.1f s after ue2emu's start" % (time.time() - t0))
     u45_checks(rest, ctl, (stock_k, stock_d, stock_b, stock_c))
     say("u45: ROM row checks done, %.1f s after ue2emu's start" % (time.time() - t0))
     k11_checks(rest, ctl, stock_k, stock_d)

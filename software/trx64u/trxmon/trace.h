@@ -22,7 +22,7 @@ int trace_present(void);
 /* monitor verbs: trace chis whowrote triage tracering revdepth; -1 when op is none of them */
 int trace_verb(const char *op, int argc, char **argv, sbuf_t *out);
 
-/* JSON-RPC results (the writer is inside "result"); NULL, or why not (-32001) */
+/* JSON-RPC results (the writer is inside "result"); NULL, or why not (trxmon_rpc.c answers it with RPC_NOT_NOW, rpc.h) */
 const char *trace_who_wrote_json(jw_t *w, uint16_t addr, int limit);
 const char *trace_triage_json(jw_t *w, int have_pc, uint16_t pc);
 const char *trace_depth_json(jw_t *w);

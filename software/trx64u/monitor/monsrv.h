@@ -20,9 +20,12 @@ bool monsrv_listening(void);
 bool monsrv_has_client(void);          // a holder is connected (handshake done or not)
 void monsrv_drop_client(void);
 
-// The methods of the monitor socket that change the machine's state (a restore of ring state or of a snapshot, a goto in the ring, the monitor's own
-// commands, media): while the core's UI service gates the network (the state net.gated) these are refused (gate_refused) on a connection whose upgrade
-// did not carry the UI service's token as t=<token> (U24 T2). Every restore, undump and goto of the method list in trxmon's trxmon_rpc.c is in it.
+// The gated methods of the monitor socket: a restore of ring state or of a snapshot, a goto in the ring, the monitor's own commands, media, the sandbox.
+// While the core's UI service gates the network (the state net.gated) they are refused (gate_refused, RPC_TOKEN_NEEDED) on a connection whose upgrade did
+// not carry the UI service's token as t=<token> (U24 T2); since U46 P1 such a connection exists only when the gate came on after its upgrade (monsrv.cc
+// token_refuse). The list is not every method that changes the machine: debug/run, debug/continue, debug/step, debug/pause, session/run, transport/play,
+// transport/pause, transport/toggle, debug/break_add, debug/break_del and trxmon/quit change it too, and transport/frame lands a frame of the ring
+// (trxmon_ring.c ring_frame_move, ring_land); none of them is in it.
 inline bool monsrv_gated(const char *m)
 {
     static const char *const gated[] = { "monitor/exec", "checkpoint/restore", "transport/goto", "mark/goto", "runtime/reverse_step", "ringbuffer/restore",

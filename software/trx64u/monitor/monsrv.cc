@@ -1,8 +1,8 @@
 // The RPC server of the monitor library (monsrv.h). PROVENANCE: the network half of trxmon's main.c (TREX/1541ultimate:apps/trxmon/src; Gideon
 // Zweijtzer's firmware with the TRX64 line's additions, GPL-3.0) as MultiCore's core application had it in monsrv.cc (TRX64U-MultiCore 3b8e2955), here over
 // the base's net table (api->net) as main.c is over the firmware's. Changed against main.c: no blocking wait (the library's poll calls monsrv_poll), the
-// holder's buffers come from api->mem while it is connected, the confirmation gate (gate_refused); the dispatch is trxmon's trxmon_rpc.c unchanged (srv_send,
-// srv_broadcast, srv_cork, srv_holder_idle_ms).
+// holder's buffers come from api->mem while it is connected, the confirmation gate (gate_refused), the handshake's token refusals and the client's name (U46
+// P1: token_refuse, upgrade_client); the dispatch is trxmon's trxmon_rpc.c unchanged (srv_send, srv_broadcast, srv_cork, srv_holder_idle_ms).
 #include "libapi.h"
 #include "monsrv.h"
 #include "monitor.h"
@@ -30,21 +30,28 @@ extern "C" {
 #define CORK_MAX      3072
 #define NET_NONE      (-5)               // SvcNet recv: nothing waiting
 #define GATE_TOK      512                // trxmon_rpc.c's MAX_TOK: what rpc_request can parse, the gate parses too
+#define CLIENT_MAX    31                 // U46 §3.1: the characters of client=<name> kept
+#define STR_(x)       #x
+#define STR(x)        STR_(x)            // a code of rpc.h as the text of a JSON number
 
 namespace {
 
-// The holder, allocated from api->mem while it is connected (39 KB)
+// The holder, allocated from api->mem while it is connected (40,036 bytes)
 struct Client {
     int h;
     int ws, dead, rxlen, msglen;
     int tok;                             // U24 T2: the upgrade carried t=<token> and the base took it (SvcNet::token_ok, once per connection)
     uint32_t t0, t_rx, t_ping;
     char peer[24];
+    char client[CLIENT_MAX + 1];         // U46 §3.1: the upgrade's client=<name> (upgrade_client), "" when it named none
     int cork_n;
     uint8_t cork[CORK_MAX];
     uint8_t rx[RX_SIZE];
     char msg[MSG_SIZE + 1];
 };
+
+// app/toml_b.toml counts the holder at this size in the monitor's heap_peak (with the gate's tokens, GATE_TOK x jtok_t)
+static_assert(sizeof(Client) == 40036, "the holder's size changed: app/toml_b.toml's heap_peak of the monitor follows it");
 
 struct Refuse {
     int h;                               // -1: free
@@ -157,9 +164,10 @@ void send_frame(Client *c, int opcode, const void *p, int n)
     }
 }
 
-// D19a on the monitor's socket (T192 M1): it cannot hold a question, so while the core's UI service gates the network (the state net.gated) the methods
-// of monsrv_gated() are refused with the reason, unless the connection's upgrade carried the UI service's token (U24 T2, U24 D4: the token is the
-// person's consent, as it is for the base's Ultimate routes). A core without the state is as before.
+// D19a on the monitor's socket (T192 M1): it cannot hold a question. While the core's UI service gates the network (the state net.gated) an upgrade
+// without the UI service's token is refused at the handshake (U46 D7, token_refuse); a connection made before the gate came on and without the token
+// gets the methods of monsrv_gated() refused with RPC_TOKEN_NEEDED (gate_refused; U24 T2, U24 D4: the token is the person's consent, as it is for the
+// base's Ultimate routes). A core without the state gates nothing.
 bool gated(void)
 {
     const char *v = g_mon_api->ops && g_mon_api->ops->state ? g_mon_api->ops->state("net.gated", 0) : 0;
@@ -173,8 +181,8 @@ bool gate_refused(Client *c)
     }
     jtok_t *t = (jtok_t *)g_mon_api->mem->malloc(GATE_TOK * sizeof(jtok_t));
     if (!t) {                                              // the request cannot be read: refused, so nothing gated slips through
-        static const char nomem[] = "{\"jsonrpc\":\"2.0\",\"id\":null,\"error\":{\"code\":-32001,\"message\":\"no memory to check the request against the "
-                                    "confirmation gate\"}}";
+        static const char nomem[] = "{\"jsonrpc\":\"2.0\",\"id\":null,\"error\":{\"code\":" STR(RPC_NO_MEMORY) ",\"message\":\"no memory to check the "
+                                    "request against the confirmation gate\"}}";
         send_frame(c, WS_TEXT, nomem, (int)sizeof(nomem) - 1);
         return true;
     }
@@ -203,9 +211,10 @@ bool gate_refused(Client *c)
         sb_put(&s, str ? "\"" : "");
         sb_put(&s, eid);
         sb_put(&s, str ? "\"" : "");
-        sb_put(&s, ",\"error\":{\"code\":-32001,\"message\":\"");
+        sb_put(&s, ",\"error\":{\"code\":" STR(RPC_TOKEN_NEEDED) ",\"message\":\"");
         sb_put(&s, em);
-        sb_put(&s, " changes the machine: connect with t=<token> (the UI service's token), or confirm it through POST /v1/ops\"}}");
+        sb_put(&s, " changes the machine, and the network is gated since this connection's upgrade: connect again with t=<token> (the UI service's "
+                   "token)\"}}");
         if (!s.full) {
             send_frame(c, WS_TEXT, b, s.len);
         }
@@ -236,32 +245,117 @@ void close_ws(Client *c, int code)
     c->dead = 1;
 }
 
-// U24 T2: the value of t= in the upgrade's query (the path keeps it, trxmon/ws.h), checked once with the base's token_ok (base API 4.1). A value longer
-// than a token, or none, is no token.
-int upgrade_token(const char *path)
+// The raw value of <key>= in the upgrade's query (the path keeps it, trxmon/ws.h): its start and *n its length, or null when the query has no such key
+const char *query_value(const char *path, const char *key, int *n)
 {
     const char *q = strchr(path, '?');
-    if (!q || !SVC_HAS(g_mon_api->net, token_ok)) {
-        return 0;
-    }
-    for (const char *p = q + 1; *p;) {
+    int kl = (int)strlen(key);
+    for (const char *p = q ? q + 1 : 0; p && *p;) {
         const char *e = strchr(p, '&');
-        int n = e ? (int)(e - p) : (int)strlen(p);
-        if (n > 2 && p[0] == 't' && p[1] == '=') {
-            char t[48];
-            if (n - 2 >= (int)sizeof(t)) {
-                return 0;
-            }
-            memcpy(t, p + 2, (size_t)(n - 2));
-            t[n - 2] = 0;
-            return g_mon_api->net->token_ok(t) ? 1 : 0;
+        int l = e ? (int)(e - p) : (int)strlen(p);
+        if (l > kl && !strncmp(p, key, (size_t)kl) && p[kl] == '=') {
+            *n = l - kl - 1;
+            return p + kl + 1;
         }
-        if (!e) {
-            break;
-        }
-        p = e + 1;
+        p = e ? e + 1 : 0;
     }
     return 0;
+}
+
+// U24 T2: the value of t= in the upgrade's query, checked once with the base's token_ok (base API 4.1). TOK_NONE: no t=, or an empty one. TOK_BAD: a
+// value the base did not take, one longer than a token (the base is not asked), or a base without token_ok.
+enum { TOK_NONE = 0, TOK_OK = 1, TOK_BAD = 2 };
+int upgrade_token(const char *path)
+{
+    int n = 0;
+    const char *v = query_value(path, "t", &n);
+    if (!v || n == 0) {
+        return TOK_NONE;
+    }
+    char t[48];
+    if (n >= (int)sizeof(t) || !SVC_HAS(g_mon_api->net, token_ok)) {
+        return TOK_BAD;
+    }
+    memcpy(t, v, (size_t)n);
+    t[n] = 0;
+    return g_mon_api->net->token_ok(t) ? TOK_OK : TOK_BAD;
+}
+
+int hexval(char ch)
+{
+    return ch >= '0' && ch <= '9' ? ch - '0' : ch >= 'a' && ch <= 'f' ? ch - 'a' + 10 : ch >= 'A' && ch <= 'F' ? ch - 'A' + 10 : -1;
+}
+
+// U46 §3.1: client=<name> of the upgrade's query into out (CLIENT_MAX characters and the NUL): URL-decoded (%XX, '+' a space), at most CLIENT_MAX
+// characters kept, every one outside A-Za-z0-9._- made '_'. "" when the query names none.
+void upgrade_client(const char *path, char *out)
+{
+    int n = 0, k = 0;
+    const char *v = query_value(path, "client", &n);
+    for (int i = 0; v && i < n && k < CLIENT_MAX; i++) {
+        char ch = v[i];
+        if (ch == '%' && i + 2 < n && hexval(v[i + 1]) >= 0 && hexval(v[i + 2]) >= 0) {
+            ch = (char)(hexval(v[i + 1]) * 16 + hexval(v[i + 2]));
+            i += 2;
+        } else if (ch == '+') {
+            ch = ' ';
+        }
+        bool safe = (ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9') || ch == '.' || ch == '_' || ch == '-';
+        out[k++] = safe ? ch : '_';
+    }
+    out[k] = 0;
+}
+
+// A refusal over the WebSocket of connection h: one JSON-RPC error with id null (data: a JSON object, or null for none), then a close frame with
+// close_code and the text as its reason (cut at 123 bytes, RFC 6455 5.5). The connection is not closed here.
+void ws_refusal(int h, int code, const char *text, const char *data, int close_code)
+{
+    uint8_t hdr[10];
+    char msg[320];
+    sbuf_t b;
+    sb_init(&b, msg, sizeof(msg));
+    sb_put(&b, "{\"jsonrpc\":\"2.0\",\"id\":null,\"error\":{\"code\":");
+    sb_sdec(&b, code);
+    sb_put(&b, ",\"message\":\"");
+    sb_put(&b, text);
+    sb_put(&b, "\"");
+    if (data) {
+        sb_put(&b, ",\"data\":");
+        sb_put(&b, data);
+    }
+    sb_put(&b, "}}");
+    int hl = ws_frame_header(hdr, WS_TEXT, (uint64_t)b.len);
+    net_send(h, hdr, hl);
+    net_send(h, msg, b.len);
+    uint8_t cl[2 + 123];
+    int tl = m_strlen(text);
+    if (tl > 123) {
+        tl = 123;
+    }
+    cl[0] = (uint8_t)(close_code >> 8);
+    cl[1] = (uint8_t)close_code;
+    memcpy(cl + 2, text, (size_t)tl);
+    hl = ws_frame_header(hdr, WS_CLOSE, (uint64_t)(2 + tl));
+    net_send(h, hdr, hl);
+    net_send(h, cl, 2 + tl);
+}
+
+// U46 D7: while the base gates, an upgrade without an accepted token is refused (RPC_TOKEN_MISSING, RPC_TOKEN_REFUSED; close 1008) and the connection
+// is dropped at the end of this poll pass, so it does not hold the board: a client that cannot drive the board must not block one that can.
+void token_refuse(Client *c, int tok)
+{
+    const char *why = tok == TOK_NONE ? "token missing: connect with t=<token> (the UI service's token)"
+                      : SVC_HAS(g_mon_api->net, token_ok) ? "token refused: t= is not the UI service's token"
+                                                          : "token refused: this base cannot check t= (no SvcNet::token_ok)";
+    ws_refusal(c->h, tok == TOK_NONE ? RPC_TOKEN_MISSING : RPC_TOKEN_REFUSED, why, 0, WS_TOKEN_CLOSE);
+    char t[120];
+    sbuf_t s;
+    sb_init(&s, t, sizeof(t));
+    sb_put(&s, "the RPC client ");
+    sb_put(&s, c->client[0] ? c->client : c->peer);
+    sb_put(&s, tok == TOK_NONE ? " was refused: no token" : " was refused: a wrong token");
+    monlib_log(sb_str(&s));
+    c->dead = 1;
 }
 
 void http_head(Client *c)
@@ -283,9 +377,14 @@ void http_head(Client *c)
     int ol = ws_http_accept(&r, out, sizeof(out));
     send_all(c, out, ol);
     c->ws = 1;
-    c->tok = upgrade_token(r.path);
+    int tok = upgrade_token(r.path);
+    c->tok = tok == TOK_OK;
+    upgrade_client(r.path, c->client);
     memmove(c->rx, c->rx + n, (size_t)(c->rxlen - n));
     c->rxlen -= n;
+    if (!c->dead && !c->tok && gated()) {
+        token_refuse(c, tok);
+    }
 }
 
 void ws_frames(Client *c)
@@ -373,15 +472,21 @@ void client_read(Client *c)
     }
 }
 
-// The text a refused client reads: the port, who holds it, how to get in
+// The text a refused client reads: the port, who holds it (its client=<name> and its address, else the address; U46 D3), how to get in. With a name of
+// CLIENT_MAX characters and an address of 23 it is 123 characters, all of which the close frame's reason carries.
 int refuse_text(char *out, int n)
 {
     sbuf_t b;
     sb_init(&b, out, n);
     sb_put(&b, "port 4312 is held");
-    if (C && C->peer[0]) {
+    if (C && (C->client[0] || C->peer[0])) {
         sb_put(&b, " by ");
-        sb_put(&b, C->peer);
+        sb_put(&b, C->client[0] ? C->client : C->peer);
+        if (C->client[0] && C->peer[0]) {
+            sb_put(&b, " (");
+            sb_put(&b, C->peer);
+            sb_putc(&b, ')');
+        }
     }
     sb_put(&b, " (trxmon serves one RPC connection at a time)");
     sb_str(&b);
@@ -394,31 +499,11 @@ void refuse_answer(Refuse *x, int upgrade, const http_req_t *r)
 {
     char text[160];
     refuse_text(text, sizeof(text));
-    uint8_t hdr[10];
     if (upgrade) {
         char out[256];
         int ol = ws_http_accept(r, out, sizeof(out));
         net_send(x->h, out, ol);
-        char msg[320];
-        sbuf_t b;
-        sb_init(&b, msg, sizeof(msg));
-        sb_put(&b, "{\"jsonrpc\":\"2.0\",\"id\":null,\"error\":{\"code\":" RPC_BUSY_CODE_STR ",\"message\":\"");
-        sb_put(&b, text);
-        sb_put(&b, "\",\"data\":{\"port\":4312}}}");
-        int hl = ws_frame_header(hdr, WS_TEXT, (uint64_t)b.len);
-        net_send(x->h, hdr, hl);
-        net_send(x->h, msg, b.len);
-        uint8_t cl[2 + 123];
-        int tl = m_strlen(text);
-        if (tl > 123) {
-            tl = 123;
-        }
-        cl[0] = (uint8_t)(WS_BUSY_CLOSE >> 8);
-        cl[1] = (uint8_t)WS_BUSY_CLOSE;
-        memcpy(cl + 2, text, (size_t)tl);
-        hl = ws_frame_header(hdr, WS_CLOSE, (uint64_t)(2 + tl));
-        net_send(x->h, hdr, hl);
-        net_send(x->h, cl, 2 + tl);
+        ws_refusal(x->h, RPC_BUSY_CODE, text, "{\"port\":4312}", WS_BUSY_CLOSE);
     } else {
         char out[400];
         sbuf_t b;

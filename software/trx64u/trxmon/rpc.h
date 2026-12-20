@@ -17,9 +17,15 @@
 #define TRXMON_BUILD "in-trx64u"
 #endif
 #define TRXMON_VERSION "trxmon " TRXMON_BUILD
-/* a second RPC connection is refused with this JSON-RPC error code */
+/* The device's own JSON-RPC error codes (U46 §3.8, D4); -32700, -32600, -32601, -32602 and -32603 are JSON-RPC's.
+ * RPC_BUSY_CODE: a second RPC connection is refused (id null, close 1013); it means that and nothing else. */
 #define RPC_BUSY_CODE     -32001
-#define RPC_BUSY_CODE_STR "-32001"
+#define RPC_TOKEN_MISSING -32010 /* the base gates and the upgrade carried no t=: refused at the handshake, id null, close 1008 */
+#define RPC_TOKEN_REFUSED -32011 /* the upgrade's t= is not the UI service's token: refused at the handshake, id null, close 1008 */
+#define RPC_TOKEN_NEEDED  -32012 /* a gated method on a connection without an accepted token (the gate came on after its upgrade) */
+#define RPC_REFUSED       -32013 /* the device refused the request, the reason in the message */
+#define RPC_NO_MEMORY     -32014 /* no memory for the request */
+#define RPC_NOT_NOW       -32015 /* the machine or the ring cannot do it now (a run waits for its stop, no debug block, a frame left the ring) */
 #define RUNTIME_VERSION "trx64-runtime/2"
 
 /* The server side (in trx64u ../monitor/monsrv.cc; the fork's main.c, its host tests capture it) */
