@@ -1,7 +1,7 @@
 # U46 — C64RE drives trx64u over the runtime RPC natively: no REST, no bridge
 
-**Status:** DRAFT 2026-12-20, under agreement with C64RE; not built. Input (§3.2) and the frame (§3.6) need two calls of the base that the SDK
-does not have (§6, B1 and B2); nothing is asked of MultiCore before Alex's go.
+**Status:** DRAFT 2026-12-20, agreed with C64RE (its review the same day), Alex's three answers in (D11-D13); not built. Input (§3.2) needs
+a call of the base that the SDK does not have (§6, B1); nothing is asked of MultiCore before Alex's go.
 **Repo:** TRX64-Ultimate: `software/trx64u/monitor/` (monsrv.cc/.h, lib_monitor.cc, a new devrpc.cc), `software/trx64u/trxmon/` (rpc.h,
 trxmon_rpc.c), `software/trx64u/app/toml_b.toml` (the monitor's heap), `software/trx64u/pack_cor.sh` (the core version), `tests/monsrv`, a new
 `tests/devrpc`, `tools/emu_ops.py`. C64ReverseEngineeringMCP changes its own side (§4, "C64RE"); not written from here.
@@ -50,19 +50,30 @@ Alex's (2026-12-20, not reopened):
 
 Derived here (open to Alex's review, §7):
 
-- **D7 The token gate follows the base.** While the base gates (the state `net.gated`, `monsrv.cc:163-167`), a connection without a valid token
+- **D7 The token gate follows the base** (Alex 2026-12-20: "a"). While the base gates (the state `net.gated`, `monsrv.cc:163-167`), a connection without a valid token
   is refused at the handshake and does not hold the board: a client that cannot drive the board must not block the one that can. Without the
   base's gate nothing is gated, as today.
 - **D8 Machine-changing methods are gated.** Today's list (`monsrv.h:26-36`) plus every new method that changes the machine, its media, its
   input, a file on the device or where the picture goes: `session/type`, `session/key_`, `session/release_keys`, `session/joystick_`,
   `runtime/run_prg`, `session/load_prg`, `session/drive_`, `session/reset`, `session/power`, `upload/`, `stream/` (`media/` is in it already).
-  `session/drive_status` and `session/frame_indices` only read and are not gated.
+  `session/drive_status` only reads and is not gated.
 - **D9 The holder's end cleans up after it.** When the holder goes (close, a dead connection, the keep-alive), the device lets go of every key
   and joystick line it pressed, stops the streams it started, and removes an upload it did not end. The machine, its media and ended uploads
   stay: a game keeps running after C64RE leaves.
 - **D10 New methods live in one new file.** `software/trx64u/monitor/devrpc.cc` (C++, reads the SDK through `g_mon_api`). trxmon_rpc.c keeps
   the one method table (`trxmon_rpc.c:1774-1823`), which `ping` lists (`put_method_names`, :1825-1830); each new row calls into devrpc.cc.
   The device registers no new operation: it calls existing ones by name (`SvcOps::call`, `svctab.h:60-64`), so the ops golden does not change.
+
+Answered by Alex (2026-12-20):
+
+- **D11 The frame comes from the video stream** ("b"). The device serves no `session/frame_indices` and the base needs no still call (no
+  B2). C64RE's holder process starts the video stream at connect and takes its frames from it (C64RE `StreamsFrameSource`). Known gaps: a
+  change of the screen while the machine is stopped that runs no frame (a restore while paused) shows only once a frame runs; a host that
+  gets no UDP from the board (a firewall, another subnet) has no picture.
+- **D12 The token gate follows the base** ("a"): D7 as written.
+- **D13 Uploads go to the core's own folder on the medium the core was started from**, never a fixed volume: "Das ist ok, aber es darf
+  nicht hart /SD sein, sondern das Medium, wo der Core installiert ist." (That is fine, but it must not be a hard-coded /SD; it must be the
+  medium where the core is installed.) Cleaned at each `upload/begin` (§3.10).
 
 ## 3. The contract
 
@@ -90,7 +101,7 @@ C64RE already reports an id-null error and a close 1013 verbatim and does not re
 
 | Method | Params | Result | Device | Refusals |
 |---|---|---|---|---|
-| `session/type` | `text`, `hold_cycles` (80000), `gap_cycles` (80000) | `{c64Cycles, queued}` | each character a tap of its key through B1; `"\n"`, `"\r"` = RETURN; the daemon's table (TRX64 `trx64-core/src/keyboard.rs:18-71`) plus `^` UP_ARROW, `_` LARROW, `£` POUND (C64RE `rest-map.ts:15-53`); hold and gap become ticks of the base's 20 ms REST timer, rounded up, from the machine's `cpu_hz` (`monlib.h:23-33`) | the whole text is checked first: a character without a key -32602 naming it, nothing typed (the daemon skips it, `keyboard.rs:237`; C64RE refuses it, `c64u-backend.ts:679-681`); more than 1,024 characters -32602 |
+| `session/type` | `text`, `hold_cycles` (80000), `gap_cycles` (80000) | `{c64Cycles, queued}` | each character a tap of its key through B1; `"\n"`, `"\r"` = RETURN; the daemon's table (TRX64 `trx64-core/src/keyboard.rs:18-71`) plus `^` UP_ARROW, `_` LARROW, `£` POUND (C64RE `rest-map.ts:15-53`); hold and gap become ticks of the base's 20 ms REST timer, rounded up, from the machine's `cpu_hz` (`monlib.h:23-33`) | the whole text is checked first: a character without a key -32602 naming it, nothing typed (the daemon skips it, `keyboard.rs:237`; C64RE refuses it, `c64u-backend.ts:679-681`); more than 1,024 characters -32602 (C64RE splits longer text) |
 | `session/key_down`, `session/key_up` | `key` | `{ok, pressed}` | press / release the key's matrix bit through B1; `pressed` is what this connection holds | ids exactly as the daemon's (`keyboard.rs:18-46`); an unknown id -32602 by name (the daemon stores it, `keyboard.rs:268-272`); `at_cycle` -32602 (no cycle-timed input on hardware) |
 | (RESTORE) | `key: "RESTORE"` | as above | not a matrix key: `key_down` taps the RESTORE line once, `key_up` does nothing (as `keyboard.rs:313-320`) | |
 | `session/release_keys` | none | `{ok}` | every key this connection holds let go; joysticks stay | |
@@ -106,7 +117,7 @@ A library has no way to the C64's keys or joystick lines today: §6 B1.
 | `media/mount` | `path`; `unit` (else `slot`, else `role` "driveN"; default 8); `write_protected` | disk: `{mountedPath, type, slot, sha256, paused, pc}`; cartridge: the same with `type` "crt", `slot` "cartridge" | type by content: `GCR-1541` g64, `GCR-1571` g71, `C64 CARTRIDGE   ` crt; by size d64 (174,848 / 175,531 / 196,608 / 197,376), d71 (349,696 / 351,062), d81 (819,200 / 822,400). Disk: op `drive.mount("drive_a", path, ro|rw)` (`base/ops_trx64u.txt:107`). Cartridge: op `crt.run(path)` (`base/lib_trx64u.cc:243`, `base/c64core.cc:735-740`), the cartridge's cold start. `sha256`: the file read in 4 KB pieces and hashed | not a medium -32602 ("a PRG goes to runtime/run_prg"); the path's extension not the content's type -32602 naming both (the drive library mounts by extension, U24 §7 T268 note); no drive at the unit -32602; `cart_type` -32602 (the device runs `.crt` files only); the op's refusal (a 1541 refusing a d81, a bad CRT) -32013 |
 | `media/unmount` | `unit`, `slot`, `role` | `{ok, paused, pc}` | `role` "cartridge" or `slot` 0: op `c64.remove_cart` (`lib_trx64u.cc:250`, `c64core.cc:742-746`); `role` "auto": the cartridge when one is in (`plat_media` role 0, `lib_monitor.cc:272`), else the drive; a unit: op `drive.eject("drive_a")` | no drive at the unit -32602 |
 | `runtime/run_prg` | `prg_path`; `run` (number, or `$0840` / `0x0840` / `0840`) | `{loadAddress, action}` | no `run`: op `prg.run(path)`: reset, the file placed, RUN for a BASIC program, else SYS at its load address (`c64core.cc:482-484`, `:377-391`); action "BASIC RUN" or "g $xxxx (default = load address)". With `run`: op `prg.load(path, run)`: the CPU's address set, or SYS typed (`c64core.cc:486-488`, `:393-405`); action "g $xxxx". `loadAddress` read from the file | `bytes_b64` -32602 ("upload it first"); a file shorter than 2 bytes -32602; the op's refusal -32013 |
-| `session/load_prg` | `prg_path`, `load_address` | `{loadAddress, endAddress, bytesLoaded}` | op `prg.load_reset(path)`: reset, the file placed with the BASIC pointers set, READY, nothing typed (`c64core.cc:491-493`, `:382-385`); `endAddress` = (load + bytes - 1) & 0xFFFF as the daemon (`main.rs:7795-7805`) | `load_address` other than the file's -32602 (C64RE rewrites the header before the upload, as today: `c64u-backend.ts:761-778`); `run` -32602 ("runtime/run_prg does it") |
+| `session/load_prg` | `prg_path`, `load_address` | `{loadAddress, endAddress, bytesLoaded, reset: true}` (the device resets first; the daemon pokes without a reset, `main.rs:7762`; C64RE tells the caller) | op `prg.load_reset(path)`: reset, the file placed with the BASIC pointers set, READY, nothing typed (`c64core.cc:491-493`, `:382-385`); `endAddress` = (load + bytes - 1) & 0xFFFF as the daemon (`main.rs:7795-7805`) | `load_address` other than the file's -32602 (C64RE rewrites the header before the upload, as today: `c64u-backend.ts:761-778`); `run` -32602 ("runtime/run_prg does it") |
 
 The program ops answer when their job is queued; the machine reaches READY and runs after the answer (`c64core.cc:348`, U24 §3).
 `queue_prg` reads the file before it answers (`c64core.cc:325`), so the file can go afterwards.
@@ -132,18 +143,10 @@ the IDs match.
 | `session/reset` | `mode` "soft" / "cold" (default "cold", as the daemon: `main.rs:7820-7841`) | `{mode, c64Cycles, pc}` | soft: op `machine.warm_reset` (MultiCore `coreapp/src/boot.cc:645-660`); cold: op `machine.cold_reset` (`boot.cc:508-536`), the op the base's `machine:reboot` named (U24 B7). Then every key and line this connection holds is let go (B1) | the op's refusal (a write-back first, no program yet: `boot.cc:514-519`) -32013 |
 | `session/power` | `op` "off" / "on" | `{op, powered: false}` | off: the answer is sent first, then op `machine.power_off` (`lib_trx64u.cc:227`) at the next poll pass; the board and its network go | "on" -32013 "the board cannot switch itself on"; another `op` -32602 |
 
-### 3.6 The frame (after B2)
+### 3.6 The frame
 
-| Method | Params | Result | Device |
-|---|---|---|---|
-| `session/frame_indices` | none | `{width, height, palette, indices, c64Cycles, frame, hz60}` | the last complete frame of the host's still capture through B2: the VIC's colour indices, 4 bits, 400 x 270 from raster x 96, line 16; 400 x 240 in the 60 Hz modes (`designs/c64_basic/pix_layer.v:33-53`, `:97-98`). Cropped to the video stream's 384 columns (still x 8-391 = raster x 104-487, `udp_stream.v:29-33`): 384 x 270, or 384 x 240. `palette`: base64 of 48 bytes, the 16 colours of the still (the source trx64u sets, `lib_trx64u.cc:127-133`). `indices`: base64, one byte per pixel |
-
-- The PAL frame is two lines short of the stream's 272: the still has no raster line 15 and 286. The daemon's NTSC frame is 384 x 247
-  (TRX64 `trx64-core/models.toml:74-75`); the device's 60 Hz frame is the stream's 384 x 240.
-- `rasterLine` and `rasterCycle` are not given: the frame is a finished one, not the beam now. `frame` is the capture's frame count.
-- The answer is 138,240 base64 characters plus the envelope. trxmon's reply buffer is 65,536 bytes (`trxmon_rpc.c:25`), so devrpc.cc sends
-  it as one WebSocket text frame written in parts (P8).
-- `session/screenshot` is not served: C64RE makes its picture from this frame or from the stream.
+Not on the device (D11). C64RE takes its frames from the video stream (§3.7). `session/frame_indices` and `session/screenshot` are not
+served; neither is listed in `ping`.
 
 ### 3.7 Streams
 
@@ -194,7 +197,8 @@ None of -32010 to -32015 is used in trxmon or in the TRX64 daemon (which uses -3
 
 The core version is not reachable at run time through the SDK (it is the base's `CoreCtx::core_version`, MultiCore `coreapp/src/ctx.h:48`, in
 no table): pack_cor.sh writes it into a generated header of the app's build, as it makes the headers of setting.cc and twbar.cc
-(`pack_cor.sh:97-101`). `identity()` gives the canvas 384 x 272 also at 60 Hz (`trxmon_rpc.c:256-257`); it becomes the frame's size (§3.6).
+(`pack_cor.sh:97-101`). `identity()` gives the canvas 384 x 272 also at 60 Hz (`trxmon_rpc.c:256-257`); P2 gives the stream's frame
+there, 384 x 240 (`udp_stream.v`).
 
 ### 3.10 Uploads
 
@@ -205,9 +209,12 @@ no table): pack_cor.sh writes it into a generated header of the app's build, as 
 | `upload/end` | `id` | `{path, size, sha256}` | fewer bytes than `size` -32602; the hash not `sha256` -32013, the file removed |
 | `upload/abort` | `id` | `{ok}` | an unknown id -32602 |
 
-- **Folder.** The core's own folder `c64re`: `SvcCtx::core_folder("c64re")` (MultiCore `coreapp/src/svc_ctx.h:47`; U45 reads `roms` the same way), on Alex's board
-  `/SD/cores/trx64u/c64re`; devrpc.cc makes it (`SvcFs::mkdir`) at the first `upload/begin`. A core not started from a `.cor` has no folder:
-  uploads are refused. The files stay across a power-off; a disk the game writes keeps its writes.
+- **Folder (D13).** The core's own folder `c64re` on the medium the `.cor` was started from: `SvcCtx::core_folder("c64re")` builds
+  `<folder of the .cor>/<core name>/c64re` from the core's `.cor` path (MultiCore `coreapp/src/svc_ctx.h:47`, `libsvc.cc:208-218`,
+  `corefolder.cc:70-73`; U45 reads `roms` the same way). No volume is named in our code. With the core on the SD card, as on Alex's board:
+  `/SD/cores/trx64u/c64re`. devrpc.cc makes it (`SvcFs::mkdir`) at the first `upload/begin`. A core not started from a `.cor` has no
+  folder: uploads are refused. The files stay across a power-off. A disk the game writes keeps its writes while it is mounted; once it is
+  unmounted, the next `upload/begin` removes it (no `download/*` yet, §8).
 - **Names.** `<n>-<name>`: `n` counts the uploads since the start, `name` is the last part of the given name, at most 48 characters,
   anything outside `A-Za-z0-9._-` made `_`. At `upload/end` the extension follows the content (§3.3: d64, g64, d71, g71, d81, crt; a PRG
   keeps its name), so the returned `path` mounts.
@@ -242,10 +249,7 @@ golden (`base/ops_trx64u.txt`) does not change in any part (D10). Heap figures a
 - **P6 — drives and machine** (§3.4, §3.5).
 - **P7 — input** (§3.2), when an SDK with B1 is pinned (`sdk.pin`, `fetch_sdk.sh --release`, as U45 D7). Release at the holder's end and after a
   reset.
-- **P8 — the frame** (§3.6), when an SDK with B2 is pinned. monsrv.cc: `srv_send_begin(cid, total)` and `srv_send_part(p, n)` (one text
-  frame, its length known first). devrpc.cc: the still copy (54,000 bytes) and a base64 piece buffer (4,096) while it answers: heap_peak
-  98,456 (40,036 + an open upload 324 + 58,096). `identity()`'s canvas becomes the frame's size.
-- **P9 — docs.** This spec's status, the TODO row, `docs/board-tests-pending.md`, the manual's monitor chapter (the token, the new methods,
+- **P8 — docs.** This spec's status, the TODO row, `docs/board-tests-pending.md`, the manual's monitor chapter (the token, the new methods,
   the codes).
 
 ### C64RE (not written from here)
@@ -259,7 +263,7 @@ golden (`base/ops_trx64u.txt`) does not change in any part (D10). Heap figures a
 
 ## 5. Tests
 
-- **Host.** `tests/monsrv` (P1) and `tests/devrpc` (P2-P8): every row of §3 with its params, its op and arguments, its refusal and code;
+- **Host.** `tests/monsrv` (P1) and `tests/devrpc` (P2-P7): every row of §3 with its params, its op and arguments, its refusal and code;
   uploads: chunks out of order, over `max_chunk`, past `size`, a failed write, a hash mismatch, the cleanup keeping a held file; type by
   content for each size and signature; the D9 cleanup on a dropped holder. A negative control per part (the change taken out, the test fails).
 - **Emulator** (`pack_cor.sh --emu`, `tools/emu_ops.py`). Today's ping goes without `t=` (`emu_ops.py:552-559`); under the gate it must take
@@ -269,8 +273,8 @@ golden (`base/ops_trx64u.txt`) does not change in any part (D10). Heap figures a
   Input (P7) types `PRINT 1+1` and reads 2 on the screen. What ue2emu does not model (the UDP packets, the still) is the board's.
 - **Board (Alex, with C64RE after its change).** C64RE selects the board by address with its token; without it, it reports the token
   refusal. A second C64RE gets "held by ...". Type `PRINT 1+1`. Upload and run a PRG; `load_prg` leaves READY. Upload and run an EasyFlash
-  CRT, then the 4 MB test CRT. Upload a D64, mount it, `LOAD"$",8`. Joystick port 2 in a game. A picture from the video stream and one from
-  `session/frame_indices`, side by side. Soft and cold reset; power off. Pull the network cable while connected: after 50 s another client
+  CRT, then the 4 MB test CRT. Upload a D64, mount it, `LOAD"$",8`. Joystick port 2 in a game. A picture from the video stream (C64RE's
+  `runtime_render_screen`). Soft and cold reset; power off. Pull the network cable while connected: after 50 s another client
   gets in, and the keys and streams of the first are let go. Then Wasteland as in U24 §5.
 
 ## 6. Base needs (MultiCore; not asked before Alex's go)
@@ -281,18 +285,12 @@ golden (`base/ops_trx64u.txt`) does not change in any part (D10). Heap figures a
   all eleven matrix bytes from its own state on every pass (`host-app/software/io/usb/keyboard_usb.cc:225-245`). Needed: press, release and
   tap of a matrix (8 bytes and the RESTORE line) with hold and gap in ticks; let go of all keys without the joysticks (`restinput.cc:323-325`
   lets go of both); set and let go of a port's lines; all as `restinput.cc` applies them.
-- **B2 — the still for a library.** The base owns the still capture: it allocates the two slots and writes their address
-  (`coreapp/src/video.cc:422-434`); STILL_BASE is write-only (`designs/c64_basic/pix_layer.v:186-191`: only STILL_STATUS and PX_STATUS
-  read). A library gets the picture only through `SvcOverlay::frame` (`svc_overlay.h:79`), into a surface of 16-bit pixels
-  (`svc_overlay.h:30-34`) that the base's grab fills with RGB565 colours (`video.cc:538-561`), not colour indices. Needed: a copy of the
-  last complete slot (the raw nibbles, its rows 270 or 240, the 60 Hz bit and the frame count, read as `video.cc:540-548` does with its
-  count check) and the 16 colours of the still, into the caller's buffer.
+- **B2** (the still for a library) is not needed: the frame comes from the stream (D11).
 
 ## 7. Open questions for Alex
 
-1. **Frame on the device?** `session/frame_indices` needs B2; C64RE makes the same frame from the video stream today. Recommendation: on the device (it works while paused and without a stream), B2 asked together with B1.
-2. **Token only while the base gates (D7)?** Or always, even with the base's gate off. Recommendation: follow the base, one policy for REST and the socket (U24 D4).
-3. **Uploads kept on the SD (§3.10)?** In `/SD/cores/trx64u/c64re/`, kept across power-off, cleaned at each `upload/begin` of every file no medium holds. Recommendation: yes; `/Temp` does not exist under the host (§1).
+None left. Answered 2026-12-20: the frame from the stream (D11), the token gate follows the base (D12), uploads in the core's own folder
+on its medium (D13). B1 waits for Alex's go to ask MultiCore.
 
 Found on the way (no code changed here):
 
@@ -317,3 +315,8 @@ Found on the way (no code changed here):
 - **2026-12-20:** spec draft. Read: trx64u's monitor library and trxmon (integration 1f7841f), MultiCore's base at 2fa7d7f0 (SDK 0.6.7), the
   TRX64 daemon (b947336), C64RE `master` (654e0a21). Found: no library path to the keys and joystick lines (B1) or to the still's indices
   (B2); no `/Temp` under the host; trxmon's 22 other uses of -32001.
+- **2026-12-20: C64RE's review and Alex's answers.** C64RE (its maintainer session, against its `master`): agreed. Its client compares no
+  code but -32601, so the new codes break nothing; it splits text above 1,024 characters; `load_prg` says `reset: true`; it drops its
+  `media/ingress` and `media/open` for `upload/*`. Its recommendation, the frame from the stream, Alex took (D11): `session/frame_indices`,
+  B2 and P8's 58 KB of heap are gone. Alex: the token gate follows the base (D12); uploads in the core's folder on its own medium, not a
+  hard-coded `/SD` (D13).
