@@ -125,6 +125,17 @@ static void send_error(int code, const char *msg, const char *arg)
     finish(Qcid);
 }
 
+/* The answer to the request being dispatched, for the device's methods in ../monitor/devrpc.cc (U46 D10; rpc.h) */
+jw_t *rpc_result(void)
+{
+    begin_result();
+    return &W;
+}
+
+void rpc_result_end(void) { finish(Qcid); }
+
+void rpc_error(int code, const char *msg) { send_error(code, msg, 0); }
+
 static sbuf_t NB;
 static jw_t NW;
 
@@ -1774,6 +1785,25 @@ static void m_trace_build(void)
 static void m_debug_run_(void) { m_debug_run(0); }
 static void m_debug_continue_(void) { m_debug_run(1); }
 
+/* The device's methods (U46 D10): each row hands the request to ../monitor/devrpc.cc, which answers through rpc_result / rpc_error */
+static devrpc_req_t dev_req(void)
+{
+    devrpc_req_t r = { Q, s_tok, Qparams };
+    return r;
+}
+
+static void m_stream_start(void)
+{
+    devrpc_req_t r = dev_req();
+    devrpc_stream_start(&r);
+}
+
+static void m_stream_stop(void)
+{
+    devrpc_req_t r = dev_req();
+    devrpc_stream_stop(&r);
+}
+
 /* The one list of what is served: dispatch and ping's capabilities both read it */
 static const struct
 {
@@ -1824,6 +1854,8 @@ static const struct
     { "ringbuffer/save", m_rb_save },
     { "snapshot/dump", m_snap_dump },
     { "snapshot/undump", m_snap_undump },
+    { "stream/start", m_stream_start },
+    { "stream/stop", m_stream_stop },
 };
 
 static void put_method_names(jw_t *w)

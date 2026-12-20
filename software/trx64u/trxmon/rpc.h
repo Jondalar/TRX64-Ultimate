@@ -46,6 +46,13 @@ int plat_media(int role, char *buf, int len);
  * session/state, monitor/state and ping's device.video (U46 §3.9, ../monitor/devrpc.cc) */
 void rpc_identity(jw_t *w);
 
+/* The answer to the request being dispatched, for a method outside trxmon_rpc.c (../monitor/devrpc.cc, U46 D10): rpc_result() begins it and gives the
+ * writer its result's value goes into, rpc_result_end() sends it; rpc_error() answers an error instead. A request without an id (a notification) gets
+ * neither. */
+jw_t *rpc_result(void);
+void rpc_result_end(void);
+void rpc_error(int code, const char *msg);
+
 void rpc_init(void);
 /* One text message from client cid */
 void rpc_request(int cid, const char *text, int len);

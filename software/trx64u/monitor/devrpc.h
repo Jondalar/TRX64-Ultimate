@@ -17,6 +17,19 @@ extern "C" {
 // ping's members "device" (product, core, core_version, firmware_version, firmware_git, video) and "limits" (U46 §3.9), written into the object w is in
 void devrpc_ping(jw_t *w);
 
+// A request as trxmon_rpc.c read it: its text, its tokens (json_parse) and the index of its "params" (-1: none). A method answers through rpc.h's
+// rpc_result / rpc_result_end or rpc_error.
+typedef struct {
+    const char *q;
+    const jtok_t *t;
+    int params;
+} devrpc_req_t;
+
+// U46 §3.7: stream/start {kind "video" | "audio", ip, port (11000 + the stream's id)} runs the base's operation stream.start_to(id, "<ip>:<port>", 0);
+// stream/stop {kind} runs stream.stop(id). The FPGA sends the UDP packets itself; the holder's end stops what stream/start started (D9).
+void devrpc_stream_start(const devrpc_req_t *r);
+void devrpc_stream_stop(const devrpc_req_t *r);
+
 // The holder's end (U46 D9; monsrv.cc drop_client, every time the one connection goes): what the holder started on the device is let go here
 void devrpc_holder_gone(void);
 

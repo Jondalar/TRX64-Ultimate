@@ -1,7 +1,7 @@
 # U46 — C64RE drives trx64u over the runtime RPC natively: no REST, no bridge
 
 **Status:** 2026-12-20, agreed with C64RE (its review the same day), Alex's three answers in (D11-D13). Building on branch `u46-c64re-rpc`:
-P1 and P2 built (§9); P3-P8 open. Input (§3.2) needs a call of the base that the SDK does not have (§6, B1); nothing is asked of MultiCore before
+P1-P3 built (§9); P4-P8 open. Input (§3.2) needs a call of the base that the SDK does not have (§6, B1); nothing is asked of MultiCore before
 Alex's go.
 **Repo:** TRX64-Ultimate: `software/trx64u/monitor/` (monsrv.cc/.h, lib_monitor.cc, a new devrpc.cc), `software/trx64u/trxmon/` (rpc.h,
 trxmon_rpc.c), `software/trx64u/app/toml_b.toml` (the monitor's heap), `software/trx64u/pack_cor.sh` (the core version), `tests/monsrv`, a new
@@ -153,11 +153,12 @@ served; neither is listed in `ping`.
 
 | Method | Params | Result | Device | Refusals |
 |---|---|---|---|---|
-| `stream/start` | `kind` "video" / "audio", `ip`, `port` (11000 + id) | `{kind, dest, message}` | op `stream.start_to(0 or 1, "<ip>:<port>", 0)` (MultiCore `coreapp/src/netops.cc:320`, `:367`; default port `:233`) | no `ip` -32602 (the op would stream to the configured host, `netops.cc:231`); a `dest` over 36 characters -32602 (`ops_trx64u.txt:73`); another `kind` -32602; the op's refusal (no IP yet, no MAC) -32013 |
-| `stream/stop` | `kind` | `{kind, stopped: true}` | op `stream.stop(0 or 1)` (`netops.cc:321-327`) | another `kind` -32602 |
+| `stream/start` | `kind` "video" / "audio", `ip`, `port` (11000 + id) | `{kind, dest, message}`: `dest` "<ip>:<port>", `message` the op's ("Streaming to <ip>:<port>", `netops.cc:281`) | op `stream.start_to(0 or 1, "<ip>:<port>", 0)` (MultiCore `coreapp/src/netops.cc:320`, `:367`; default port `:233`) | another or no `kind` -32602; no `ip` or an empty one -32602 (the op would stream to the configured host, `netops.cc:231`); an `ip` with a character outside `A-Za-z0-9.-` -32602 (the op cuts `dest` at its first `:` and resolves the host, `netops.cc:231-247`, so a port in `ip` would be taken as the port); a `port` that is not a number 1-65535 -32602; a `dest` over 36 characters -32602 (`ops_trx64u.txt:73`); the op's refusal -32013 with its message ("No network link", "No valid IP address yet", "The host ... could not be resolved", "The MAC of ... could not be found", `netops.cc:219-275`) |
+| `stream/stop` | `kind` | `{kind, stopped: true}` | op `stream.stop(0 or 1)` (`netops.cc:321-327`), also for a stream the holder did not start (the menu's) | another or no `kind` -32602; the op's refusal -32013 |
 
 `stream.start_to` asks ARP up to 25 times 100 ms when the address is not in the table (`netops.cc:260-268`): the poll, and with it the
-socket, waits that long. The holder's end stops the streams it started (D9).
+socket, waits that long. The holder's end stops the streams it started and did not stop (D9; `devrpc.cc` keeps one bit per stream, set when
+the op answered OK, cleared by `stream/stop`); a stop that fails there is written to the base's log.
 
 ### 3.8 Error codes
 
@@ -247,7 +248,8 @@ golden (`base/ops_trx64u.txt`) does not change in any part (D10). Heap figures a
   (`monsrv.h:28-29`) takes D8's names; the D9 hook in `drop_client` (`monsrv.cc:217-230`). New `tests/devrpc`: devrpc.cc against fake tables
   (P2 reads `SvcSys` and `SvcOps`; `SvcFs` and `SvcCtx` come with the parts that use them). P2 serves no new method, so `methods[]` gains no
   row and `not_offered` keeps its REST rows: each of P3-P7 cuts the rows of the methods it serves.
-- **P3 — streams** (§3.7), stopped at the holder's end.
+- **P3 — streams** (§3.7), stopped at the holder's end. The answer goes through trxmon_rpc.c's `rpc_result` / `rpc_result_end` /
+  `rpc_error` (rpc.h), the request as `devrpc_req_t` (text, tokens, params); every later device method follows it. No heap.
 - **P4 — uploads** (§3.10). The open upload's state is 324 bytes of heap: heap_peak 50,600.
 - **P5 — media and programs** (§3.3). The hash of `media/mount` reads in 4 KB pieces (44,456 at most; below P4's peak).
 - **P6 — drives and machine** (§3.4, §3.5).
@@ -274,7 +276,11 @@ golden (`base/ops_trx64u.txt`) does not change in any part (D10). Heap figures a
   the token from `POST /v1/ui/grant` (`emu_ops.py:446-450`). Checks: no `t=` and a wrong `t=` refused with -32010 / -32011; `ping` with
   `t=&client=emu` lists every method of §3; a second connection is refused naming "emu"; a D64 uploaded, `media/mount`, `drive_status` shows
   its path; a PRG uploaded, `runtime/run_prg`, the screen shows it ran (`c64_screen`); `session/load_prg` leaves READY; soft and cold reset.
-  Input (P7) types `PRINT 1+1` and reads 2 on the screen. What ue2emu does not model (the UDP packets, the still) is the board's.
+  Input (P7) types `PRINT 1+1` and reads 2 on the screen. Streams (P3): ue2emu models the FPGA's stream generators (u64-emulator's S24) and
+  hands their datagrams to its user-mode network, which delivers a datagram to the host as that network sees it on the host's own
+  127.0.0.1 (the address the busy refusal names as the holder's); `emu_ops.py` receives them there. What it does not model is the board's:
+  the packets spread over the frame (ue2emu sends a frame's datagrams in one burst, S24 §5), a real network between board and host (a
+  firewall, another subnet), the still (none, D11).
 - **Board (Alex, with C64RE after its change).** C64RE selects the board by address with its token; without it, it reports the token
   refusal. A second C64RE gets "held by ...". Type `PRINT 1+1`. Upload and run a PRG; `load_prg` leaves READY. Upload and run an EasyFlash
   CRT, then the 4 MB test CRT. Upload a D64, mount it, `LOAD"$",8`. Joystick port 2 in a game. A picture from the video stream (C64RE's
@@ -358,3 +364,22 @@ Found on the way (no code changed here):
   the stream's frame; packed at P1's commit before a doc-only amend, 4d991c40): `{"product":"C64 Ultimate","core":"TRX64U","core_version":"0.4.3-dev+4d991c40","firmware_version":"0.3.4-dev+2fa7d7f0",
   "firmware_git":"2fa7d7f","video":{...,"canvas":{"width":384,"height":272}}}`, limits as §3.9; P1's handshake checks, U45 and K11 pass.
   Not run: the 60 Hz canvas (the emulator runs PAL).
+- **2026-12-20: P3 built** (streams). `devrpc.cc`: `stream/start` checks `kind`, `ip` (a name or an address, `A-Za-z0-9.-`), `port`
+  (1-65535, default 11000 + id) and the 36 characters of `dest`, then calls `stream.start_to(id, "<ip>:<port>", 0)` and answers `{kind,
+  dest, message}`; `stream/stop` calls `stream.stop(id)` and answers `{kind, stopped: true}`; an op's refusal is -32013 with its message;
+  `devrpc_holder_gone` stops what the holder started and did not stop (D9). trxmon_rpc.c: the two rows in `methods[]` (so `ping` lists them)
+  and `rpc_result` / `rpc_result_end` / `rpc_error` for devrpc.cc. `not_offered` had no row for `stream/` (it fell to "method not found"),
+  so none is cut. Both names are in the gate list since P2. Heap: none (one bit per stream, static); heap_peak stays 50,276. Differences from
+  the draft: `ip` refused with a character outside `A-Za-z0-9.-` and a bad `port` refused (the draft named neither); the op's messages as
+  the code has them (§3.7). Checks: `tests/devrpc` 42 (P2's 6, then the op and its arguments for video and audio, the default port, the
+  answers, 14 refusals before the op with no op called, the 36-character edge both ways, the op's refusal with and without a message, a base
+  without the ops table, the holder's end stopping exactly the streams started and not stopped, once, and its log line when a stop fails);
+  negative controls, not committed, each failed: no stop at the holder's end (3), the ids swapped (7), the refusal as -32602 (4), an unknown
+  kind taken as video (5), no `dest` length check (1), the default port without the id (2), an empty `ip` taken (1), a start not remembered
+  (3). `ci/lint.sh core:trx64u` green; `pack_cor.sh --emu` (bitstream fw-bit-c64u-2cb4558165227250, 4070f777): 433 lines, none missing
+  either way; `emu_ops.py`'s stream check (the host address taken from the busy refusal): ping lists both methods, `kind` "debug" and no
+  `ip` -32602; video to a UDP port of the host: 59,501 datagrams in 3 s, all 780 bytes with S24 §3's header (width 384, 4 lines, 4 bits,
+  encoding 0, the last of a frame at line 268), 876 frames, 875 of them complete (68 datagrams); `stream/stop`: none 1 to 3 s after; audio:
+  3,971 datagrams of 770 bytes in 3 s, the sequence without a gap, none after the stop; both started, then the holder's connection closed:
+  none 1 to 3 s after (D9). P1's handshake, P2's ping, U45 and K11 checks pass. Not run: the board (P8's board test), NTSC (60 frames of
+  240 lines).

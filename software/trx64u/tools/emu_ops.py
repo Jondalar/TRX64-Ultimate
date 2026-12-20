@@ -36,7 +36,9 @@ The run, in a work directory made for it (--work: a new or empty directory, else
    prints the answer and checks its "device" and "limits" (U46 P2, u46_ping: the core's name and version are the .cor's, the firmware's
    the same as "build" says, the video's canvas the stream's frame); checks the handshake (U46 P1, u46_handshake: under the gate an upgrade without t= is refused with -32010 and one
    with a wrong t= with -32011, both close 1008 and hold nothing; with t= and client=emu the ping answers, and a second connection
-   meanwhile is refused with -32001 naming "emu", close 1013); runs the ROM row checks (U45 step 2, u45_checks: the six file rows set by path through REST, a wrong file refused, "" back to the built-in
+   meanwhile is refused with -32001 naming "emu", close 1013); checks the streams (U46 P3, u46_streams: stream/start of the picture and of the
+   sound to the address the guest sees this script come from, which ue2emu's user-mode network hands to a UDP port of 127.0.0.1 here; the
+   datagrams as ue2emu's stream generators send them (its spec S24 §3), stream/stop ends them, the holder's end ends what it started); runs the ROM row checks (U45 step 2, u45_checks: the six file rows set by path through REST, a wrong file refused, "" back to the built-in
    ROM, a bare name read in the core's own roms folder, F3 is the row's operation) and the JiffyDOS checks (U42, k11_checks: test ROMs
    made from the emulator's own on the stick's k11/ and in the roms folder, the ROM set across menu Resets, the C64 reading the KERNAL
    and the drive's ROM back); a failure is exit 2; ends ue2emu (control `quit`, then its process group) and prints the lines of its log
@@ -45,7 +47,7 @@ The run, in a work directory made for it (--work: a new or empty directory, else
  - It writes the list to --out (else stdout). --check compares the list with the golden as sets of lines (blank and # lines of the
    golden left out, as descrec.py's load_ops does).
 Everything but the list goes to stderr. Exit 0: done (and the list equals the golden); 1: the list differs from the golden; 2: no
-list, no ping answer, a handshake, ROM row or JiffyDOS check failed (the reason, and the end of ue2emu's log).
+list, no ping answer, a handshake, stream, ROM row or JiffyDOS check failed (the reason, and the end of ue2emu's log).
 Defaults: --ue2emu $UE2EMU, else ~/Development/u64-emulator/target/release/ue2emu; --roms $UE2EMU_ROMS, else
 ~/Development/u64-emulator/firmware/1541ultimate/roms; --timeout 300, the seconds from ue2emu's start to the ping's answer (ue2emu
 gets --max-seconds of that plus 60, so it ends by itself when this script cannot end it).
@@ -586,9 +588,12 @@ def ws_open(port, target):
         raise
 
 
-def ws_call(sock, f, method, rid=1):
+def ws_call(sock, f, method, rid=1, params=None):
     """One JSON-RPC 2.0 call on an open WebSocket; the answer to it, as text (messages that answer something else are passed over)."""
-    ws_send(sock, 1, json.dumps({"jsonrpc": "2.0", "id": rid, "method": method}).encode())
+    req = {"jsonrpc": "2.0", "id": rid, "method": method}
+    if params is not None:
+        req["params"] = params
+    ws_send(sock, 1, json.dumps(req).encode())
     while True:
         text = ws_message(f, sock).decode("utf-8", "replace")
         try:
@@ -715,6 +720,21 @@ def u46_handshake(port, token, deadline):
     refusal("no t=", "/?av=0&client=emu", -32010, 1008)
     wrong = "0" * 32 if token != "0" * 32 else "1" * 32
     refusal("a wrong t=", "/?av=0&t=%s&client=emu" % wrong, -32011, 1008)
+    sock, f = holder(port, token, deadline)
+    try:
+        say("u46: t= and client=emu: ping answers; the board is held")
+        e = refusal("a second connection while emu holds", "/?av=0", -32001, 1013)
+        m = re.search(r"held by emu \(([0-9.]+):[0-9]+\)", e.get("message", ""))
+        if not m or e.get("data") != {"port": 4312}:
+            raise Failed("u46: the busy refusal does not name emu with its address or lacks data {port: 4312}: %s" % json.dumps(e))
+        return m.group(1)
+    finally:
+        ws_close(sock)
+
+
+def holder(port, token, deadline):
+    """A connection that holds the board (t= and client=emu) and has had its ping answered: the socket and its reader. A refusal while the connection
+    before is still being dropped is tried again (at most 10 s)."""
     t_end = min(deadline, time.time() + 10)
     while True:
         sock, f = ws_open(port, holder_target(token))
@@ -726,19 +746,132 @@ def u46_handshake(port, token, deadline):
             if time.time() > t_end:
                 raise Failed("u46: t= and client=emu: refused (%s %r)" % (c.code, c.reason))
             time.sleep(0.2)
-    try:
-        if "result" not in json.loads(text):
-            raise Failed("u46: t= and client=emu: ping answered %s" % text)
-        say("u46: t= and client=emu: ping answers; the board is held")
-        e = refusal("a second connection while emu holds", "/?av=0", -32001, 1013)
-        if "held by emu (" not in e.get("message", "") or e.get("data") != {"port": 4312}:
-            raise Failed("u46: the busy refusal does not name emu or lacks data {port: 4312}: %s" % json.dumps(e))
-    finally:
-        try:
-            ws_send(sock, 8, struct.pack(">H", 1000))
-        except OSError:
-            pass
+    if "result" not in json.loads(text):
         sock.close()
+        raise Failed("u46: t= and client=emu: ping answered %s" % text)
+    return sock, f
+
+
+def ws_close(sock):
+    try:
+        ws_send(sock, 8, struct.pack(">H", 1000))
+    except OSError:
+        pass
+    sock.close()
+
+
+# ---- U46 P3: the streams (§3.7, D5, D9; the FPGA's generators as ue2emu models them, its spec S24) -------------------------------------------------
+VIC_DGRAM, AUDIO_DGRAM = 780, 770                                  # S24 §3: 12 + 768 (4 lines of 384 pixels, 4 bits), 2 + 192 stereo s16le frames
+
+
+def udp_listener():
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    s.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 8 << 20)
+    s.bind(("127.0.0.1", 0))
+    return s
+
+
+def udp_take(s, seconds):
+    """Every datagram that reaches s within `seconds`."""
+    out, t_end = [], time.time() + seconds
+    while True:
+        left = t_end - time.time()
+        if left <= 0:
+            return out
+        s.settimeout(left)
+        try:
+            out.append(s.recv(2048))
+        except socket.timeout:
+            return out
+
+
+def vic_check(dgrams):
+    """The VIC datagrams as S24 §3 (and the receiver it names) reads them: 780 bytes, "<HHHHBBH" seq, frame, line (bit 15: the frame's last), width 384,
+    4 lines, 4 bits, encoding 0; a PAL frame is 68 of them, lines 0 to 268. The count, the frames seen, the complete ones."""
+    frames, bad = {}, []
+    for d in dgrams:
+        if len(d) != VIC_DGRAM:
+            bad.append("a datagram of %d bytes" % len(d))
+            continue
+        seq, frame, line, width, lines, bits, enc = struct.unpack_from("<HHHHBBH", d)
+        if (width, lines, bits, enc) != (384, 4, 4, 0) or (line & 0x7FFF) % 4 or (line & 0x7FFF) > 268 or bool(line & 0x8000) != ((line & 0x7FFF) == 268):
+            bad.append("header seq %d frame %d line 0x%04x width %d lines %d bits %d encoding %d" % (seq, frame, line, width, lines, bits, enc))
+            continue
+        frames.setdefault(frame, set()).add(line & 0x7FFF)
+    complete = sum(1 for ls in frames.values() if ls == set(range(0, 272, 4)))
+    return len(dgrams), len(frames), complete, bad[:5]
+
+
+def audio_check(dgrams):
+    """The audio datagrams (S24 §3): 770 bytes, a 16-bit sequence and 192 stereo s16le frames. The count, the sequence steps that are not +1, the bad sizes."""
+    sizes = [len(d) for d in dgrams if len(d) != AUDIO_DGRAM]
+    seqs = [struct.unpack_from("<H", d)[0] for d in dgrams if len(d) == AUDIO_DGRAM]
+    gaps = sum(1 for a, b in zip(seqs, seqs[1:]) if (b - a) & 0xFFFF != 1)
+    return len(dgrams), gaps, sizes[:5]
+
+
+def u46_streams(port, token, host, deadline):
+    """stream/start sends the FPGA's picture and sound (in ue2emu its stream generators, S24) to `host`, the address the guest sees this script's
+    connections come from (the busy refusal names it): ue2emu's user-mode network hands a datagram to that address to this machine's 127.0.0.1. Each
+    kind: started, the datagrams arrive as S24 §3 lays them out, stream/stop answers and they stop; ping lists both methods; a kind of its own and no ip
+    are refused with -32602; then both started and the holder's connection closed: its end stops them (D9). The two-byte datagrams the base's
+    stream.start_to sends while it asks ARP for the address are not stream datagrams and are left out."""
+    def call(sock, f, method, params):
+        a = json.loads(ws_call(sock, f, method, params=params))
+        if "result" not in a:
+            raise Failed("u46: %s %s: %s" % (method, json.dumps(params), json.dumps(a)))
+        return a["result"]
+
+    def data(s, seconds):
+        return [d for d in udp_take(s, seconds) if len(d) != 2]
+
+    def silent(s, what):
+        data(s, 1.0)                                               # what was on its way when the stream stopped
+        late = data(s, 2.0)
+        if late:
+            raise Failed("u46: %s: %d datagrams still came 1 to 3 s after it" % (what, len(late)))
+
+    lv, la = udp_listener(), udp_listener()
+    try:
+        ports = {"video": lv.getsockname()[1], "audio": la.getsockname()[1]}
+        sock, f = holder(port, token, deadline)
+        try:
+            methods = json.loads(ws_call(sock, f, "ping"))["result"]["capabilities"]["methods"]
+            if "stream/start" not in methods or "stream/stop" not in methods:
+                raise Failed("u46: ping's methods lack stream/start or stream/stop: %s" % methods)
+            for params, want in (({"kind": "debug", "ip": host}, "kind must be"), ({"kind": "video"}, "ip is needed")):
+                a = json.loads(ws_call(sock, f, "stream/start", params=params))
+                if a.get("error", {}).get("code") != -32602 or want not in a["error"].get("message", ""):
+                    raise Failed("u46: stream/start %s: want -32602 (%s), got %s" % (json.dumps(params), want, json.dumps(a)))
+            say("u46: streams: ping lists stream/start and stream/stop; kind \"debug\" and no ip refused with -32602")
+            for kind, s, check in (("video", lv, vic_check), ("audio", la, audio_check)):
+                dest = "%s:%d" % (host, ports[kind])
+                r = call(sock, f, "stream/start", {"kind": kind, "ip": host, "port": ports[kind]})
+                if r != {"kind": kind, "dest": dest, "message": "Streaming to %s" % dest}:
+                    raise Failed("u46: stream/start %s: %s" % (kind, json.dumps(r)))
+                got = data(s, 3.0)
+                res = check(got)
+                say("u46: stream/start %s -> %s; 3 s at 127.0.0.1:%d: %s" % (kind, json.dumps(r), ports[kind], json.dumps(res)))
+                if not got or res[-1] or (kind == "video" and not res[2]):
+                    raise Failed("u46: the %s stream: %s" % (kind, json.dumps(res)))
+                r = call(sock, f, "stream/stop", {"kind": kind})
+                if r != {"kind": kind, "stopped": True}:
+                    raise Failed("u46: stream/stop %s: %s" % (kind, json.dumps(r)))
+                silent(s, "stream/stop %s" % kind)
+                say("u46: stream/stop %s -> %s; none came 1 to 3 s after it" % (kind, json.dumps(r)))
+            for kind in ("video", "audio"):
+                call(sock, f, "stream/start", {"kind": kind, "ip": host, "port": ports[kind]})
+            n = (len(data(lv, 1.0)), len(data(la, 1.0)))
+            if not all(n):
+                raise Failed("u46: both streams started: video %d, audio %d datagrams in 1 s" % n)
+        finally:
+            ws_close(sock)
+        silent(lv, "the holder's end (D9), video")
+        silent(la, "the holder's end (D9), audio")
+        say("u46: both streams started (%d video, %d audio datagrams in 1 s), the holder closed: none came 1 to 3 s after (D9)" % n)
+    finally:
+        lv.close()
+        la.close()
 
 
 # ---- U42: JiffyDOS, the ROM set (docs/specs/U42-jiffydos.md S1-S4; Kawari's K11 test, the names kept) ----------------------------------------------
@@ -1091,8 +1224,10 @@ def run(args, work, state):
     answer = ping(mon_port, deadline, holder_target(rest.token))
     say("ping (TCP 4312 at 127.0.0.1:%d, t= and client=emu), %.1f s after ue2emu's start: %s" % (mon_port, time.time() - t0, answer))
     u46_ping(answer, man)
-    u46_handshake(mon_port, rest.token, deadline)
+    host = u46_handshake(mon_port, rest.token, deadline)
     say("u46: handshake checks done, %.1f s after ue2emu's start" % (time.time() - t0))
+    u46_streams(mon_port, rest.token, host, deadline)
+    say("u46: stream checks done, %.1f s after ue2emu's start" % (time.time() - t0))
     u45_checks(rest, ctl, (stock_k, stock_d, stock_b, stock_c))
     say("u45: ROM row checks done, %.1f s after ue2emu's start" % (time.time() - t0))
     k11_checks(rest, ctl, stock_k, stock_d)
