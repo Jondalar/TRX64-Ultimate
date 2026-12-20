@@ -187,6 +187,11 @@ Found by the checks, fixed in the test: ue2emu writes its `SB_LOAD` line into th
 line + `deo(0)`); the check puts the console line together again. The EasyFlash variant wrote the border after the bank's routine, 9
 lines later than the model; it writes it first now. The scrub checks end with the menu's Reset, as `u45` and `k11` type BASIC lines.
 
+Where they run: the checks read the VIC window at fixed coordinates of ue2emu's 1920 x 1080 output png, which ue2emu writes from S45 on
+(0.8.0 and later). CI's emulator job runs MultiCore's emu image (`matrix.yml`, ue2emu 0.7.0), whose png is the frame at its own size:
+there `emu_ops.py` prints "u47s: NOT RUN" with the version and goes on (run 50684779993 failed reading the 0.7.0 png before this guard).
+So the scrub checks run in `pack_cor.sh --emu` with ue2emu 0.8.x (the results above: 0.8.2), not in CI, until that image moves.
+
 ## 7. History
 
 - **2026-12-20:** built (D1-D6). `pack_cor.sh --emu`: `trx64u.cor` 3,935,886 B (sha256 79c90b5f...00b7d1, the same from a second build;

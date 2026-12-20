@@ -1070,6 +1070,21 @@ def u47_scrub_files(stick):
             f.write(data)
 
 
+# The scrub checks place the VIC window in the png at fixed output coordinates (U47S_LIVE, U47S_STILL). ue2emu writes the png at the output size
+# (1920 x 1080 for TRX64) from S45 on, first released in 0.8.0; 0.7.0 (MultiCore's emu image in CI) writes the frame at its own size.
+U47S_MIN_UE2EMU = (0, 8, 0)
+
+
+def ue2emu_version(path):
+    """ue2emu --version ('ue2emu 0.8.2') as a tuple; (0,) when it answers nothing that parses."""
+    try:
+        out = subprocess.run([path, "--version"], capture_output=True, text=True, timeout=20).stdout
+    except (OSError, subprocess.SubprocessError):
+        return (0,)
+    m = re.search(r"(\d+)\.(\d+)\.(\d+)", out)
+    return tuple(int(x) for x in m.groups()) if m else (0,)
+
+
 def u47_scrub_checks(rest, ctl, log_path, work, wav, mon_port):
     log = U47Log(log_path)
     b = Bench(rest, ctl, "u47s")
@@ -1392,8 +1407,13 @@ def run(args, work, state):
     say("ping (TCP 4312 at 127.0.0.1:%d), %.1f s after ue2emu's start: %s" % (mon_port, time.time() - t0, answer))
     u47_checks(rest, ctl, log)
     say("u47: Timewarp still checks done, %.1f s after ue2emu's start" % (time.time() - t0))
-    u47_scrub_checks(rest, ctl, log, work, os.path.join(work, "audio.wav"), mon_port)
-    say("u47s: Timewarp scrub checks done, %.1f s after ue2emu's start" % (time.time() - t0))
+    emu_v = ue2emu_version(args.ue2emu)
+    if emu_v < U47S_MIN_UE2EMU:
+        say("u47s: NOT RUN: ue2emu %s writes its png at the picture's own size; the scrub checks read the 1920 x 1080 output (ue2emu S45, "
+            "%s and later). They run with pack_cor.sh --emu and a newer ue2emu." % (".".join(map(str, emu_v)), ".".join(map(str, U47S_MIN_UE2EMU))))
+    else:
+        u47_scrub_checks(rest, ctl, log, work, os.path.join(work, "audio.wav"), mon_port)
+        say("u47s: Timewarp scrub checks done, %.1f s after ue2emu's start" % (time.time() - t0))
     u45_checks(rest, ctl, (stock_k, stock_d, stock_b, stock_c))
     say("u45: ROM row checks done, %.1f s after ue2emu's start" % (time.time() - t0))
     k11_checks(rest, ctl, stock_k, stock_d)
