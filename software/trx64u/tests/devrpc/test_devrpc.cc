@@ -240,9 +240,10 @@ static bool fs_rename(const char *from, const char *to)
     g_files.erase(from);
     return true;
 }
+static std::string g_core = "/Usb0/cores/trx64u/";
 static bool ctx_core_folder(const char *sub, char *out, int n)
 {
-    snprintf(out, (size_t)n, "%s", g_has_folder ? (std::string("/Usb0/cores/trx64u/") + sub).c_str() : "");
+    snprintf(out, (size_t)n, "%s", g_has_folder ? (g_core + sub).c_str() : "");
     return g_has_folder;
 }
 extern "C" int plat_media(int role, char *buf, int len)
@@ -921,6 +922,40 @@ static void machine(void)
     g_state.clear();
 }
 
+// §3.10: a path a held medium would not be named by (over 190 characters with an extension of 4) is refused before a file is made; 190 is taken
+static void held_path(void)
+{
+    file_tables(true);
+    std::string sha = sha_hex("x");
+    std::string id = "/Usb0/" + std::string(160, 'f') + "/";             // the folder: id + "c64re", the name "<n>-a.prg"
+    g_dirs = { "/Usb0", id.substr(0, id.size() - 1) };
+    g_core = id;
+    std::string folder = id + "c64re";
+    std::string name = "a.prg";
+    for (int pad = 0; pad < 40; pad++) {                                  // the first name whose path and an extension of 4 pass 190
+        std::string nm = std::string(pad, 'n') + name;
+        std::string a = begin(nm, 1, sha);
+        if (a.rfind("{\"id\":", 0) == 0) {
+            std::string u = field(a, "id");
+            size_t len = folder.size() + 1 + u.size() - 1 + 1 + nm.size();   // "<n>-<name>": n is the id without its 'u'
+            CHECK(len + 4 <= 190);
+            CHECK(req(devrpc_upload_abort, "upload/abort", "{\"id\":\"" + u + "\"}") == "{\"ok\":true}");
+            continue;
+        }
+        CHECK(a == "error -32013 upload/begin: the core folder's path is too long to keep a mounted upload (190 characters with the file's name): " + folder);
+        size_t files = 0;
+        for (auto &f : g_files) {
+            files += f.first.rfind(folder + "/", 0) == 0;
+        }
+        CHECK(files == 0 && g_held == 0);                                 // nothing made in the folder, nothing held
+        CHECK(pad > 0);                                                   // a shorter name was taken first
+        g_core = "/Usb0/cores/trx64u/";
+        return;
+    }
+    CHECK(!"no name was refused");
+    g_core = "/Usb0/cores/trx64u/";
+}
+
 int main(void)
 {
     tables(true, true);
@@ -949,6 +984,7 @@ int main(void)
     uploads();
     media();
     machine();
+    held_path();
 
     printf("test_devrpc: %d checks, %d failed\n", g_checks, g_fails);
     return g_fails ? 1 : 0;

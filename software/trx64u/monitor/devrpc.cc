@@ -91,6 +91,10 @@ bool stream_stop(int id, OpResult *res)
 #define UPLOAD_NAME_MAX 48                 // characters of the given name kept (§3.10)
 #define PATH_CAP    256                    // the folder and a file in it; a longer path is refused (core_folder answers false when it does not fit)
 #define LIST_N      16                     // entries of one listing of the folder (a heap block while upload/begin cleans it)
+// The longest upload path a held medium is still named by: the base passes a slot's spec in Settings::MOUNT_VAL_LEN (200) bytes with its NUL
+// (MultiCore coreapp/src/hookhost.cc), and a drive's spec puts "unlinked " (9 characters) before the path (coreapp/cores/cbm1541.cc drive_spec). A
+// longer path is named by no role (plat_media answers 0), so the next upload/begin would remove the file while it is mounted.
+#define HELD_PATH_MAX 190
 
 // The open upload, from api->mem between upload/begin and its end (app/toml_b.toml counts it in the monitor's heap_peak): the file, its number, the
 // bytes promised and received, the hash so far and the one promised, the first bytes (the content's type at upload/end) and the file's name in the
@@ -782,6 +786,11 @@ extern "C" void devrpc_upload_begin(const devrpc_req_t *r)
     if (!join(path, folder, u->name)) {
         g_mon_api->mem->free(u);
         refuse(RPC_REFUSED, M, "the core folder's path and the name are too long: ", folder);
+        return;
+    }
+    if (strlen(path) + 4 > HELD_PATH_MAX) {                              // upload/end may give the name an extension of 4
+        g_mon_api->mem->free(u);
+        refuse(RPC_REFUSED, M, "the core folder's path is too long to keep a mounted upload (190 characters with the file's name): ", folder);
         return;
     }
     if (!fs->save(path, &none, 0) || !(u->f = fs->open(path, true)) || !fs->writable(u->f)) {

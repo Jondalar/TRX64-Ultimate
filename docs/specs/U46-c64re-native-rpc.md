@@ -249,8 +249,9 @@ stream's frame, 384 x 240 at 60 Hz (`udp_stream.v` `LINES_60`).
   (MultiCore `coreapp/cores/c64_cart.cc` `c64_cart_path`), the slot "Cartridge" gives it as its spec (`base/c64core.cc` `c64_hook_slot_spec`),
   `ctx.media_source` hands it on (P5, measured in the emulator). A program needs no keeping: `prg.run`, `prg.load` and `prg.load_reset` read the
   file before they answer. The base passes a slot's spec in 200 bytes (MultiCore `coreapp/src/hookhost.cc` `s_spec`, `Settings::MOUNT_VAL_LEN`):
-  a held path of 200 characters or more is named by no role and would be removed (the folder `/SD/cores/trx64u/c64re` and a name of at most 64
-  make 87). It lists 16 entries at a time (`SvcFs::list_long`, whole names, base 3.3; else `SvcFs::list`)
+  a drive's spec puts `unlinked ` (9 characters) before the path (`coreapp/cores/cbm1541.cc` `drive_spec`), so a held path over 190 characters
+  is named by no role and would be removed. `upload/begin` therefore refuses (-32013) when the folder, the name and an extension of 4 would
+  pass 190 (the folder `/SD/cores/trx64u/c64re` and a name of at most 64 make 87). It lists 16 entries at a time (`SvcFs::list_long`, whole names, base 3.3; else `SvcFs::list`)
   until a pass removes nothing. `upload/abort`, a failed write, a hash mismatch, a failed rename and the holder's end (D9) remove the open
   upload's file.
 
@@ -505,3 +506,7 @@ Found on the way (no code changed here):
   off sent to the control module` (ue2emu's control module records it, the machine runs on, ping answers after). P1-P5's checks, U45 and K11
   pass. Not run: the board (P8), a 1571 or 1581 drive type in the emulator (host test only), a real power off (ue2emu's `run` does not act on
   it), the answer of `session/power` reaching the client before the board goes.
+- **2026-12-20: held paths over 190 characters refused** (P6's report: a held path the base cannot name would be removed by the next
+  `upload/begin`). `devrpc.cc` `HELD_PATH_MAX` 190 (the spec's 200 bytes with the NUL, less a drive spec's `unlinked `): `upload/begin` refuses
+  with -32013 when the folder, the name and an extension of 4 pass it, before a file is made. `tests/devrpc` 263 checks (the first name that
+  passes is refused, the ones before taken, nothing made); the negative control (no check) fails 35.
