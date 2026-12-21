@@ -5,9 +5,10 @@
 // drew a bar of their own from the same states over it (screens.cc build_timeline), 0.4.5 draws none (MultiCore T256 D12).
 // U18 (the ring library on the SDK): the registrations are the static tables of ringops_record() (lib_ring.cc hands them out), settings are read
 // through api->ops->state("set.<Key>"), the dumps are operations the menu steps (trx_dump_*), the menu's write protocol and the target path are the ctx
-// group's; ring.init starts the engine (the core's start hook calls it), ring.poll is the library's poll and ring.unfreeze the menu's rewind at its close
-// (the core hook menu_closed calls it); the last two were calls of the core application's main loop. The machine a file describes is ringmachine.cc's,
-// for these operations and the exported table alike.
+// group's; ring.init starts the engine (the core's start hook calls it), ring.poll is the library's poll, ring.freeze the freeze's poll (the core
+// hook freeze_start calls it, U47 part 3) and ring.unfreeze the menu's rewind at its close (the core hook menu_closed calls it). ring.still opens and
+// closes the Timewarp page's still (the export "ringstill" calls it from the core hook menu_video, U47). The machine a file describes is ringmachine.cc's, for these operations
+// and the exported table alike.
 #include "ringops.h"
 #include "trx_ring.h"
 #include "trx_c64re.h"
@@ -78,7 +79,6 @@ static int go_to(int idx, char *msg, int msglen)
         int i = was ? trx_ring_find(held.seq) : -1;
         if (i >= 0) {
             g_sel = i;
-            trx_ring_set_pending(i);
         }
         r_snprintf(msg, msglen, "%s", trx_ring_error(err));
         return OPE_FAILED;
@@ -94,9 +94,8 @@ static int go_to(int idx, char *msg, int msglen)
     } else if (k == 0) {
         g_glyph = 3;
     }
-    g_sel = k;
-    trx_ring_set_pending(k);
-    return OPE_OK;
+    g_sel = k;                                                     // no rewind made pending: only RETURN does that (op_resume), as the firmware's
+    return OPE_OK;                                                 // timewarp_action (trx_timewarp_ui.cc:345-347); any other way out goes to the newest
 }
 
 // After a move the machine stands on another frame (also after a failed run, which may have drawn one): the still under the Timewarp page shows it with the
@@ -134,15 +133,15 @@ static int op_live(CoreCtx *, const OpArgs &, OpOut &o)
     return painted(to_newest(o));
 }
 
-// RUN/STOP and the left arrow: the menu closes and the machine goes on from the newest frame (a frame shown is not a place to run on from). The still is
-// not painted again: the key closes the menu right after this (menu.toml), so the page goes, and a paint would hold the close for its time (a frame()
-// of the whole still). A caller that runs tw.cancel with the page left open (REST) sees the still of the frame shown before until the next step.
-static int op_cancel(CoreCtx *, const OpArgs &, OpOut &o)
+// RUN/STOP and the left arrow: the menu closes and the machine goes on from the newest frame (a frame shown is not a place to run on from), as the
+// firmware's leave(false) (trx_timewarp_ui.cc:241-257, 297-299): no frame is run here; the rewind from the scrub's state to the newest frame is the
+// unfreeze's (ring.cc trx_ring_unfreeze, with nothing pending). The still is not painted again: the key closes the menu right after this (menu.toml).
+// A caller that runs tw.cancel with the page left open (REST) sees the still of the frame shown before until the next step.
+static int op_cancel(CoreCtx *, const OpArgs &, OpOut &)
 {
-    if (g_sel >= 0 && trx_ring_count() > 0) {
-        to_newest(o);
-    }
+    g_sel = -1;
     g_glyph = 0;
+    trx_ring_set_pending(-1);
     return OPE_OK;
 }
 
@@ -552,12 +551,14 @@ static const char *st_stopped(CoreCtx *)
 static const ArgSpec value_arg[] = { ARG_INT("value", -100000, 100000) };
 static const ArgSpec name_arg[] = { ARG_STRING("name", 55) };
 static const ArgSpec path_arg[] = { ARG_PATH("path") };
+static const ArgSpec behind_arg[] = { ARG_INT("behind", 0, 1) };
 
 // ---- the engine's start, the library's poll and the menu's close (U18: calls of the core application's main loop before) ------------------------
 // ring.init: the core's start hook (core_hooks.h `start`, in the base library) calls it once the api's groups exist; ring_register cannot (they are null
 // there). The engine starts on the first call only; later calls answer the same and change nothing.
 static int op_start(CoreCtx *, const OpArgs &, OpOut &o)
 {
+    tw_still_init();                                // the still's mutex, before the menu can open (twstill.cc page)
     const char *why = trx_ring_engine_init();
     if (why) {
         r_snprintf(o.msg, o.msglen, "%s", why);
@@ -576,6 +577,16 @@ static int op_poll(CoreCtx *, const OpArgs &, OpOut &)
     return OPE_OK;
 }
 
+// ring.freeze: a freeze began (the core hook freeze_start of the base library, on the main loop, the machine stopped, no core lock): the timeline up to
+// the frozen frame (trx_ring_poll; not ring.poll's delayed start of the engine, which needs a running machine). The core's poll does not run while
+// frozen (lib_ring.cc when_frozen false) and ran up to TRX_RING_POLL_MS before the freeze, so without it the newest frame of the Timewarp page, every
+// step from it and tw.* through REST would be that many frames old (the firmware's timewarp_action polls before its page, trx_timewarp_ui.cc:333).
+static int op_freeze(CoreCtx *, const OpArgs &, OpOut &)
+{
+    trx_ring_poll();
+    return OPE_OK;
+}
+
 // ring.unfreeze: the menu closes; the core hook menu_closed (base library) calls it on the menu task with the machine still stopped and without the core
 // lock: the frame chosen in the Timewarp bar is where the machine runs on. A state file made pending (trx_c64re_set_pending, trx_trxring_set_pending) goes
 // in here as well. A dump the menu was still stepping is dropped with its partial file: the machine runs on from here, and its next step would describe
@@ -583,6 +594,8 @@ static int op_poll(CoreCtx *, const OpArgs &, OpOut &)
 static int op_unfreeze(CoreCtx *, const OpArgs &, OpOut &)
 {
     dump_drop();
+    g_sel = -1;                                                    // the next page starts at the newest frame (the firmware's init: back = 0)
+    g_glyph = 0;
     if (trx_ring_pending()) {
         trx_ring_unfreeze();
     }
@@ -595,8 +608,8 @@ static int op_unfreeze(CoreCtx *, const OpArgs &, OpOut &)
     return OPE_OK;
 }
 
-// The registrations, in the order ringops_register() made them (contributor "timewarp"), plus ring.init (the engine), ring.poll and
-// ring.unfreeze.
+// The registrations, in the order ringops_register() made them (contributor "timewarp"), plus ring.init (the engine), ring.poll, ring.freeze
+// (U47 part 3: the freeze's poll), ring.unfreeze and ring.still (U47: the Timewarp page's still, twstill.cc).
 static const LibOpDecl ops[] = {
     { "tw.step", value_arg, 1, op_step },
     { "tw.seconds", value_arg, 1, op_seconds },
@@ -617,7 +630,9 @@ static const LibOpDecl ops[] = {
     { "ring.fx", value_arg, 1, fx_ring },
     { "ring.init", 0, 0, op_start },
     { "ring.poll", 0, 0, op_poll },
+    { "ring.freeze", 0, 0, op_freeze },
     { "ring.unfreeze", 0, 0, op_unfreeze },
+    { "ring.still", behind_arg, 1, tw_still_op },
 };
 static const LibStateDecl states[] = {
     { "machine.suggest.c64re", st_suggest_c64re },

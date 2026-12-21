@@ -25,10 +25,12 @@
 #  - ci/sims.txt: every bench's script exists
 # core:trx64u:
 #  - software/trx64u (U18): the pinned SDK's reverse lint (rtl_check.py lint-src) on our libraries' sources and uci/; the SDK from SDK_FETCH
-#    (fetch_sdk.sh: --release, the default, MultiCore's release in the builds repository; --download, our Gitea registry, for a pin with sdk_package)
+#    (fetch_sdk.sh: --release, the default, the release in sdk.pin's sdk_repository; --download, our Gitea registry, for a pin with sdk_package)
 #  - c64_basic's TOML A against designs/c64_basic (the same SDK's rtl_check.py check)
 #  - the monitor socket's handshake and gate (U24 T2, U46 P1, P1b): software/trx64u/tests/monsrv/run.sh, a host test against the same SDK's headers
 #  - the device's methods of the monitor socket (U46 P2-P7): software/trx64u/tests/devrpc/run.sh, a host test against the same SDK's headers
+#  - the Timewarp still's place (U47 part 3): software/trx64u/tests/twgeom/check.py, ring/twgeom.h against hdmi_modes.vh's modes and scales (the
+#    still's rectangle is the live picture's, every row and scale), and its selftest
 set -uo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 cd "$ROOT"
@@ -187,6 +189,8 @@ check "the device methods of the monitor socket (host test, U46 P2-P7)" bash -c 
   [ -f "$T/sdk.pin" ] || exit 0
   sh "$T/build.sh" --check || exit 1
   sh "$T/tests/devrpc/run.sh"'
+check "the Timewarp still's place (host test, U47 part 3)" bash -c '
+  python3 -I software/trx64u/tests/twgeom/check.py && python3 -I software/trx64u/tests/twgeom/check.py --selftest'
 fi
 
 if [ ${#fails[@]} -gt 0 ]; then echo "FAILED: ${fails[*]}"; exit 1; fi

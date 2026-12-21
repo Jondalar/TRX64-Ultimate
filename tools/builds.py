@@ -7,6 +7,7 @@
   tools/builds.sh latest [--ref main]         the tag <prefix><slug>-<sha8> of the newest published pre-release on the first-parent line of REF (default main) of this checkout
   tools/builds.sh files <tag>                 the asset names of a published release
   tools/builds.sh fetch <tag> <asset> <dest>  one asset into <dest> (a file name, or a directory: it keeps the asset's name)
+  --repo OWNER/NAME                           (any command) that repository instead of MC_BUILDS_REPO: the SDK's release, sdk.pin sdk_repository (fetch_sdk.sh)
 
   env  MC_BUILDS_REPO, BUILDS_TAG_PREFIX  default from ci/pkg.env;  BUILDS_API  default https://api.github.com;  GH_TOKEN  optional (the rate limit only; it is sent to the API, never to an asset address)
 
@@ -178,16 +179,26 @@ def fetch(api, tag, name, dest):
 
 def main(argv):
     args = list(argv)
-    ref = "main"
-    if "--ref" in args:
-        i = args.index("--ref")
-        ref = args[i + 1]
-        del args[i:i + 2]
+    ref, repo = "main", None
+    for opt in ("--ref", "--repo"):
+        if opt in args:
+            i = args.index(opt)
+            if i + 1 >= len(args):
+                print(__doc__.split("\n\n")[0], file=sys.stderr)
+                return 2
+            if opt == "--ref":
+                ref = args[i + 1]
+            else:
+                repo = args[i + 1]
+            del args[i:i + 2]
+    if repo is not None and not re.match(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,99}/[A-Za-z0-9][A-Za-z0-9._-]{0,99}$", repo):
+        print("builds: --repo %r is no OWNER/NAME" % repo, file=sys.stderr)
+        return 2
     if not args or args[0] not in ("latest", "files", "fetch") or len(args) != {"latest": 1, "files": 2, "fetch": 4}[args[0]]:
         print(__doc__.split("\n\n")[0], file=sys.stderr)
         return 2
     env = pkg_env()
-    api = Api(os.environ.get("BUILDS_API", "https://api.github.com"), os.environ.get("MC_BUILDS_REPO") or env["MC_BUILDS_REPO"], os.environ.get("GH_TOKEN"))
+    api = Api(os.environ.get("BUILDS_API", "https://api.github.com"), repo or os.environ.get("MC_BUILDS_REPO") or env["MC_BUILDS_REPO"], os.environ.get("GH_TOKEN"))
     try:
         if args[0] == "latest":
             print(latest(api, ref, os.environ.get("BUILDS_TAG_PREFIX", env["BUILDS_TAG_PREFIX"])))

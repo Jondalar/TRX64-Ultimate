@@ -4,8 +4,9 @@
 #   software/trx64u/fetch_sdk.sh <path to the tarball sdk.pin names>
 #   software/trx64u/fetch_sdk.sh --download      (our registry's copy, sdk.pin's sdk_package; the server is GITEA_URL,
 #                                                  which CI sets to its own server, else the url: of the tea login)
-#   software/trx64u/fetch_sdk.sh --release       (the release sdk.pin's sdk_release of the builds repository, U20 D11: tools/builds.sh fetch checks
-#                                                  the asset against the SHA-256 GitHub lists and the release's SHA256SUMS; GitHub's runners and Gitea's CI)
+#   software/trx64u/fetch_sdk.sh --release       (the release sdk.pin's sdk_release of the repository sdk_repository, U20 D11, U47: tools/builds.sh
+#                                                  fetch --repo checks the asset against the SHA-256 GitHub lists and the release's SHA256SUMS; GitHub's
+#                                                  runners and Gitea's CI)
 # The tarball is checked against its sha256 in sdk.pin first; a different file is refused. It unpacks to trx64-sdk-<sdk_version>/
 # whatever its own name (some dev builds carry their commit in it, 0.3.0 and the 0.4.x do not); its VERSION must match the pin (build.sh --check).
 # Only the tarball: the online sub-app is built here from apps/online (build.sh, U20 D22), no longer taken from the SDK's release.
@@ -34,12 +35,14 @@ if [ "$TAR" = --download ]; then
 elif [ "$TAR" = --release ]; then
     mkdir -p "$HERE/.sdk/release"
     REL="$(pin sdk_release)"
+    REPO="$(pin sdk_repository)"
     [ -n "$REL" ] || { echo "fetch_sdk.sh: sdk.pin names no sdk_release" >&2; exit 1; }
+    [ -n "$REPO" ] || { echo "fetch_sdk.sh: sdk.pin names no sdk_repository" >&2; exit 1; }
     TAR="$HERE/.sdk/release/$(pin sdk_tarball)"
     # a tarball the job's cache restored with the pinned hash is not fetched again (the checks below run on it as on a download)
     if ! { [ -f "$TAR" ] && [ "$(sha "$TAR")" = "$SUM" ]; }; then
-        bash "$HERE/../../tools/builds.sh" fetch "$REL" "$(pin sdk_tarball)" "$TAR" || {
-            echo "fetch_sdk.sh: cannot fetch $(pin sdk_tarball) of the release $REL" >&2; exit 1; }
+        bash "$HERE/../../tools/builds.sh" fetch --repo "$REPO" "$REL" "$(pin sdk_tarball)" "$TAR" || {
+            echo "fetch_sdk.sh: cannot fetch $(pin sdk_tarball) of the release $REL in $REPO" >&2; exit 1; }
     fi
 fi
 GOT="$(sha "$TAR")"

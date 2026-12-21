@@ -274,6 +274,15 @@ def main():
         fake.add("sdk-0.0.1-00000000", {"trx64-sdk-0.0.1.tar.gz": b"TAR"})
         dest = os.path.join(td, "sdk.tgz")
         expect("builds: fetch a good asset", run(["tools/builds.py", "fetch", "sdk-0.0.1-00000000", "trx64-sdk-0.0.1.tar.gz", dest], base), 0, "fetched")
+        # U47: the SDK's release lies in its own repository (sdk.pin sdk_repository, fetch_sdk.sh --release passes it as --repo)
+        other = dict(base, MC_BUILDS_REPO="other/elsewhere")
+        expect("builds: --repo names the repository, not MC_BUILDS_REPO",
+               run(["tools/builds.py", "fetch", "--repo", REPO, "sdk-0.0.1-00000000", "trx64-sdk-0.0.1.tar.gz", os.path.join(td, "sdk2.tgz")], other), 0, "fetched")
+        expect("builds: --repo of another repository finds no release there",
+               run(["tools/builds.py", "fetch", "sdk-0.0.1-00000000", "trx64-sdk-0.0.1.tar.gz", os.path.join(td, "sdk3.tgz"), "--repo", "other/sdk"], base), 1,
+               "no release sdk-0.0.1-00000000 in other/sdk")
+        expect("builds: a --repo that is no OWNER/NAME is refused",
+               run(["tools/builds.py", "fetch", "--repo", "builds", "sdk-0.0.1-00000000", "trx64-sdk-0.0.1.tar.gz", os.path.join(td, "sdk4.tgz")], base), 2, "no OWNER/NAME")
         fake.releases.clear()
         fake.add("sdk-0.0.1-00000000", {"trx64-sdk-0.0.1.tar.gz": b"TAR"}, bad_digest="trx64-sdk-0.0.1.tar.gz")
         expect("builds: a wrong digest is refused", run(["tools/builds.py", "fetch", "sdk-0.0.1-00000000", "trx64-sdk-0.0.1.tar.gz", os.path.join(td, "x")], base),

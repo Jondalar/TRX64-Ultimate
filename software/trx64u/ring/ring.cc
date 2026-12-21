@@ -105,11 +105,37 @@ static uint32_t cnt_now[2];         // the last LOG_CNT 0/1 read
 static volatile int pending = -1;   // the freeze menu's choice (timeline index)
 static uint32_t log_rd;             // the observer log reader (trx_ring_log_read): the next stream 1 record to look at
 static bool log_have;               // log_rd is valid
-static volatile bool scrubbing;     // a Timewarp scrub holds the machine (§16.7 below)
+static volatile bool scrubbing;     // a Timewarp scrub holds the machine (§16.7 below); set only by scrub_hold
 static TrxReuGate reu_gate;         // A08: the REU is on, the ring is off
 // A08: the REU's enable, as the machine has it now. The ring does not record the REU's contents, so
 // while it is on there is no ring (trx_ring_reu_sync) and no way into it (E_REU).
 static inline bool reu_on(void) { return CART_RD(reu) != 0; }
+
+// U47 (issue #58): the SIDs are silent while a scrub holds the machine, as the firmware silences them from its freeze to its unfreeze (c64.cc
+// backup_io -> freezer_mute_sids, unfreeze -> freezer_unmute_sids). What sounds is what the scrub runs: the rest of the frozen frame
+// (scrub_begin_locked's run on to line 0), every step's frame, a debugger land (scrub_show_locked, land_locked). So the scrub holds the mute from the
+// start of scrub_begin_locked to wherever it ends (scrub_final_locked, commit_locked, the loads). Inside a freeze the freeze holds it too (the trx64u
+// library's core hooks freeze_start .. menu_closed, U47 part 3); a scrub also runs outside one (the monitor's land under a breakpoint, tw.step through
+// REST with the menu closed), so it holds the mute itself. The mixer belongs to the trx64u library (TOML A, blocks audio_mixer and speaker_mixer,
+// owner core), so the ring asks it: u64.mute_sids 1 holds, 0 lets go; the SIDs sound again when no holder is left (u64cfg.cc u64cfg_mute).
+static void scrub_hold(bool on)
+{
+    if (scrubbing == on) {
+        return;
+    }
+    scrubbing = on;
+    const SvcOps *ops = g_ring_api->ops;
+    if (!ops) {
+        return;
+    }
+    const OpIn in = in_int("value", on ? 1 : 0);
+    OpResult r;
+    memset(&r, 0, sizeof(r));
+    const int rc = ops->call("u64.mute_sids", &in, 1, &r);
+    if (rc != OPE_OK) {
+        r_log("[RING] u64.mute_sids(%d) answered %d: %s\n", on ? 1 : 0, rc, r.msg);
+    }
+}
 static bool trace_on = true;       // the trace former runs with the log (trace_ctl)
 
 // LOG_CTRL as the log runs: every tap, the trace, and with flush the machine's flow cut (a
@@ -517,13 +543,22 @@ struct Saved {
 
 // Stops the machine on line 0 (STOP_POS) if it runs, so the VIC's
 // write-only registers keep the values a frame start has; then the stop is
-// held by the app's C64_STOP as a machine pause.
-static void stop_machine(Saved *sv, bool at_line0)
+// held by the app's C64_STOP as a machine pause. run_on (U47, issue #58): a
+// machine that stands already (the base's freeze stops it at once, wherever
+// it is in the frame: Freeze::enter, C64_STOP) is let go to the same stop,
+// so a raster IRQ of the frozen frame that moved the compare ($D012 and
+// $D011 bit 7, which no block carries and replay_vic does not write) has
+// handed it on as a frame start has it. The run is the rest of the frozen
+// frame; its writes are logged like any frame's, so the walk undoes them.
+static void stop_machine(Saved *sv, bool at_line0, bool run_on = false)
 {
     sv->gate = HW_RD(trx_gate_ctrl);
     sv->was_halted = (sv->gate & GATE_HALTED) != 0;
-    if (!sv->was_halted && at_line0) {
+    if (at_line0 && (!sv->was_halted || run_on)) {
         HW_WR(trx_gate_stop_pos, POS_ARM | 12);
+        if (sv->was_halted) {
+            io_stop(false);         // the machine goes on (c64_core.v: after whole frames shut, in its own phase) to the stop
+        }
         if (!wait_reg(DRV_trx_gate_stop_pos_ADDR, POS_HOLDING, POS_HOLDING, 60)) {
             r_log("[RING] no stop on line 0, pausing anywhere\n");
             HW_WR(trx_gate_stop_pos, 0);
@@ -1422,8 +1457,13 @@ static void scrub_keyboard_io(void)
 
 // The first step: the freeze session ends (the machine pause stays), the head
 // is closed at the counts of now, capture off. The log stays on: what the
-// menu writes from here on is undone by the next step.
-static int scrub_begin_locked(void)
+// menu writes from here on is undone by the next step. frame_start: a frozen
+// machine first runs on to line 0 (stop_machine run_on), as the firmware's
+// freeze stands at a frame start (trx_video.cc trx_video_freeze_enter waits
+// for the VSYNC) - the Timewarp's steps; the debugger's land keeps the
+// machine where it stands (a breakpoint is not run past). The SIDs are
+// silent before that run (scrub_hold).
+static int scrub_begin_locked(bool frame_start)
 {
     parse_locked();
     if (!tl_n) {
@@ -1431,7 +1471,8 @@ static int scrub_begin_locked(void)
     }
     scr.mode = CART_RD(mode);
     scr.memonly = HW_RD(c64_dma_mode_memonly) != 0;
-    stop_machine(&scr.sv, true);
+    scrub_hold(true);
+    stop_machine(&scr.sv, true, frame_start);
     io_memonly(false);
     (void)c64_peek(0x0002);          // as restore_locked: the CPU's last writes logged
     drain();
@@ -1451,7 +1492,6 @@ static int scrub_begin_locked(void)
     memset(ram_pg, 0, sizeof(ram_pg));
     memset(cart_pg, 0, sizeof(cart_pg));
     scr.d_now = true;
-    scrubbing = true;
     scrub_keyboard_io();
     return E_NONE;
 }
@@ -1495,7 +1535,7 @@ static int scrub_show_locked(int idx, TrxRestoreStats *st)
     uint16_t t0 = r_ms_timer();
     memset(st, 0, sizeof(*st));
     if (!scrubbing) {
-        int err = scrub_begin_locked();
+        int err = scrub_begin_locked(true);
         if (err) {
             return err;
         }
@@ -1568,7 +1608,7 @@ static int scrub_final_locked(int idx, TrxRestoreStats *st)
     } else {
         err = scrub_walk_locked(idx, &cl);
     }
-    scrubbing = false;
+    scrub_hold(false);
     if (err) {
         // nothing to go back to: the log and capture back on, the machine
         // released as it stands
@@ -1631,7 +1671,7 @@ static int land_locked(int idx, TrxRestoreStats *st)
     wait_reg(DRV_trx_gate_ctrl_ADDR, GATE_HALTED, GATE_HALTED, 100);
     int err = E_NONE;
     if (!scrubbing) {
-        err = scrub_begin_locked();
+        err = scrub_begin_locked(false);
         scr.sv.gate = gate0;        // what commit puts back
     }
     if (!err && (idx < 0 || idx >= tl_n || !ent(idx).block || !reachable(ent(idx), SCRUB_MARGIN))) {
@@ -1696,7 +1736,7 @@ static void commit_locked(void)
     if (!scrubbing) {
         return;
     }
-    scrubbing = false;
+    scrub_hold(false);
     int d = -1;
     if (!scr.d_now) {
         for (int i = tl_n - 1; i >= 0; i--) {
@@ -2394,9 +2434,7 @@ int trx_ring_load_state(const TrxLoadMem *mem, const uint32_t *w, uint16_t x)
     if (dbg_handover()) {
         wait_reg(DRV_trx_gate_ctrl_ADDR, GATE_HALTED, GATE_HALTED, 100);
     }
-    if (scrubbing) {
-        scrubbing = false;          // the file replaces whatever a land or scrub held
-    }
+    scrub_hold(false);              // the file replaces whatever a land or scrub held
     Saved sv;
     stop_machine(&sv, true);
     drain();
@@ -2476,9 +2514,7 @@ int trx_ring_install(const TrxFrame *ents, int n, const TrxLoadMem *mem, trx_are
     if (dbg_handover()) {
         wait_reg(DRV_trx_gate_ctrl_ADDR, GATE_HALTED, GATE_HALTED, 100);
     }
-    if (scrubbing) {
-        scrubbing = false;
-    }
+    scrub_hold(false);
     Saved sv;
     stop_machine(&sv, true);
     drain();

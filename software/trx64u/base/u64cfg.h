@@ -61,13 +61,17 @@ const char *state_sid_map1(CoreCtx *c);
 const char *state_sid_map2(CoreCtx *c);
 const char *state_sid_map3(CoreCtx *c);
 
-// The mixer's registers are write only: the SIDs are silenced through them and given back from the settings (Gideon u64_mute_sids / unmute). Nothing calls
-// the two (nor did anything in the core application at TRX64U-MultiCore 3b8e2955): a freeze hook of this library would.
-void u64cfg_mute_sids(void);
+// The mute of the SIDs and the speaker (U47, issue #58): silent while any holder holds it, the settings' gains once none does (u64cfg.cc). The freeze
+// holds it from the core hook freeze_start to menu_closed (lib_trx64u.cc), the ring's scrub through the operation u64.mute_sids (ring.cc scrub_hold).
+// u64cfg_mute_init makes the mutex that orders the holders (the init hook, c64core.cc). Any task.
+#define U64_MUTE_FREEZE 1u
+#define U64_MUTE_SCRUB 2u
+void u64cfg_mute_init(void);
+void u64cfg_mute(unsigned holder, bool on);
+int op_mute_sids(CoreCtx *c, const OpArgs &a, OpOut &o);
 // T228 R21 (FW u64_config.cc:1277-1283): CTRL+P / CTRL+N held at power-on = PAL / NTSC for this start only (the setting is overridden, never stored). Once per
 // start; the init hook calls it (c64core.cc).
 void u64cfg_power_on_keys(void);
-void u64cfg_restore_mixer(CoreCtx *c);
 
 // The command interface's palette and SID map commands (the export "uci" through UciHooks): what 0 reads the 16 colours, 1 sets all, 2 sets colour idx from
 // rgb[0], 3 resets; the SID map bytes. The core hook menu_video reads the 16 colours with 0 for the ring library's Timewarp bar (lib_trx64u.cc).

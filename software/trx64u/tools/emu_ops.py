@@ -45,9 +45,11 @@ The run, in a work directory made for it (--work: a new or empty directory, else
    its file kept by the upload cleanup while it runs); checks the drive and the machine (U46 P6, u46_machine: session/reset soft and cold to READY.,
    drive 8's status, its power off and on proved by LOAD"$",8, the bare press, drive_reset, session/power off answered and then logged); checks the
    keys and joysticks (U46 P7, u46_input: session/type of PRINT 6*7 to 42 on the screen and of 138 characters into screen RAM, the joystick lines
-   and keys read back from CIA 1 by a program, a RESTORE tap's NMI, session/reset and the holder's end letting go); runs the ROM
-   row checks (U45 step 2, u45_checks: the six file rows set by path through REST, a wrong file refused, "" back to the built-in
-   ROM, a bare name read in the core's own roms folder, F3 is the row's operation) and the JiffyDOS checks (U42, k11_checks: test ROMs
+   and keys read back from CIA 1 by a program, a RESTORE tap's NMI, session/reset and the holder's end letting go); runs the Timewarp still
+   checks (U47, u47_checks: the page opened through the menu shows the ring library's still, a scrub step paints it again, the page's close
+   removes it, ring.still through REST, and no failure line of the still or the base's heap budget) and the scrub checks (u47_scrub_checks,
+   ue2emu 0.8 and later); runs the ROM row checks (U45 step 2, u45_checks: the six file rows set by path through REST, a wrong file
+   refused, "" back to the built-in ROM, a bare name read in the core's own roms folder, F3 is the row's operation) and the JiffyDOS checks (U42, k11_checks: test ROMs
    made from the emulator's own on the stick's k11/ and in the roms folder, the ROM set across menu Resets, the C64 reading the KERNAL
    and the drive's ROM back); a failure is exit 2; ends ue2emu (control `quit`, then its process group) and prints the lines of its log
    that show the start: the image, the hand-over, the core identified, the libraries loaded, the menu's refusals, the files written,
@@ -55,7 +57,7 @@ The run, in a work directory made for it (--work: a new or empty directory, else
  - It writes the list to --out (else stdout). --check compares the list with the golden as sets of lines (blank and # lines of the
    golden left out, as descrec.py's load_ops does).
 Everything but the list goes to stderr. Exit 0: done (and the list equals the golden); 1: the list differs from the golden; 2: no
-list, no ping answer, a handshake, stream, upload, media, drive, machine, input, ROM row or JiffyDOS check failed (the reason, and the end of ue2emu's log).
+list, no ping answer, a handshake, stream, upload, media, drive, machine, input, Timewarp still or scrub, ROM row or JiffyDOS check failed (the reason, and the end of ue2emu's log).
 Defaults: --ue2emu $UE2EMU, else ~/Development/u64-emulator/target/release/ue2emu; --roms $UE2EMU_ROMS, else
 ~/Development/u64-emulator/firmware/1541ultimate/roms; --timeout 300, the seconds from ue2emu's start to the ping's answer (ue2emu
 gets --max-seconds of that plus 60, so it ends by itself when this script cannot end it).
@@ -644,6 +646,34 @@ def rpc_once(port, method, target="/?av=0"):
         return text
     finally:
         sock.close()
+
+
+class RpcSession:
+    """JSON-RPC 2.0 over one WebSocket of TCP 4312 held open (the monitor library's server takes one client at a time, U46 D2): call() sends a
+    request and returns the answer to it as text, notifications and other ids in between are passed over. token: the UI service's token, which
+    the upgrade carries as t= with client= (holder_target): under the gate an upgrade without it is refused (U46 P1b)."""
+
+    def __init__(self, port, token=None, client="emu"):
+        self.sock, self.f = ws_open(port, holder_target(token, client) if token else "/?av=0")
+        self.id = 0
+
+    def call(self, method, params=None):
+        self.id += 1
+        return ws_call(self.sock, self.f, method, self.id, params)
+
+    def result(self, method, params=None):
+        """call(), the answer's result; an error answer is a failure."""
+        j = json.loads(self.call(method, params))
+        if "result" not in j:
+            raise Failed("TCP 4312: %s %s answered %s" % (method, params, j))
+        return j["result"]
+
+    def close(self):
+        try:
+            ws_send(self.sock, 8, struct.pack(">H", 1000))
+        except OSError:
+            pass
+        self.sock.close()
 
 
 def holder_target(token, client="emu"):
@@ -1750,6 +1780,539 @@ def k11_checks(rest, ctl, stock_k, stock_d):
     expect("S1 back to Standard: the row In use is empty", note(), "")
 
 
+# ---- U47: the Timewarp page's still on the ring library's account (issue #58, docs/specs/U47-timewarp-still-owner.md) --------------------------------
+# The page as the person opens it: menu.screen asks for F1/timewarp (the row "Timewarp..." and its hotkey do the same), the menu button opens the menu
+# there, and the base calls the core hook menu_video(1) (trx64u's lib_trx64u.cc), whose export call hands the page to the operation ring.still, which
+# takes the picture (SDK 0.7.0's screen group, U47 part 3). A scrub step (tw.step, the LEFT key's operation) paints the still again; the menu button
+# closes the menu (the base takes the picture back, the ring's `lost` asks for the close), menu_video(0) gives it back. Then ring.still through REST:
+# behind 1 with the menu closed is refused (take() needs the frozen machine: "[RING] Timewarp still: take: ..."), behind 0 is done. Every other failure
+# of the still logs "[RING] Timewarp still: <why>" (twstill.cc: no memory, take, show, give_back, the operation's answer), the base's budget refusal
+# "... over its declared heap peak ..." (libload.cc alloc_for): either line fails the check.
+U47_SHOWN = "[RING] Timewarp still shown"
+U47_PAINTED = "[RING] Timewarp still painted again"
+U47_BAD = re.compile(r"\[RING\] Timewarp still: |over its declared heap peak")
+
+
+U47_EMU_LINE = re.compile(r"c64: SB_LOAD: ")
+
+
+class U47Log:
+    """ue2emu's log for the checks below: the lines a poll gave after the one a wait took stay for the next wait; every line read goes into `seen`, and a
+    failure line (U47_BAD) ends the check at once."""
+
+    def __init__(self, path):
+        self.log, self.queue, self.seen, self.carry = Log(path), [], [], ""
+        self.log.poll()                                             # the lines before the check
+
+    def lines(self):
+        for l in self.log.poll():
+            # ue2emu writes its SB_LOAD line into the same stream as the firmware's console, also into the middle of a console line (measured:
+            # "[lib] [trx64u] menu_vi" + its line + "deo(0)"): the console line is put together again, the emulator's line kept by itself
+            l, self.carry = self.carry + l, ""
+            m = U47_EMU_LINE.search(l)
+            if m and m.start() > 0:
+                self.carry = l[:m.start()]
+                l = l[m.start():]
+            self.queue.append(l)
+        while self.queue:
+            l = self.queue.pop(0)
+            self.seen.append(l)
+            if U47_BAD.search(l):
+                raise Failed("u47: %s" % l)
+            yield l
+
+    def wait(self, ctl, want, what, limit_s=60):
+        """Emulated time in steps of 200 ms until a line contains `want`."""
+        t0 = time.time()
+        while True:
+            try:
+                for l in self.lines():
+                    if want in l:
+                        return l
+            except Failed as e:
+                raise Failed("%s (%s)" % (e, what))
+            if time.time() - t0 > limit_s:
+                raise Failed("u47: %s: no line with %r within %d s; the log since the check:\n%s" % (what, want, limit_s,
+                                                                                             "\n".join("  " + l for l in self.seen[-20:])))
+            ctl.cmd("wait 200")
+
+    def clean(self, ctl, what, ms):
+        """ms of emulated time, then every line since must be no failure line."""
+        ctl.cmd("wait %d" % ms)
+        try:
+            for _ in self.lines():
+                pass
+        except Failed as e:
+            raise Failed("%s (%s)" % (e, what))
+
+
+def u47_checks(rest, ctl, log_path):
+    """S2: the still shows when the Timewarp page comes, is painted again at a scrub step and goes with the page, without a failure line; ring.still
+    through REST answers done for 1 and 0."""
+    log = U47Log(log_path)
+    b = Bench(rest, ctl, "u47")
+
+    def step(what, want):
+        say("u47: %-62s ok (%s)" % (what, log.wait(ctl, want, what)))
+
+    b.op("menu.screen", screen="F1/timewarp", unless="")
+    ctl.cmd("button")
+    step("the menu opens on Timewarp: menu_video(1)", "[trx64u] menu_video(1)")
+    step("the page's still is shown (ring.still on ring's account)", U47_SHOWN)
+    rest.post("/v1/ops/tw.step?value=-1")                           # its own answer is the ring's; the still is painted again either way (ringops.cc painted)
+    step("a scrub step paints it again (tw.step -1)", U47_PAINTED)
+    ctl.cmd("button")
+    step("the menu closes: menu_video(0)", "[trx64u] menu_video(0)")
+    log.clean(ctl, "the page goes", 1000)
+    say("u47: %-62s ok" % "the still goes with the page (no remove failure)")
+    j = b.op("ring.still", want_ok=False, behind=1)
+    l = None
+    ctl.cmd("wait 500")
+    try:
+        for _ in log.lines():                                       # the refusal's line is a failure line (U47_BAD): it ends the loop
+            pass
+    except Failed as e:
+        l = str(e)
+    if not l or "[RING] Timewarp still: take: " not in l:
+        raise Failed("u47: REST ring.still behind=1 with the menu closed: no line \"[RING] Timewarp still: take: \" (%s; answer %s)" % (l, j))
+    say("u47: %-62s ok (%s)" % ("REST ring.still behind=1, the menu closed: refused, not frozen", j.get("msg", "")))
+    b.op("ring.still", behind=0)
+    log.clean(ctl, "REST ring.still behind=0", 500)
+    say("u47: %-62s ok" % "REST ring.still behind=0: done, no failure line")
+
+
+# ---- U47: Timewarp's scrub as the firmware's (trx64g) Timewarp does it (issue #58) ----------------------------------------------------------------
+# The generated test program of u47_scrub.py (no game data) runs as a PRG, then as an EasyFlash CRT (banks switched every frame, its counter in the
+# cartridge RAM, the split's colour read from the bank in place). Measured:
+#  - the picture: every live picture and every still equals the frame the program draws (u47_scrub.model), colour by colour (TOLERANCE per channel,
+#    the two lines the program writes the VIC in left out), and a still on the counter of a live picture equals that picture;
+#  - the sound, from ue2emu's WAV (--audio-wav: the mixer's output, the gains the library writes applied): the tone while the program runs and after
+#    the close, nothing while the page is open, while it steps and while the frozen menu saves the machine (machine.save_c64re: DMA reads of the
+#    whole machine); the mute's holders from the log: the freeze holds it from freeze_start (before the page's still) and lets go after the ring's
+#    rewind and before the base lets the machine run ("[core] menu closed, machine running"); ring.cc scrub_hold holds it for a scrub outside a
+#    freeze (the land below). The PRG's and the CRT's page is opened again until the freeze left a compare that is not a frame start's (the steps
+#    then need ring.cc's run on to line 0); every session reports where the freeze stopped;
+#  - the first step from the page shows the page's still, the frame drawn last (the core hook freeze_start polls the ring, ring.freeze, as trx64g
+#    polls before its page);
+#  - the ways out: the menu button after steps goes on from the newest frame, RETURN (tw.resume) from the frame shown, on a full timeline,
+#    RUN/STOP (tw.cancel) runs no frame and goes on from the newest (trx_timewarp_ui.cc:241-257, 297-299, 345-347);
+#  - the debugger's land under a breakpoint does not run the program on (ring.cc land_locked);
+#  - white (U47 part 3): no grab taken while the page opens, after a step while it redraws, or as it closes has a white pixel, and no grab after a
+#    step shows a picture drawn in part (each is the still before the step or the one after it: the layer flips whole buffers at a frame start);
+#  - geometry (U47 part 3): the still's rectangle is the live picture's, to the output pixel (u47_scrub.rect), and the pictures agree pixel for
+#    pixel along its four edges (u47_scrub.edge_diff), at 50 Hz on frames of the PRG whose border colours are not black and at 60 Hz (System Mode
+#    NTSC) on the READY screen. ue2emu shows 1080p Fit only (no mode_req: twstill.cc takes row 2 / 8 at Fit); the other rows and scales are
+#    tests/twgeom/check.py's.
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import u47_scrub as u47s                                                    # noqa: E402
+
+U47S_LIVE = (160, 4, 0, 4, 270)          # ue2emu's 1920 x 1080 picture: the VIC window at x 160, 4 x 4 output pixels per VIC pixel, all 270 lines
+# The still under the page (twstill.cc, twgeom.h row 2 Fit): the live window's place, 800 x 540 at factor 2, the 238 lines above the bar (plan y 476).
+U47S_STILL = (160, 4, 0, 4, 238)
+U47S_RECT = (160, 1759, 0, 1079)         # the picture's rectangle at 1080p Fit, 50 and 60 Hz (hdmi_modes.vh rows 2 and 8, scale 1: 1600 x 1080 at 160, 0)
+U47S_MUTED = "[u64cfg] SIDs muted (the freeze holds)"
+U47S_BACK = "[u64cfg] SIDs back, the settings' gains (the freeze let go)"
+U47S_RUNNING = "[core] menu closed, machine running"
+U47S_SPLIT_ROWS = {4 * (v - 16) + k for v in u47s.SPLIT_LINES for k in range(4)}   # the output rows of the lines the program writes the VIC in
+# An EasyFlash still is compared above line 251 only: there the IRQ counts in the cartridge's RAM ($DF00) and sets the border from it. ue2emu keeps
+# EasyFlash's 256 bytes at $DF00 in the slot's own array (u64-emulator c64-bridge slot.rs: EasyFlash io_ram), not in guest DDR, where the ring
+# puts the cartridge RAM back (ring.cc cart_ram_put through c64cart.ram_write): measured, the border of lines 252-253 in a stepped still follows
+# $DF00 as the frozen machine left it, one count on per step. The counter the still shows (cell row 0) is in the C64's RAM and is compared.
+U47S_EF_ROWS = 251 - 16
+U47S_STEP = "[RING] scrub to seq "
+U47S_REWIND = "[RING] scrub rewind to seq "
+# U47S_SKIP (comma separated) leaves checks out one by one, so that a negative control can be run against one check alone: picture (each still and live
+# picture against the frame the program draws), sound (the tone and the silence in the WAV), open (the first step from the page goes to the frame
+# before the frozen one), menu (the menu button after steps goes on from the newest), land (the debugger's land under a breakpoint), return (RETURN),
+# cancel (RUN/STOP), crt (the EasyFlash part). The program still runs and the page still opens and steps where a check left in needs it.
+U47S_CHECKS = ("picture", "sound", "open", "menu", "land", "return", "cancel", "crt", "white", "geometry")
+U47S_IRQ = {"irq0": "lines 300-8", "irq1": "lines 8-183", "irq2": "lines 183-251", "irq3": "lines 251-300"}   # the next IRQ: where the program is
+U47S_IRQ_CMP = {"irq0": 8, "irq1": 183, "irq2": 251, "irq3": 300}         # the raster compare then; a frame start has 8
+U47S_LAND = re.compile(r"\[RING\] land on seq \d+: (\d+) \+ \d+ records")
+# The RAM writes of the PRG's frame up to the breakpoint at irq2: three IRQ entries of 6 stack bytes each (the CPU's 3, the KERNAL's 3 at $FF48) and
+# the 2 vector bytes irq0 and irq1 write; the main loop writes nothing. A land that let the program run on walks back irq2's and irq3's writes too.
+U47S_LAND_WRITES = 22
+
+
+def u47_scrub_files(stick):
+    os.makedirs(os.path.join(stick, "u47"), exist_ok=True)
+    for name, data in (("scrub.prg", u47s.prg()), ("scrub.crt", u47s.crt())):
+        with open(os.path.join(stick, "u47", name), "wb") as f:
+            f.write(data)
+
+
+# The scrub checks place the VIC window in the png at fixed output coordinates (U47S_LIVE, U47S_STILL). ue2emu writes the png at the output size
+# (1920 x 1080 for TRX64) from S45 on, first released in 0.8.0; 0.7.0 (MultiCore's emu image in CI) writes the frame at its own size.
+U47S_MIN_UE2EMU = (0, 8, 0)
+
+
+def ue2emu_version(path):
+    """ue2emu --version ('ue2emu 0.8.2') as a tuple; (0,) when it answers nothing that parses."""
+    try:
+        out = subprocess.run([path, "--version"], capture_output=True, text=True, timeout=20).stdout
+    except (OSError, subprocess.SubprocessError):
+        return (0,)
+    m = re.search(r"(\d+)\.(\d+)\.(\d+)", out)
+    return tuple(int(x) for x in m.groups()) if m else (0,)
+
+
+def u47_scrub_checks(rest, ctl, log_path, work, wav, mon_port):
+    log = U47Log(log_path)
+    b = Bench(rest, ctl, "u47s")
+    shots = os.path.join(work, "u47shots")
+    os.makedirs(shots, exist_ok=True)
+    seq = [0]
+    grabs = {"n": 0}                                                        # the grabs the white check looked at
+    shot = {}                                                               # the last still's picture (step), for the geometry check
+    picture = []                                                            # the stills that differ: reported after the other checks ran
+    skip = {w for w in os.environ.get("U47S_SKIP", "").split(",") if w}
+    if skip - set(U47S_CHECKS):
+        raise Failed("u47s: U47S_SKIP names %s; the checks are %s" % (",".join(sorted(skip - set(U47S_CHECKS))), ",".join(U47S_CHECKS)))
+    if skip:
+        say("u47s: left out by U47S_SKIP: %s" % ",".join(c for c in U47S_CHECKS if c in skip))
+
+    def png(tag):
+        seq[0] += 1
+        path = os.path.join(shots, "%03d-%s.png" % (seq[0], tag))
+        ctl.cmd("png " + path)
+        return u47s.Pic(path)
+
+    def no_white(pic, what):
+        """U47 part 3: a grab of the output has no white pixel (no colour of the program is white; the palettes' white is F7F7F7)."""
+        grabs["n"] += 1
+        white = pic.white_rows()
+        if white and "white" not in skip:
+            raise Failed("u47s: %s: the grab has white pixels in %d rows (the first %d, the last %d)" % (what, len(white), white[0], white[-1]))
+
+    def frame(pic, live, ef, what, soft=False):
+        g = u47s.grid(pic, *(U47S_LIVE if live else U47S_STILL))
+        if ef and not live:
+            g = g[:U47S_EF_ROWS]
+        c = u47s.counter(g)
+        if c is None:
+            raise Failed("u47s: %s: cell row 0 shows no counter" % what)
+        bad = [] if "picture" in skip else u47s.diff(g, u47s.model(c, ef))
+        if bad and soft:
+            picture.append("%s (counter %d): %d pixels differ from the frame the program draws, the first (x, y, seen, drawn) %s, lines %d-%d"
+                           % (what, c, len(bad), bad[:3], 16 + bad[0][1], 16 + bad[-1][1]))
+        elif bad:
+            raise Failed("u47s: %s (counter %d): %d pixels differ from the frame the program draws, the first (x, y, seen, drawn) %s"
+                         % (what, c, len(bad), bad[:4]))
+        return c, g
+
+    def sound(what, ms, want):
+        a = os.path.getsize(wav)
+        ctl.cmd("wait %d" % ms)
+        return heard(what, a, os.path.getsize(wav), want)
+
+    def heard(what, a, z, want):
+        if "sound" in skip:
+            return
+        loud, total, top = u47s.wav_windows(wav, a, z)
+        ok = loud == 0 if want == "silent" else total > 0 and loud >= total * 9 // 10
+        if not ok or total == 0:
+            raise Failed("u47s: %s: %d of %d windows of 20 ms with the tone (peak-to-peak up to %d), wanted %s" % (what, loud, total, top, want))
+        say("u47s: %-62s ok (%d of %d windows with the tone, peak-to-peak up to %d)" % (what, loud, total, top))
+
+    def steps_logged():
+        return sum(1 for l in log.seen if U47S_STEP in l)
+
+    frozen = []                                                             # per page session: the raster compare the freeze left
+
+    def open_page(what, ef=False, moved=False):
+        """The page over the running program. moved: opened again (up to 8 times) until the freeze left a compare that is not the frame start's,
+        so that the session's steps need the run on to line 0."""
+        for k in range(8):
+            b.op("menu.screen", screen="F1/timewarp", unless="")
+            ctl.cmd("button")
+            no_white(png("opening"), what + ": as the page opens")
+            log.wait(ctl, U47_SHOWN, what)
+            no_white(png("opened"), what + ": the still shown")
+            ctl.cmd("wait 300")
+            # where the freeze stopped the program: the IRQ vector ($0314, ue2emu's monitor r) names the next IRQ, so the compare and the lines
+            m = re.search(r"CINV \$0314->\$([0-9a-fA-F]{4})", "\n".join(ctl.cmd("monitor r")))
+            at = {u47s.label(n, ef): n for n in U47S_IRQ}
+            v = int(m.group(1), 16) if m else None
+            if v not in at:
+                raise Failed("u47s: %s: the IRQ vector is %s, none of the program's (monitor r)" % (what, "$%04X" % v if m else "not shown"))
+            if not moved or U47S_IRQ_CMP[at[v]] != 8 or k == 7:
+                frozen.append("%s (compare %d)%s" % (U47S_IRQ[at[v]], U47S_IRQ_CMP[at[v]], ", opened %d times" % (k + 1) if k else ""))
+                return
+            close_page("the page closes, to be opened again elsewhere in the frame")
+            ctl.cmd("wait %d" % (137 + 61 * k))
+
+    def close_page(what):
+        ctl.cmd("button")
+        no_white(png("closing"), what + ": as the page closes")
+        log.wait(ctl, "[trx64u] menu_video(0)", what)
+
+    last = {}
+
+    def step(cur, to, ef, prev, what, exact=True):
+        """tw.step from the frame with counter cur to the frame with counter `to`: the grabs while the page redraws, then the still; returns its
+        counter and grid. The page opens on the newest frame, the one the machine was frozen in, and shows the frame drawn last, the one before it
+        (measured: the page's still is a whole frame of the program, and tw.step -1 from the page shows its counter): from the page cur is the
+        page's counter + 1. exact False: a still older than `to` is accepted (the check "open" left out)."""
+        mark = len(log.seen)
+        j = rest.post("/v1/ops/tw.step?value=%d" % (to - cur))
+        early = [png("redraw"), png("redraw")]
+        log.wait(ctl, U47_PAINTED, what)
+        ctl.cmd("wait 300")
+        last["pic"] = png("still")
+        c, g = frame(last["pic"], False, ef, what, soft=True)
+        if c != to and (exact or c > to):
+            raise Failed("u47s: %s: the still shows counter %d, wanted %d (tw.step answered %s)" % (what, c, to, j))
+        if not any(U47S_STEP in l for l in log.seen[mark:]):
+            raise Failed("u47s: %s: no scrub line in the log" % what)
+        for e in early:
+            no_white(e, what + ": a grab while the page redraws")
+            eg = u47s.grid(e, *U47S_STILL)
+            part = [16 + y for y in range(len(g)) if eg[y] != g[y] and (prev is None or eg[y] != prev[y]) and 16 + y not in u47s.SPLIT_LINES]
+            if part and "white" not in skip:
+                raise Failed("u47s: %s: a grab while the page redraws shows a picture drawn in part: %d lines are neither the still before the step "
+                             "nor the one after it (the first VIC line %d)" % (what, len(part), part[0]))
+        shot["still"] = last["pic"]
+        return c, g
+
+    def geometry(what, lp, sp, y_skip=()):
+        """The still's rectangle is the live picture's and U47S_RECT, and the two agree along its edges, pixel for pixel."""
+        rl, rs = u47s.rect(lp), u47s.rect(sp)
+        if rl != U47S_RECT:
+            raise Failed("u47s: geometry %s: the live picture's rectangle is %s, not %s (left, right, top, bottom)" % (what, rl, U47S_RECT))
+        if rs != rl:
+            raise Failed("u47s: geometry %s: the still's rectangle is %s, the live picture's %s (left, right, top, bottom)" % (what, rs, rl))
+        bad = u47s.edge_diff(lp, sp, rl, y_skip=y_skip)
+        if bad:
+            raise Failed("u47s: geometry %s: along the edges %d output pixels differ, the first (x, y, live, still) %s" % (what, len(bad), bad[:4]))
+        say("u47s: %-62s ok (%s: %d, %d to %d, %d, the edges pixel for pixel)" % ("geometry: the still's rectangle is the live picture's", what,
+                                                                                rs[0], rs[2], rs[1], rs[3]))
+
+    # ---- the PRG: picture, sound, the ways out
+    b.op("prg.run", path="/Usb0/u47/scrub.prg")
+    ctl.cmd("wait 3000")
+    live, live_pic = {}, {}
+    while len(live) < 3 or not any(c & 7 not in (0, 7) for c in live):  # one frame at least whose two border colours are not black (geometry)
+        p = png("live")
+        c, g = frame(p, True, False, "the running program's picture")
+        live[c], live_pic[c] = g, p
+        ctl.cmd("wait 500")
+        if len(live) > 12:
+            raise Failed("u47s: no live frame with two border colours that are not black in %s" % sorted(live))
+    say("u47s: %-62s ok (counters %s)" % ("the program's picture as drawn (PRG)", sorted(live)))
+    sound("the tone while the program runs", 1000, "the tone")
+    mark = len(log.seen)
+    open_page("the Timewarp page opens (PRG)", moved=True)
+    sound("the page open, no step: silent", 1000, "silent")
+    if "sound" not in skip:
+        shown = [i for i in range(mark, len(log.seen)) if U47_SHOWN in log.seen[i]]
+        muted = [i for i in range(mark, len(log.seen)) if U47S_MUTED in log.seen[i]]
+        if not muted or not shown or muted[0] > shown[-1]:
+            raise Failed("u47s: the freeze does not hold the SIDs' mute before the page's still: no line %r before %r" % (U47S_MUTED, U47_SHOWN))
+        say("u47s: %-62s ok" % "the freeze holds the SIDs' mute from freeze_start (log)")
+        a = os.path.getsize(wav)
+        j = rest.post("/v1/ops/machine.save_c64re?" + urllib.parse.urlencode({"name": "u47dma"}))      # Bench.op's own first argument is `name`
+        if j.get("code", 0) != 0:
+            raise Failed("u47s: machine.save_c64re in the frozen menu: %s" % j)
+        ctl.cmd("wait 300")
+        heard("silent while the frozen menu saves the machine (DMA)", a, os.path.getsize(wav), "silent")
+        say("u47s: %-62s ok (%s)" % ("machine.save_c64re in the frozen menu", j.get("msg", "")))
+    now, g = frame(png("still"), False, False, "the still as the page opens")
+    a = os.path.getsize(wav)
+    cur, prev = step(now + 1, now, False, g, "tw.step -1 from the page: the frame it shows", exact="open" not in skip)
+    if "open" not in skip:
+        say("u47s: %-62s ok (counter %d)" % ("the first step from the page goes to the frame it shows", cur))
+    geo = []
+    for to in [cur - 1, cur - 2] + sorted(live, reverse=True):
+        cur, g = step(cur, to, False, prev, "tw.step to counter %d" % to)
+        if to in live and "picture" not in skip:
+            bad = u47s.diff(g, live[to])
+            if bad:
+                picture.append("the still of counter %d differs from the live picture of that frame in %d pixels, the first %s" % (to, len(bad), bad[:3]))
+        if to in live and to & 7 not in (0, 7) and cur == to:
+            geo.append((to, live_pic[to], shot["still"]))
+        prev = g
+    heard("silent while the scrub runs its frames (%d steps)" % (3 + len(live)), a, os.path.getsize(wav), "silent")
+    if "geometry" not in skip:
+        if not geo:
+            raise Failed("u47s: geometry: no still on a counter of a live frame whose border colours are not black")
+        for to, lp, sp in geo:
+            geometry("50 Hz, counter %d" % to, lp, sp, U47S_SPLIT_ROWS)
+    mark = len(log.seen)
+    close_page("the menu button closes the page after the steps")
+    log.wait(ctl, U47S_REWIND, "the close after the steps rewinds")
+    if "sound" not in skip:
+        log.wait(ctl, U47S_RUNNING, "the base lets the machine run after the close")
+        idx = lambda t: [i for i in range(mark, len(log.seen)) if t in log.seen[i]]
+        rw, bk, rn = idx(U47S_REWIND), idx(U47S_BACK), idx(U47S_RUNNING)
+        if not (rw and bk and rn and rw[0] < bk[0] < rn[0]):
+            raise Failed("u47s: the freeze does not let the SIDs' mute go after the ring's rewind and before the machine runs: %r at %s, %r at %s, %r at %s"
+                         % (U47S_REWIND, rw, U47S_BACK, bk, U47S_RUNNING, rn))
+        say("u47s: %-62s ok" % "the freeze lets the mute go after the rewind, before the machine runs (log)")
+    ctl.cmd("wait 500")
+    c, _ = frame(png("live"), True, False, "the picture after the close")
+    if "menu" not in skip:
+        if c <= now:
+            raise Failed("u47s: after the menu button the program counts from %d: it went on from the frame shown (%d), not from the newest (%d)" % (c, cur, now))
+        say("u47s: %-62s ok (counter %d after the newest %d)" % ("the menu button after steps goes on from the newest frame", c, now))
+    sound("the tone after the close", 1000, "the tone")
+
+    if "return" not in skip:
+        # This page on a full timeline, the board's state after 81.9 s (ring.cc TL_CAP, 4096 frames; parse_locked and trim() drop the oldest with
+        # each frame from then on): the step from the page and RETURN as on the shorter one.
+        held = ""
+        for _ in range(150):
+            held = b.state("tw.ring")
+            m = re.search(r"([\d.]+) s$", held)
+            if m and float(m.group(1)) >= 81.9:
+                break
+            ctl.cmd("wait 1000")
+        else:
+            raise Failed("u47s: the timeline is not full after 150 s: tw.ring %r" % held)
+        open_page("the Timewarp page opens again (RETURN, the timeline full)")
+        now, prev = frame(png("still"), False, False, "the still as the page opens")
+        # 300 frames back: from the close to the grab after it the program runs about 100 frames in ue2emu (measured 97-102: the close, the log's
+        # lines read in steps of 200 ms, the 500 ms), so a counter between the frame shown and the newest names RETURN's frame with a margin
+        cur, prev = step(now + 1, now - 299, False, prev, "tw.step -300 from the page", exact="open" not in skip)
+        b.op("tw.resume")
+        close_page("RETURN closes the page")
+        ctl.cmd("wait 500")
+        c, _ = frame(png("live"), True, False, "the picture after RETURN")
+        if not cur < c < now:
+            raise Failed("u47s: after RETURN on counter %d the program counts from %d (the newest frame was %d)" % (cur, c, now))
+        say("u47s: %-62s ok (counter %d from %d; tw.ring %s)" % ("RETURN goes on from the frame shown", c, cur, held))
+
+    if "cancel" not in skip:
+        open_page("the Timewarp page opens again (RUN/STOP)")
+        now, prev = frame(png("still"), False, False, "the still as the page opens")
+        cur, prev = step(now + 1, now - 19, False, prev, "tw.step -20 from the page", exact="open" not in skip)
+        k = steps_logged()
+        b.op("tw.cancel")
+        ctl.cmd("wait 300")
+        for _ in log.lines():
+            pass
+        if steps_logged() != k:
+            raise Failed("u47s: tw.cancel ran a frame (a scrub line after it): the firmware's RUN/STOP runs none")
+        close_page("RUN/STOP closes the page")
+        log.wait(ctl, U47S_REWIND, "the close after RUN/STOP rewinds")
+        ctl.cmd("wait 500")
+        c, _ = frame(png("live"), True, False, "the picture after RUN/STOP")
+        if c <= now:
+            raise Failed("u47s: after RUN/STOP the program counts from %d: not from the newest frame (%d)" % (c, now))
+        say("u47s: %-62s ok (counter %d after the newest %d)" % ("RUN/STOP runs no frame and goes on from the newest", c, now))
+
+    if "land" not in skip:
+        # The debugger's land keeps the machine where it stands (ring.cc land_locked: scrub_begin_locked(false)); a run on to the next frame start
+        # first, as a scrub step makes it, would run the program on past the breakpoint. The monitor library stops the program at a breakpoint in
+        # the IRQ of line 251 and lands on the frame it is in (checkpoint/capture, checkpoint/restore). The land walks back every RAM write since
+        # that frame's start ([RING] land on seq: <n> + ... records): the writes up to the breakpoint, and with a run on the rest of the frame's.
+        # ue2emu's C64 clock (monitor clock) is reported, no measure: the land runs on to the snap's position in the next frame, which lies after
+        # line 0 cycle 12 in some frames, so a run on to there adds nothing then. Nor is SB_LOAD's "cycles back": ue2emu pairs a snap by the hash
+        # of its CPU image, which the program's idle loop makes the same in every frame.
+        bp, idle = u47s.label("irq2"), u47s.label("idle")
+        rpc = RpcSession(mon_port, rest.token)
+
+        def c64_clock():
+            m = re.search(r"c64\s+cycle (\d+)", "\n".join(ctl.cmd("monitor clock")))
+            if not m:
+                raise Failed("u47s: the land: ue2emu's monitor clock shows no C64 cycle")
+            return int(m.group(1))
+        try:
+            rpc.result("debug/break_add", {"pc": bp})
+            st = None
+            for _ in range(50):
+                st = rpc.result("session/state")
+                if st["cpu"]["pc"] == bp and st["runState"] == "paused":
+                    break
+                ctl.cmd("wait 100")
+            else:
+                raise Failed("u47s: the land: no stop at the breakpoint $%04X (session/state: %s)" % (bp, st))
+            line = st["vic"]["rasterLine"]
+            for _ in log.lines():
+                pass
+            mark = len(log.seen)
+            t0 = c64_clock()
+            ref = rpc.result("checkpoint/capture")["ref"]
+            rpc.result("checkpoint/restore", {"id": ref["id"], "then": "keep"})
+            ran = c64_clock() - t0
+            after = rpc.result("session/state")
+            rpc.result("debug/break_del", {})
+            rpc.result("debug/continue")
+        finally:
+            rpc.close()
+        b.op("monitor.release")                                           # run control back to the menu's stop (lib_monitor.cc dbg_release)
+        for _ in log.lines():
+            pass
+        noline = [l for l in log.seen[mark:] if "no stop on line 0" in l]
+        landed = [m for m in (U47S_LAND.search(l) for l in log.seen[mark:]) if m]
+        if not landed:
+            raise Failed("u47s: the land made no line %r" % U47S_LAND.pattern)
+        undone = int(landed[-1].group(1))
+        if noline or undone > U47S_LAND_WRITES:
+            raise Failed("u47s: the land under a breakpoint (line %d, PC $%04X) walked back %d RAM writes, the frame has %d up to the breakpoint%s: "
+                         "the program ran on past the breakpoint first" % (line, bp, undone, U47S_LAND_WRITES, " (%s)" % noline[0] if noline else ""))
+        if not idle <= after["cpu"]["pc"] < idle + 3:
+            raise Failed("u47s: after the land the PC is $%04X, not the idle loop ($%04X) the frame start has" % (after["cpu"]["pc"], idle))
+        say("u47s: %-62s ok (stopped on line %d at $%04X, %d RAM writes walked back, the C64 ran %d cycles to the snap, then PC $%04X)"
+            % ("the debugger's land keeps the machine where it stands", line, bp, undone, ran, after["cpu"]["pc"]))
+        ctl.cmd("wait 500")
+        c0, _ = frame(png("live"), True, False, "the picture after the land and continue")
+        ctl.cmd("wait 500")
+        c1, _ = frame(png("live"), True, False, "the picture after the land and continue")
+        if c1 <= c0:
+            raise Failed("u47s: after the land and debug/continue the program does not run (counter %d, then %d)" % (c0, c1))
+
+    # ---- the EasyFlash CRT: the picture with banks switched and the bank's colour in the split
+    if "crt" not in skip:
+        b.op("c64.run_crt", path="/Usb0/u47/scrub.crt")
+        ctl.cmd("wait 3000")
+        live = {}
+        for _ in range(3):
+            c, g = frame(png("live"), True, True, "the running cartridge's picture")
+            live[c] = g
+            ctl.cmd("wait 500")
+        say("u47s: %-62s ok (counters %s)" % ("the cartridge's picture as drawn (EasyFlash)", sorted(live)))
+        open_page("the Timewarp page opens (EasyFlash)", ef=True, moved=True)
+        now, prev = frame(png("still"), False, True, "the still as the page opens (EasyFlash)")
+        cur, prev = step(now + 1, now, True, prev, "tw.step -1 from the page (EasyFlash)", exact="open" not in skip)
+        for to in [cur - 1, cur - 2] + sorted(live, reverse=True):
+            cur, g = step(cur, to, True, prev, "tw.step to counter %d (EasyFlash)" % to)
+            if to in live and "picture" not in skip:
+                bad = u47s.diff(g, live[to])
+                if bad:
+                    picture.append("the EasyFlash still of counter %d differs from the live picture in %d pixels, the first %s" % (to, len(bad), bad[:3]))
+            prev = g
+        close_page("the menu button closes the page (EasyFlash)")
+        b.op("c64.remove_cart")
+    b.reset()                                                               # the start screen, which u45 and k11 begin from (BASIC lines typed)
+    if "geometry" not in skip:
+        # 60 Hz: System Mode NTSC (ue2emu's C64 turns into the 263-line model, its 1080p picture 4 x 4.5 per VIC pixel); the READY screen, whose
+        # border (light blue) fills the edges of the window
+        b.op("settings.set", key="System Mode", value="NTSC")
+        ctl.cmd("wait 4000")
+        lp = png("live60")
+        mark = len(log.seen)
+        b.op("menu.screen", screen="F1/timewarp", unless="")
+        ctl.cmd("button")
+        log.wait(ctl, U47_SHOWN, "the Timewarp page opens at 60 Hz")
+        ctl.cmd("wait 300")
+        sp = png("still60")
+        row = [l for l in log.seen[mark:] if U47_SHOWN in l][-1]
+        if "row 8 scale 1" not in row:
+            raise Failed("u47s: geometry 60 Hz: the still is not laid out for 1080p60 Fit: %s" % row)
+        geometry("60 Hz, READY", lp, sp)
+        close_page("the menu button closes the page at 60 Hz")
+        b.op("settings.set", key="System Mode", value="PAL")
+        ctl.cmd("wait 4000")
+        b.reset()
+    if "white" not in skip:
+        say("u47s: %-62s ok (%d grabs)" % ("no white and no picture drawn in part while the page opens, steps, closes", grabs["n"]))
+    if picture:
+        raise Failed("u47s: %d stills are not the frame the program drew:\n%s" % (len(picture), "\n".join("  " + p for p in picture)))
+    if "picture" not in skip:
+        say("u47s: %-62s ok (%d page sessions, frozen in %s)" % ("each still is the frame the program drew, and the live picture of its counter",
+                                                               len(frozen), ", ".join(frozen)))
+
+
 # ---- the run --------------------------------------------------------------------------------------------------------------------------
 def run(args, work, state):
     """The run; `state` gets the log, the process and the control connection as they come, for finish() whatever happens."""
@@ -1772,6 +2335,7 @@ def run(args, work, state):
         f.write(cor)
     stock_k, stock_d = k11_files(roms, stick, core)
     stock_b, stock_c = u45_files(roms, stick)
+    u47_scrub_files(stick)
 
     base = [args.ue2emu, "run"] + BOARD + ["--firmware", image, "--roms", roms, "--c64-roms", roms]
     sd = make_sd(base, work)
@@ -1781,7 +2345,7 @@ def run(args, work, state):
                   "--sd", sd, "--headless", "--speed", "max", "--control", "127.0.0.1:%d" % ctl_port, "--net", "user",
                   "--hostfwd", "tcp:127.0.0.1:%d:80,tcp:127.0.0.1:%d:4312" % (rest_port, mon_port),
                   "--handover", "path=/Usb0/cores/%s.cor,core=%s,id=%s,version=%s" % (cid, name, cid, version),
-                  "--max-seconds", str(args.timeout + 60)]
+                  "--max-seconds", str(args.timeout + 60), "--audio-wav", os.path.join(work, "audio.wav")]
     say("ue2emu:", shlex.join(cmd))
     say("ports: control 127.0.0.1:%d, REST 127.0.0.1:%d -> 80, monitor 127.0.0.1:%d -> 4312" % (ctl_port, rest_port, mon_port))
     log = os.path.join(work, "emu.log")
@@ -1811,6 +2375,15 @@ def run(args, work, state):
     say("u46: drive and machine checks done, %.1f s after ue2emu's start" % (time.time() - t0))
     u46_input(mon_port, rest.token, deadline, ctl)
     say("u46: key and joystick checks done, %.1f s after ue2emu's start" % (time.time() - t0))
+    u47_checks(rest, ctl, log)
+    say("u47: Timewarp still checks done, %.1f s after ue2emu's start" % (time.time() - t0))
+    emu_v = ue2emu_version(args.ue2emu)
+    if emu_v < U47S_MIN_UE2EMU:
+        say("u47s: NOT RUN: ue2emu %s writes its png at the picture's own size; the scrub checks read the 1920 x 1080 output (ue2emu S45, "
+            "%s and later). They run with pack_cor.sh --emu and a newer ue2emu." % (".".join(map(str, emu_v)), ".".join(map(str, U47S_MIN_UE2EMU))))
+    else:
+        u47_scrub_checks(rest, ctl, log, work, os.path.join(work, "audio.wav"), mon_port)
+        say("u47s: Timewarp scrub checks done, %.1f s after ue2emu's start" % (time.time() - t0))
     u45_checks(rest, ctl, (stock_k, stock_d, stock_b, stock_c))
     say("u45: ROM row checks done, %.1f s after ue2emu's start" % (time.time() - t0))
     k11_checks(rest, ctl, stock_k, stock_d)
