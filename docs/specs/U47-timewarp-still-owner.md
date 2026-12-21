@@ -1,18 +1,8 @@
 # U47 — trx64u Timewarp: the still and its bar come back, the scrub as trx64g does it (issue #58)
 
-**Status:** 🔨 part 1 (the still, 956df84) and part 2 (the scrub, §6) built 2026-12-20 on `u58-timewarp-still` (from `integration`
-1f7841f); part 3 (§6.7) built 2026-12-21 on MultiCore's SDK 0.7.0: the page draws on the screen group (T335), the white is gone, the
-still lies where the live picture is, the SIDs are muted for the whole freeze. Emulator checks green, every negative control red as it
-should be; the board test (§5) is open.
-**Repo:** TRX64-Ultimate: `software/trx64u/ring/twstill.cc`, `ringops.cc`, `ringops.h`, `ring_still.h`, `ringsys.h` (a comment),
-`base/lib_trx64u.cc` and `app/toml_b.toml` (comments), `base/ops_trx64u.txt` (the golden), `tools/emu_ops.py` (the emulator test), this spec,
-`TODO.md`, U18's history. Part 2: `ring/ring.cc`, `ring/ringops.cc`, `ring/twstill.cc`, `base/u64cfg.cc`, `base/u64cfg.h`,
-`base/lib_trx64u.cc`, `base/ops_trx64u.txt`, `tools/emu_ops.py`, `tools/u47_scrub.py` (new). Part 3: `software/trx64u/sdk.pin`,
-`fetch_sdk.sh`, `tools/builds.py`, `ci/test_builds.py`, `ci/lane.sh`, `ci/lint.sh`, `gateware/c64_basic.toml` (`trx_mode`, read only),
-`tools/hdmi_modes.py`, `ring/twgeom.h` (new, generated), `ring/twstill.cc`, `ring/twbar.cc`, `ring/twbar.h`, `ring/ringops.cc`,
-`ring/ringops.h`, `ring/ring_still.h`, `ring/ring.cc` (a comment), `base/u64cfg.cc`, `base/u64cfg.h`, `base/c64core.cc`,
-`base/lib_trx64u.cc`, `base/ops_trx64u.txt`, `app/toml_b.toml`, `tests/twgeom/check.py` (new), `tools/emu_ops.py`, `tools/u47_scrub.py`,
-`README.md`.
+**Status:** ✅ done 2026-12-21: board test passed (Alex, `trx64u-u47d`: U46 + U47 on SDK 0.7.1). Part 1 (the still, 956df84),
+part 2 (the scrub, §6) and part 3 (§6.7, SDK 0.7.0's screen group T335: no white, the still where the live picture is, the SIDs muted for
+the whole freeze) on `u58-timewarp-still`; the link on 0.7.1 (the base's linker.x, sdk-foundation#3).
 
 ## 1. Origin
 
@@ -310,6 +300,9 @@ Negative controls, one at a time, the other checks left out by `U47S_SKIP`:
   jal to `freertos_risc_v_application_interrupt_handler` past 1 MiB, the app's code between port_asm.o and libtrxbase.a). Fixed in the base's
   linker.x (sdk-foundation#3, merged), released as SDK 0.7.1 (78648da9); pinned. With that linker.x the merged tree linked and passed every
   emulator check under ue2emu 0.8.2 (U46, u47, u47s, u45, k11, 436 of 436 operations).
+- **2026-12-21, board test passed** (Alex, `trx64u-u47d`, 8a174bc1, U46 + U47 on SDK 0.7.1; CI run 50760314269 green): the steps sent
+  (Steel Ranger 2: the page without white, the stills whole, silent steps, the menu key / RETURN / RUN/STOP; the TREX CRT write without
+  the clatter): "Passt alles". Done.
 - **Checked, same as trx64g (part 2):** the page opens on the frame the machine was frozen in, its still is the frame drawn last (the one
   before), so the first LEFT shows the same picture. trx64g's bar does the same (`trx_timewarp_ui.cc:79-80`, `back = 0`: the freeze point);
   its one second back (`:85`) is only the text window it opens when the bar is not available. Same behaviour, nothing to change.
