@@ -10,6 +10,7 @@
 #include <stdint.h>
 
 #include "mlib.h"
+#include "mjson.h"
 
 /* trxmon's build id: "in-trx64u", the one build of this copy (the monitor library, linked into trx64u's app: ../app/toml_b.toml, which names no
  * define); a host test may give its own with -DTRXMON_BUILD=\"...\" */
@@ -17,9 +18,15 @@
 #define TRXMON_BUILD "in-trx64u"
 #endif
 #define TRXMON_VERSION "trxmon " TRXMON_BUILD
-/* a second RPC connection is refused with this JSON-RPC error code */
+/* The device's own JSON-RPC error codes (U46 §3.8, D4); -32700, -32600, -32601, -32602 and -32603 are JSON-RPC's.
+ * RPC_BUSY_CODE: a second RPC connection is refused (id null, close 1013); it means that and nothing else. */
 #define RPC_BUSY_CODE     -32001
-#define RPC_BUSY_CODE_STR "-32001"
+#define RPC_TOKEN_MISSING -32010 /* the base gates and the upgrade carried no t=: refused at the handshake, id null, close 1008 */
+#define RPC_TOKEN_REFUSED -32011 /* the upgrade's t= is not the UI service's token: refused at the handshake, id null, close 1008 */
+#define RPC_TOKEN_NEEDED  -32012 /* the gate came on while a holder without an accepted token held the board: id null, close 1008, dropped */
+#define RPC_REFUSED       -32013 /* the device refused the request, the reason in the message */
+#define RPC_NO_MEMORY     -32014 /* no memory for the request (upload/begin: the folder's listing, the upload's block; media/mount: the hash's piece) */
+#define RPC_NOT_NOW       -32015 /* the machine or the ring cannot do it now (a run waits for its stop, no debug block, a frame left the ring) */
 #define RUNTIME_VERSION "trx64-runtime/2"
 
 /* The server side (in trx64u ../monitor/monsrv.cc; the fork's main.c, its host tests capture it) */
@@ -35,10 +42,26 @@ const char *plat_firmware_git(void);
 const char *plat_firmware_version(void);
 /* The file behind a medium: role 0 cartridge, 1 drive A. 0 when empty. */
 int plat_media(int role, char *buf, int len);
+/* The machine's identity (model, videoStandard, chip, the timing, frameRate, canvas) as members of the object w is in: session/create,
+ * session/state, monitor/state and ping's device.video (U46 §3.9, ../monitor/devrpc.cc) */
+void rpc_identity(jw_t *w);
+/* Where the machine stands, as members of the object w is in: "c64Cycles" (when `cycles`), "paused" and "pc", read when called (U46 §3: the results of
+ * the media, program, drive and machine methods of ../monitor/devrpc.cc, read after their operation returned) */
+void rpc_where(jw_t *w, int cycles);
+/* The machine's cycles now, as "c64Cycles" counts them (session/type's answer, ../monitor/devrpc.cc) */
+uint64_t rpc_cycles(void);
+
+/* The answer to the request being dispatched, for a method outside trxmon_rpc.c (../monitor/devrpc.cc, U46 D10): rpc_result() begins it and gives the
+ * writer its result's value goes into, rpc_result_end() sends it; rpc_error() answers an error instead. A request without an id (a notification) gets
+ * neither. */
+jw_t *rpc_result(void);
+void rpc_result_end(void);
+void rpc_error(int code, const char *msg);
 
 void rpc_init(void);
-/* One text message from client cid */
-void rpc_request(int cid, const char *text, int len);
+/* One text message from client cid; text[len] is a NUL. A method may overwrite the text while it runs (upload/chunk decodes its base64 in place,
+ * ../monitor/devrpc.cc), so the caller hands its own buffer, which it drops afterwards (monsrv.cc: the holder's message buffer). */
+void rpc_request(int cid, char *text, int len);
 /* Stops that came, run-tos that took too long: call often */
 void rpc_poll(void);
 void rpc_client_gone(int cid);

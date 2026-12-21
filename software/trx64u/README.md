@@ -9,7 +9,7 @@ no library file: every library is a `[[library]]` of `app/toml_b.toml`, with its
 | `base/` | `trx64u`, the base | the menu (`menu.toml`), its operations (`trx64u_ops`), the C64U settings (`u64cfg`), the core hooks (export `corehooks`) |
 | `ring/` | `ring` | the Timewarp ring, its files (`.c64re`, `.c64rering`, `.trxring`) and its operations; the picture under the Timewarp page, the frame and the bar (`twstill.cc`, `twbar.cc`) |
 | `uci/` | `uci`, linked into the app | the Ultimate Command Interface ($DF1C): DOS targets 1 and 2, NETWORK 3, CONTROL 4, the slot registers and the export `uci`; MultiCore's `uci.cc`, `uci_slot.cc`, `uci_exports.cc` and headers as `trxuci*` (PROVENANCE in each), ours since the owner split (U18 §5); the command interface server and its NETWORK target from SDK 0.4.6's hand-over (`command_intf.cc`, `network_target.cc`, T239.3 D48), its registers from the TOML A's block `cmd_if`, and six firmware headers the SDK no longer ships |
-| `monitor/` | `monitor`, needs `ring` | the monitor, its RPC server on TCP 4312, the debug block's hold (acquire, release: base 4.0 has no trx table); the engine is trxmon, `trxmon/` |
+| `monitor/` | `monitor`, needs `ring` | the monitor, its RPC server on TCP 4312 (C64RE's one way in: the debugger, and in `devrpc.cc` streams, uploads, media, drives, machine and input, U46), the debug block's hold (acquire, release: base 4.0 has no trx table); the engine is trxmon, `trxmon/` |
 | `trxmon/` | part of `monitor` | trxmon, the monitor's engine (mon, mach, trxmon_ring, trace, trxmon_rpc, trxmon_ui, ...: three files renamed for the app's link, whose objects are named by stem) and `trx_lens.*`: moved from the firmware fork `TREX/1541ultimate` at 0103c585 (U20 A2; `apps/trxmon/src` without `main.c`, `libc_min.c` and `trxsvc.h`, `software/io/c64/trx_lens.*`), Alex's own code; the only copy this tree builds, no longer one source with the firmware's (each file names its origin) |
 | `fwabi/` | - | the firmware's application ABI (major 2: `app_api.h`, `u2p_app.h`, `u2p_app_api.h`), which trxmon, `monitor/monitor.cc` and `ring/ring_api.cc` read: moved from the fork at 0103c585 (U20 A2; `software/app_loader/app_api.h`, `software/appsdk/include/`), Alex's own code |
 | `gateware/` | - | `c64_basic.toml`: the TOML A of the bitstream (record version 7), the registers as the app's I/O bus sees them |
@@ -31,7 +31,8 @@ TREX CRT is an asset of the `fw-<branch>-<sha8>` pre-release beside `trx64u.cor`
 ## State
 
 Pinned now: MultiCore's SDK 0.7.0 (base 4.5, the release `sdk-0.7.0` in `trx64-mc/sdk-foundation`, U47 part 3: the screen group the
-Timewarp page draws on); `sdk.pin` names what each pin since 0.6.0 brought. The rest of this section is the cut to base 4.0.
+Timewarp page draws on; it carries 0.6.8's T333 keys and joystick lines U46 calls); `sdk.pin` names what each pin since 0.6.0 brought.
+The rest of this section is the cut to base 4.0.
 
 Base 4.0 (MultiCore T239.3 P2-6, D57, D58; our P2-5, one joint cut, 2026-11-26): built on MultiCore's SDK 0.6.0 (base 4.0, the release
 `sdk-0.6.0-b3f13bfc`; since U23 `sdk-0.6.0-bbf383ec`, the same API headers: the 576p menu canvas 720 x 540, the menu opaque, the cartridge's
@@ -95,7 +96,8 @@ firmware's copy is frozen, bug fixes only, each also here).
 `build.sh --check` only checks that the unpacked SDK matches `sdk.pin`. The libraries are compiled and linked into the app by `pack_cor.sh` (below),
 in `build/app/`, from their folders (`base/`, `ring/`, `monitor/`, `trxmon/`, `apps/online/`, `uci/`: app_build.py's `--src`); a source reaches a
 header of another folder by a relative path (`../ring/ring_still.h`, `../fwabi/u2p_app.h`, ...), the app's include path holds `drv/` (`drvtab.h`), `lib/`
-(`libslots.h`) and `build/app/` itself, where `pack_cor.sh` makes `setlists.h` (`base/setlists.py`) and `twfont.h` (`ring/twfont.py`). The objects are
+(`libslots.h`) and `build/app/` itself, where `pack_cor.sh` makes `setlists.h` (`base/setlists.py`), `twfont.h` (`ring/twfont.py`) and `corever.h`
+(its `--version`, which `monitor/devrpc.cc` gives in `ping`'s `device.core_version`, U46). The objects are
 named by the source's stem, so no two sources of the link may share one (trxmon's `ring.c`, `rpc.c` and `ui.c` are `trxmon_*.c` for that). The build
 folder keeps the sha256 of the SDK tarball it was built with in `.sdk`; a folder of another SDK starts clean (its objects' `.d` files name the old SDK's
 headers, which stay in `.sdk/`, so make would take them as up to date). Nothing of the firmware submodule is read (U20 A2).

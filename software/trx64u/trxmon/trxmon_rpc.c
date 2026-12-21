@@ -16,6 +16,7 @@
 #include "trace.h"
 #include "spans.h"
 #include "ws.h"
+#include "../monitor/devrpc.h"
 
 #define SESSION_ID   "c64u"
 #define MAX_TOK      512
@@ -46,7 +47,7 @@ static struct
 } P;
 
 /* request context */
-static const char *Q;   /* the request text */
+static char *Q;         /* the request text (a device method may overwrite it: rpc_request) */
 static int Qparams;     /* index of params, -1 */
 static char Qid[48];
 static int Qidlen;
@@ -123,6 +124,17 @@ static void send_error(int code, const char *msg, const char *arg)
     jw_end_obj(&W);
     finish(Qcid);
 }
+
+/* The answer to the request being dispatched, for the device's methods in ../monitor/devrpc.cc (U46 D10; rpc.h) */
+jw_t *rpc_result(void)
+{
+    begin_result();
+    return &W;
+}
+
+void rpc_result_end(void) { finish(Qcid); }
+
+void rpc_error(int code, const char *msg) { send_error(code, msg, 0); }
 
 static sbuf_t NB;
 static jw_t NW;
@@ -231,7 +243,9 @@ static void debug_state(jw_t *w)
     jw_end_obj(w);
 }
 
-static void identity(jw_t *w)
+/* The canvas is the frame of the Ultimate's video stream (designs/c64_basic/udp_stream.v: 384 x 272, 384 x 240 at 60 Hz), the picture a client
+ * of the device has (U46 D11) */
+void rpc_identity(jw_t *w)
 {
     hw_video_t v;
     hw_video(&v);
@@ -254,9 +268,24 @@ static void identity(jw_t *w)
     jw_key(w, "canvas");
     jw_obj(w);
     jw_ku64(w, "width", 384);
-    jw_ku64(w, "height", 272);
+    jw_ku64(w, "height", v.hz60 ? 240 : 272);
     jw_end_obj(w);
 }
+
+/* U46 §3: where the machine stands after an operation of a media, program, drive or machine method. run_state() trusts M.running while trxmon owns run
+ * control; an operation that resets the machine (the base's machine.cold_reset holds and releases it) takes run control back before the next mach_poll
+ * sees it, so the hardware's owner bit is read here as mach_poll reads it: without it the machine runs or stands as ST_SHUT says. */
+void rpc_where(jw_t *w, int cycles)
+{
+    uint32_t st = hw_status();
+    if (cycles) {
+        jw_ku64(w, "c64Cycles", mach_cycles());
+    }
+    jw_kbool(w, "paused", (M.owned && (st & ST_OWNER)) ? !M.running : (st & ST_SHUT) != 0);
+    jw_ku64(w, "pc", cur_pc());
+}
+
+uint64_t rpc_cycles(void) { return mach_cycles(); }
 
 /* ---- params ------------------------------------------------------------ */
 
@@ -580,7 +609,7 @@ int rpc_stops_armed(void)
 static int hold_pending(int kind, uint32_t ms)
 {
     if (P.kind != P_NONE) {
-        send_error(-32001, "another run is still waiting for its stop; debug/pause ends it", 0);
+        send_error(RPC_NOT_NOW, "another run is still waiting for its stop; debug/pause ends it", 0);
         return 0;
     }
     P.kind = kind;
@@ -626,6 +655,7 @@ static void m_ping(void)
     }
     jw_end_arr(&W);
     jw_end_obj(&W);
+    devrpc_ping(&W); /* U46 §3.9: "device" and "limits" */
     jw_end_obj(&W);
     finish(Qcid);
 }
@@ -641,7 +671,7 @@ static void m_session_create(void)
     jw_ku64(&W, "pc", cur_pc());
     jw_knull(&W, "trace");
     jw_kbool(&W, "attached", 1);
-    identity(&W);
+    rpc_identity(&W);
     jw_end_obj(&W);
     finish(Qcid);
 }
@@ -748,7 +778,7 @@ static void m_session_state(void)
     }
     jw_kstr(&W, "controlOwner", M.owner);
     jw_kbool(&W, "streamPump", 0);
-    identity(&W);
+    rpc_identity(&W);
     jw_key(&W, "media");
     jw_obj(&W);
     jw_key(&W, "cart");
@@ -781,7 +811,7 @@ static void m_debug_run(int is_continue)
     uint64_t cycles;
     if (!is_continue && param_u64("cycles", &cycles) && cycles) {
         if (!mach_own()) {
-            send_error(-32001, "the debug block is not available", 0);
+            send_error(RPC_NOT_NOW, "the debug block is not available", 0);
             return;
         }
         hw_cyc_cmp((uint32_t)(hw_cycles() + cycles - 1));
@@ -831,7 +861,7 @@ static void m_debug_step(void)
     take_source();
     rpc_poll();
     if (P.kind != P_NONE) {
-        send_error(-32001, "a run is waiting for its stop; debug/pause first", 0);
+        send_error(RPC_NOT_NOW, "a run is waiting for its stop; debug/pause first", 0);
         return;
     }
     if (mach_step(1, 0) < 0) {
@@ -854,7 +884,7 @@ static void m_session_run(void)
     take_source();
     rpc_poll();
     if (M.running) {
-        send_error(-32001, "session is running under the autonomous loop; use debug/pause before manual session/run", 0);
+        send_error(RPC_NOT_NOW, "session is running under the autonomous loop; use debug/pause before manual session/run", 0);
         return;
     }
     uint64_t cycles = 19705;
@@ -863,7 +893,7 @@ static void m_session_run(void)
         cycles = 1;
     }
     if (!mach_own()) {
-        send_error(-32001, "the debug block is not available", 0);
+        send_error(RPC_NOT_NOW, "the debug block is not available", 0);
         return;
     }
     if (!hold_pending(P_RUN, 2000u + (uint32_t)(cycles / 500u))) {
@@ -1073,7 +1103,7 @@ static void m_monitor_state(void)
         jw_null(&W);
     }
     jw_knull(&W, "asmCursor");
-    identity(&W);
+    rpc_identity(&W);
     jw_end_obj(&W);
     finish(Qcid);
 }
@@ -1098,11 +1128,11 @@ static void m_keep_alive(void)
 static int ring_or_error(void)
 {
     if (!ring_present()) {
-        send_error(-32001, "no frame ring (the bitstream has no T20 engine, or the firmware no ring table)", 0);
+        send_error(RPC_NOT_NOW, "no frame ring (the bitstream has no T20 engine, or the firmware no ring table)", 0);
         return 0;
     }
     if (ring_off_reason()) { /* A08 */
-        send_error(-32001, ring_off_reason(), 0);
+        send_error(RPC_NOT_NOW, ring_off_reason(), 0);
         return 0;
     }
     return 1;
@@ -1194,7 +1224,7 @@ static int cp_param(const char *method)
     }
     int i = ring_find_id(id);
     if (i < 0) {
-        send_error(-32001, method, ": unknown id (the frame has left the ring)");
+        send_error(RPC_NOT_NOW, method, ": unknown id (the frame has left the ring)");
     }
     return i;
 }
@@ -1209,7 +1239,7 @@ static void m_cp_capture(void)
     int i = ring_cursor();
     ring_entry_t e;
     if ((i < 0) || (ring_entry(i, &e) < 0)) {
-        send_error(-32001, "checkpoint/capture: no anchors yet (the ring fills while the machine runs)", 0);
+        send_error(RPC_NOT_NOW, "checkpoint/capture: no anchors yet (the ring fills while the machine runs)", 0);
         return;
     }
     begin_result();
@@ -1241,7 +1271,7 @@ static void m_cp_restore(void)
     ring_entry(i, &e);
     const char *er = ring_land(i);
     if (er) {
-        send_error(-32001, "checkpoint/restore: ", er);
+        send_error(RPC_NOT_NOW, "checkpoint/restore: ", er);
         return;
     }
     if (m_streq(then, "run") || (m_streq(then, "keep") && was)) {
@@ -1266,7 +1296,7 @@ static void m_cp_pin(void)
     if (cp_param("checkpoint/pin") < 0) {
         return;
     }
-    send_error(-32001, "checkpoint/pin: the C64 Ultimate's ring cannot hold a frame against eviction yet (T20 "
+    send_error(RPC_NOT_NOW, "checkpoint/pin: the C64 Ultimate's ring cannot hold a frame against eviction yet (T20 "
                        "keyframe slots); mark/set names it", 0);
 }
 
@@ -1308,7 +1338,7 @@ static void m_mark_set(void)
     ring_entry_t e;
     const char *er = ring_mark_set(name, &e);
     if (er) {
-        send_error(-32001, "mark/set: ", er);
+        send_error(RPC_NOT_NOW, "mark/set: ", er);
         return;
     }
     begin_result();
@@ -1365,7 +1395,7 @@ static void m_mark_drop(void)
     }
     uint64_t was;
     if (ring_mark_drop(name, &was)) {
-        send_error(-32001, "mark/drop: no mark named ", name);
+        send_error(RPC_NOT_NOW, "mark/drop: no mark named ", name);
         return;
     }
     begin_result();
@@ -1395,7 +1425,7 @@ static void m_goto_target(const char *method, const char *t)
     rpc_poll();
     const char *er = ring_goto(t);
     if (er) {
-        send_error(-32001, method, er);
+        send_error(RPC_NOT_NOW, method, er);
         return;
     }
     transport_reply(0);
@@ -1443,7 +1473,7 @@ static void m_tr_frame(void)
     int end;
     const char *er = ring_frame_move(neg ? -(int)v : (int)v, &end);
     if (er) {
-        send_error(-32001, er, 0);
+        send_error(RPC_NOT_NOW, er, 0);
         return;
     }
     transport_reply(end);
@@ -1488,7 +1518,7 @@ static void m_tr_play(void)
     char dir[8] = "fwd";
     json_str(Q, s_tok, param("direction"), dir, sizeof(dir));
     if (m_streq(dir, "back")) {
-        send_error(-32001, "transport/play back: not available on this host (no paced replay; transport/frame steps "
+        send_error(RPC_NOT_NOW, "transport/play back: not available on this host (no paced replay; transport/frame steps "
                            "back)", 0);
         return;
     }
@@ -1519,7 +1549,7 @@ static void m_reverse_step(void)
     ring_rstep_t r;
     const char *er = ring_rstep((int)(n ? n : 1), &r);
     if (er) {
-        send_error(-32001, er, 0);
+        send_error(RPC_NOT_NOW, er, 0);
         return;
     }
     begin_result();
@@ -1568,7 +1598,7 @@ static void m_rb_dump(void)
     int entries = 0;
     const char *er = hw_ring_save(path, (int)secs, (int)stride, &bytes, &entries);
     if (er) {
-        send_error(-32001, "ringbuffer/dump: ", er);
+        send_error(RPC_NOT_NOW, "ringbuffer/dump: ", er);
         return;
     }
     begin_result();
@@ -1598,7 +1628,7 @@ static void m_rb_save(void)
     uint32_t bytes = 0;
     const char *er = hw_ring_save_native(path, &bytes);
     if (er) {
-        send_error(-32001, "ringbuffer/save: ", er);
+        send_error(RPC_NOT_NOW, "ringbuffer/save: ", er);
         return;
     }
     begin_result();
@@ -1633,7 +1663,7 @@ static void m_load(const char *method)
     }
     mon_pending_t mp;
     if (mon_exec(sb_str(&c), &t, &mp) != MON_OK) {
-        send_error(-32001, sb_str(&t), 0);
+        send_error(RPC_NOT_NOW, sb_str(&t), 0);
         return;
     }
     begin_result();
@@ -1666,7 +1696,7 @@ static void m_snap_dump(void)
     sb_put(&c, path);
     mon_pending_t mp;
     if (mon_exec(sb_str(&c), &t, &mp) != MON_OK) {
-        send_error(-32001, sb_str(&t), 0);
+        send_error(RPC_NOT_NOW, sb_str(&t), 0);
         return;
     }
     begin_result();
@@ -1696,7 +1726,7 @@ static char s_tr[12288];
 static void trace_reply(const char *method, const char *er, sbuf_t *b)
 {
     if (er) {
-        send_error(-32001, method, er);
+        send_error(RPC_NOT_NOW, method, er);
         return;
     }
     begin_result();
@@ -1770,6 +1800,139 @@ static void m_trace_build(void)
 static void m_debug_run_(void) { m_debug_run(0); }
 static void m_debug_continue_(void) { m_debug_run(1); }
 
+/* The device's methods (U46 D10): each row hands the request to ../monitor/devrpc.cc, which answers through rpc_result / rpc_error */
+static devrpc_req_t dev_req(void)
+{
+    devrpc_req_t r = { Q, s_tok, Qparams };
+    return r;
+}
+
+static void m_stream_start(void)
+{
+    devrpc_req_t r = dev_req();
+    devrpc_stream_start(&r);
+}
+
+static void m_stream_stop(void)
+{
+    devrpc_req_t r = dev_req();
+    devrpc_stream_stop(&r);
+}
+
+static void m_upload_begin(void)
+{
+    devrpc_req_t r = dev_req();
+    devrpc_upload_begin(&r);
+}
+
+static void m_upload_chunk(void)
+{
+    devrpc_req_t r = dev_req();
+    devrpc_upload_chunk(&r);
+}
+
+static void m_upload_end(void)
+{
+    devrpc_req_t r = dev_req();
+    devrpc_upload_end(&r);
+}
+
+static void m_upload_abort(void)
+{
+    devrpc_req_t r = dev_req();
+    devrpc_upload_abort(&r);
+}
+
+static void m_media_mount(void)
+{
+    devrpc_req_t r = dev_req();
+    devrpc_media_mount(&r);
+}
+
+static void m_media_unmount(void)
+{
+    devrpc_req_t r = dev_req();
+    devrpc_media_unmount(&r);
+}
+
+static void m_run_prg(void)
+{
+    devrpc_req_t r = dev_req();
+    devrpc_run_prg(&r);
+}
+
+static void m_load_prg(void)
+{
+    devrpc_req_t r = dev_req();
+    devrpc_load_prg(&r);
+}
+
+static void m_drive_status(void)
+{
+    devrpc_req_t r = dev_req();
+    devrpc_drive_status(&r);
+}
+
+static void m_drive_power(void)
+{
+    devrpc_req_t r = dev_req();
+    devrpc_drive_power(&r);
+}
+
+static void m_drive_reset(void)
+{
+    devrpc_req_t r = dev_req();
+    devrpc_drive_reset(&r);
+}
+
+static void m_reset(void)
+{
+    devrpc_req_t r = dev_req();
+    devrpc_reset(&r);
+}
+
+static void m_power(void)
+{
+    devrpc_req_t r = dev_req();
+    devrpc_power(&r);
+}
+
+static void m_type(void)
+{
+    devrpc_req_t r = dev_req();
+    devrpc_type(&r);
+}
+
+static void m_key_down(void)
+{
+    devrpc_req_t r = dev_req();
+    devrpc_key_down(&r);
+}
+
+static void m_key_up(void)
+{
+    devrpc_req_t r = dev_req();
+    devrpc_key_up(&r);
+}
+
+static void m_release_keys(void)
+{
+    devrpc_req_t r = dev_req();
+    devrpc_release_keys(&r);
+}
+
+static void m_joystick_set(void)
+{
+    devrpc_req_t r = dev_req();
+    devrpc_joystick_set(&r);
+}
+
+static void m_joystick_clear(void)
+{
+    devrpc_req_t r = dev_req();
+    devrpc_joystick_clear(&r);
+}
+
 /* The one list of what is served: dispatch and ping's capabilities both read it */
 static const struct
 {
@@ -1820,6 +1983,27 @@ static const struct
     { "ringbuffer/save", m_rb_save },
     { "snapshot/dump", m_snap_dump },
     { "snapshot/undump", m_snap_undump },
+    { "stream/start", m_stream_start },
+    { "stream/stop", m_stream_stop },
+    { "upload/begin", m_upload_begin },
+    { "upload/chunk", m_upload_chunk },
+    { "upload/end", m_upload_end },
+    { "upload/abort", m_upload_abort },
+    { "media/mount", m_media_mount },
+    { "media/unmount", m_media_unmount },
+    { "runtime/run_prg", m_run_prg },
+    { "session/load_prg", m_load_prg },
+    { "session/drive_status", m_drive_status },
+    { "session/drive_power", m_drive_power },
+    { "session/drive_reset", m_drive_reset },
+    { "session/reset", m_reset },
+    { "session/power", m_power },
+    { "session/type", m_type },
+    { "session/key_down", m_key_down },
+    { "session/key_up", m_key_up },
+    { "session/release_keys", m_release_keys },
+    { "session/joystick_set", m_joystick_set },
+    { "session/joystick_clear", m_joystick_clear },
 };
 
 static void put_method_names(jw_t *w)
@@ -1838,21 +2022,10 @@ static void not_offered(const char *m)
                                            "runtime/promote_branch", "runtime/snapshot_tree", "vic/", "recorder/", "vsf/",
                                            "session/model", "audio/", "batch/", "session/set_pacing",
                                            "session/turbo", "runtime/find_cheat", "runtime/component_diff", 0 };
-    static const char *const rest[] = { "media/", "session/load_prg", "runtime/run_prg", "session/type",
-                                        "session/key_down", "session/key_up", "session/release_keys", "session/joystick_",
-                                        "session/pot_", "session/screenshot", "session/frame_indices", "session/reset",
-                                        "session/power", "session/drive", "device/",
-                                        "runtime/swap_disk_and_continue", "runtime/render_screen", 0 };
     static const char *const t20[] = { "checkpoint/", "transport/", "runtime/diff_checkpoints", "runtime/mark", 0 };
     for (int i = 0; sandbox[i]; i++) {
         if (prefix(m, sandbox[i])) {
             send_error(-32601, m, ": not on C64 Ultimate hardware; use a local TRX64 sandbox");
-            return;
-        }
-    }
-    for (int i = 0; rest[i]; i++) {
-        if (prefix(m, rest[i])) {
-            send_error(-32601, m, ": media, machine and input are the Ultimate's REST API (/v1/...), not trxmon");
             return;
         }
     }
@@ -1879,7 +2052,7 @@ void rpc_init(void)
     P.cid = -1;
 }
 
-void rpc_request(int cid, const char *text, int len)
+void rpc_request(int cid, char *text, int len)
 {
     Qcid = cid;
     Qidlen = 0;

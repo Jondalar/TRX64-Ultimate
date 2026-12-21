@@ -5,6 +5,9 @@
 > [TRX64U-MultiCore](https://github.com/Jondalar/TRX64U-MultiCore): its menu is MultiCore's
 > ([manual, 11.2](https://github.com/Jondalar/TRX64U-MultiCore/blob/main/docs/manual/11-cores.md#112-trx64-c64)),
 > installing and updating are MultiCore's ([INSTALL.md](../../INSTALL.md)).
+>
+> One exception: the last section, [Connecting C64RE](#connecting-c64re), describes the core `trx64u` as it is
+> built now (U46).
 
 `trxmon` is a machine-code monitor for the running C64. It stops the machine in the hardware, so it
 never writes into C64 memory to do so: no BRK, no changed vectors. Its commands and output follow
@@ -157,16 +160,242 @@ back; they stay set after `x` and `/quit`.
 
 ![Help](img/trxmon-help.png)
 
-Media, reset and input are not `trxmon` commands; use the menu or the REST API.
+Media, reset and input are not `trxmon` commands; use the menu or the REST API (0.3.1). On `trx64u`,
+C64RE drives them over the RPC ([Connecting C64RE](#connecting-c64re)).
 
 ## Connecting C64RE
 
-`trxmon` serves JSON-RPC 2.0 over WebSocket on **TCP port 4312**, with the TRX64 emulator's
-method names. Point C64RE (or any client of the TRX64 runtime) at `<machine IP>:4312`.
+This section describes the core `trx64u` as it is built now (U46), not release 0.3.1.
 
-- One connection at a time. A second client is refused with a message naming the holder.
-- When the network asks for the UI token (trx64u; `POST /v1/ui/grant` hands it out once), the methods that change the machine
-  (restore, goto, monitor commands, media) need it on the connection: `ws://<machine IP>:4312/?t=<token>`. C64RE sends it when `runtime_backend` was given the token.
-  Without it they are refused with a message naming `t=<token>`; reading memory and registers works without it.
-- An idle connection is pinged after 20 s and dropped after 50 s without an answer.
+`trxmon` serves JSON-RPC 2.0 over WebSocket on **TCP port 4312**, with the TRX64 emulator's method
+names and result shapes. C64RE drives the board through this one socket: the debugger, and also the
+streams, uploads, media, programs, drives, the machine and the input. It uses no REST, no bridge
+daemon, nothing on port 80 and no ident on UDP port 64. It is given the board's address.
+
+### The token
+
+Once the core's UI service is up, the base gates the network. From then on every connection to port
+4312 needs the UI service's token. The token is the person's consent.
+
+The base hands the token out once: the first `POST /v1/ui/grant` to the base's REST service at the
+board's address, while no token exists, answers `{"token":"<32 hex digits>"}`. The base keeps it in the
+file `ui.token` in the core's folder (`/SD/cores/trx64u/ui.token` for `/SD/cores/trx64u.cor`). While
+that file exists, a grant is refused; delete the file to have a new token handed out. Give the token to
+C64RE.
+
+Before the gate is on (until the core's UI service is up), a connection needs no token. A holder
+that connected then without an accepted token is closed when the gate comes on (-32012 below).
+
+### Connecting
+
+`ws://<board>:4312/?av=0&t=<token>&client=<name>`, then `ping`.
+
+| Query | Meaning |
+|---|---|
+| `t=` | The token. Checked once, at the upgrade. An empty `t=` counts as none |
+| `client=` | The name a refused client is told. URL-decoded; at most 31 characters are kept; a character outside `A-Za-z0-9._-` becomes `_` |
+| `av=0` | As the TRX64 runtime's clients send it. The socket carries no picture or sound either way ([Streams](#streams)) |
+
+- **One holder.** The first connection holds the board. It has to finish the WebSocket upgrade
+  within 5 s. While it holds the board, every other connection is refused (-32001).
+- When the holder leaves in the moment a new connection comes, the new one gets the board.
+- An idle holder is pinged after 20 s and dropped after 50 s without a byte from it. A holder that
+  stops reading is dropped when a send to it takes 1 s.
 - Stops (breakpoints, observers) arrive as notifications.
+
+**Refusals at the connection.** The device accepts the upgrade, sends one JSON-RPC error with id null,
+then a close frame with the message as its reason.
+
+| Code | Close | When |
+|---|---|---|
+| -32010 | 1008 | The base gates and the upgrade has no `t=`. The connection does not hold the board |
+| -32011 | 1008 | The upgrade's `t=` is not the UI service's token (or the base cannot check one). The connection does not hold the board |
+| -32012 | 1008 | The gate came on while a holder without an accepted token held the board. It is dropped; the board is free |
+| -32001 | 1013 | The board is held: `port 4312 is held by <client> (<address>) (trxmon serves one RPC connection at a time)`; without a `client=` only the address. Data `{"port":4312}`. A plain HTTP request gets 503 with the same text |
+
+Other closes: 1009 for a message over 16 KB, 1002 for a frame that is broken or not masked, 1011
+when the bitstream has no debug block. A plain HTTP request while the port is free gets 426.
+
+**Errors in answers.**
+
+| Code | Meaning |
+|---|---|
+| -32700 | Parse error |
+| -32600 | Invalid request, or a request too large |
+| -32601 | Method not found. A method only a local TRX64 sandbox has (`sandbox/`, `vic/`, `recorder/`, `audio/`, ...) says so |
+| -32602 | Bad params. The message names the param. A param of the TRX64 runtime that the device cannot serve (`at_cycle`, `held`, `bytes_b64`, `cart_type`) is refused, never ignored in silence |
+| -32603 | Internal: the answer does not fit, a step did not stop |
+| -32013 | The device refused the request. The reason is in the message: an operation's own message, a full medium, a hash mismatch, no key input on this base |
+| -32014 | No memory for the request (`upload/begin`, `media/mount`) |
+| -32015 | Not now: a run waits for its stop, no debug block, a frame left the ring, 1,024 taps wait already |
+
+Unknown params are ignored.
+
+### When the holder goes
+
+The holder goes when it closes, when it is dropped (keep-alive, a stalled send, the gate) and on
+`trxmon/quit` or `/quit` on the monitor's screen. Then the device:
+
+- lets go of the keys when the connection pressed a key or queued a tap: every key, every tap that
+  waits and RESTORE, also those of the base's REST (the two share the sources);
+- lets go of both joystick ports when the connection set a line;
+- stops the streams it started and did not stop;
+- removes an upload it did not end.
+
+The machine, its media and the ended uploads stay: a game keeps running after C64RE leaves.
+
+### ping
+
+| Member | Value |
+|---|---|
+| `runtime_version` | `"trx64-runtime/2"` |
+| `backend` | `"c64u"` |
+| `version`, `project`, `build` | `"trxmon in-trx64u"`; null; `trxmon_git`, `firmware_git`, `firmware_version` |
+| `capabilities` | `methods`: every method served. `notifications`: `debug/breakpoint_hit`, `debug/observer_hit`, `debug/observer_log`, `debug/stopped`, `debug/running`, `debug/paused` |
+| `device` | `product` (the board's product name), `core`, `core_version` (the `.cor`'s version), `firmware_version` and `firmware_git` (the base's), `video` (`model`, `videoStandard`, `chip`, `cyclesPerLine`, `linesPerFrame`, `cyclesPerFrame`, `cpuHz`, `frameRate`, `canvas`: 384 x 272, at 60 Hz 384 x 240, the video stream's frame) |
+| `limits` | `max_upload` 8454144, `max_chunk` 11904 |
+
+What the base does not tell is null.
+
+### Methods
+
+The debugger's methods are the TRX64 emulator's: `session/create`, `session/list`, `session/close`,
+`session/state`, `session/run`, `session/read_memory`, `debug/state`, `debug/pause`, `debug/step`,
+`debug/run`, `debug/continue`, `debug/break_add`, `debug/break_del`, `debug/break_list`,
+`monitor/exec`, `monitor/state`, `daemon/keep_alive`, `trxmon/quit`, `checkpoint/...`, `mark/...`,
+`transport/...`, `runtime/reverse_step`, `runtime/who_wrote`, `runtime/crash_triage`,
+`runtime/set_reverse_depth`, `trace/build_from_ring`, `ringbuffer/...`, `snapshot/dump`,
+`snapshot/undump`. `ping` lists them all. The device's own methods follow.
+
+The results of the media, program, drive and machine methods also carry `paused` and `pc`, read after
+the operation returned.
+
+#### Streams
+
+| Method | Params | Answer |
+|---|---|---|
+| `stream/start` | `kind` `"video"` or `"audio"`; `ip`; `port` (default 11000 for video, 11001 for audio) | `{kind, dest, message}` |
+| `stream/stop` | `kind` | `{kind, stopped: true}` |
+
+- The FPGA sends the Ultimate's UDP video and audio packets to `ip:port`. C64RE takes its picture
+  from the video stream; the device serves no still and no `session/screenshot`.
+- `ip` is an address or a host name without a port (`A-Za-z0-9.-`), and `ip:port` has at most 36
+  characters. Without `ip` the request is refused.
+- For an address it does not know yet, the device asks ARP for up to 2.5 s; the socket waits that long.
+- The host has to receive UDP from the board. Behind a firewall or in another subnet C64RE has no
+  picture.
+- `stream/stop` also stops a stream the menu started. An operation's refusal ("No network link", "No
+  valid IP address yet", a host that cannot be resolved, ...) comes as -32013 with its message.
+
+#### Uploads
+
+| Method | Params | Answer |
+|---|---|---|
+| `upload/begin` | `name`, `size`, `sha256` (64 hex digits) | `{id, max_chunk}`, `id` `"u<n>"` |
+| `upload/chunk` | `id`, `offset`, `data_b64` | `{received}` |
+| `upload/end` | `id` | `{path, size, sha256}` |
+| `upload/abort` | `id` | `{ok: true}` |
+
+- One upload at a time: a second `upload/begin` is refused (-32013).
+- `size` is 1 to 8,454,144 bytes (an EasyFlash 3 CRT); else -32013.
+- Chunks come in order: `offset` is the bytes received so far. A chunk is padded base64 of at most
+  11,904 bytes and goes no further than `size`. Else -32602.
+- `upload/end` needs every byte and the SHA-256 given at the start; a mismatch removes the file
+  (-32013). A disk or a cartridge gets the extension of its content: `g64`, `g71`, `crt` by the
+  signature, `d64`, `d71`, `d81` by the size. A PRG and any other file keep their name. `path` is the
+  file to mount or run.
+- A failed write removes the file and ends the upload (-32013). The space on the medium is not known
+  beforehand and is never reported.
+
+**The folder.** Uploads go to `c64re` in the core's own folder on the medium the `.cor` was started
+from: `<folder of the .cor>/<name of the .cor>/c64re`, so `/SD/cores/trx64u/c64re` for
+`/SD/cores/trx64u.cor`. The first upload makes it. A core that was not started from a `.cor` has no
+folder: uploads are refused. A file is named `<n>-<name>`: `n` counts up, also past the numbers left
+in the folder from earlier starts; `name` is the last part of the given name, at most 48 characters, a
+character outside `A-Za-z0-9._-` made `_`.
+
+**Cleanup.** Each `upload/begin` first removes every file of the folder that neither drive A nor the
+cartridge slot holds; folders stay. Until then the files stay, also over a power-off. A disk the game
+writes keeps its writes while it is mounted; once it is unmounted, the next upload removes it. The base
+names a held file only by a path of at most 190 characters, so `upload/begin` refuses (-32013) when the
+folder, the name and an extension of 4 characters would be longer.
+
+#### Media and programs
+
+| Method | Params | Answer |
+|---|---|---|
+| `media/mount` | `path`; `unit` (else `slot` 8-11, else `role` `"driveN"`; default 8); `write_protected` | Disk: `{mountedPath, type, slot, sha256}`, `slot` the unit. Cartridge: the same with `type` `"crt"` and `slot` `"cartridge"` |
+| `media/unmount` | `role` `"cartridge"` or `slot` 0: the cartridge; `role` `"auto"`: the cartridge when one is in, else the drive; else the unit as for `media/mount` | `{ok}` |
+| `runtime/run_prg` | `prg_path`; `run` (an address: a number, or `0840`, `$0840`, `0x0840`) | `{loadAddress, action}` |
+| `session/load_prg` | `prg_path`; `load_address` (only the file's own) | `{loadAddress, endAddress, bytesLoaded, reset: true}` |
+
+- Every path is a file on the board, such as the `path` that `upload/end` answered. `bytes_b64` is
+  refused ("upload it first").
+- `media/mount` types the file by its content and refuses a path whose extension says something else
+  (the drive mounts by extension). A disk goes into drive A, read-only with `write_protected: true`. A
+  cartridge starts at once, with its cold start; a unit means nothing to it. `sha256` is the file's,
+  taken before the mount. A PRG is refused: it goes to `runtime/run_prg`.
+- Taking the cartridge out resets the machine (cold), also when the port is empty.
+- Both program methods reset the machine first and answer when the program is queued; it runs once
+  the machine is at READY. The file is read before the answer, so the next upload may remove it.
+- `runtime/run_prg` without `run`: RUN for a program at $0801, else SYS to its load address (`action`
+  `"BASIC RUN"` or `"g $xxxx (default = load address)"`). With `run`: started at that address (`action`
+  `"g $xxxx"`).
+- `session/load_prg`: the file placed with the BASIC pointers set, READY, nothing started.
+
+#### Drives and machine
+
+| Method | Params | Answer |
+|---|---|---|
+| `session/drive_status` | `unit` | `{device, powered, type, busId, disk, kinds}`; `disk` `{path, format}` or null |
+| `session/drive_power` | `unit`, `on` | With `on`: `{device, powered}`. Without: `{device, reinitialized: true}` |
+| `session/drive_reset` | `unit` | `{device}` |
+| `session/reset` | `mode` `"soft"` or `"cold"` (default cold) | `{mode, c64Cycles}` |
+| `session/power` | `op` `"off"` | `{op, powered: false, c64Cycles}` |
+
+- `trx64u` has one drive, drive A, on the bus ID of its setting **Drive Bus ID** (8-11). Another unit
+  is refused (-32602).
+- `type` is `"1541"`, `"1571"` or `"1581"`, null before a ROM made the drive a type. `kinds` are the
+  image types this type mounts.
+- `session/drive_power` switches the setting **Drive**, so the menu and the `.cfg` agree. Without `on`
+  it switches off and on. The disk stays in. A drive without a type stays off: -32013.
+- `session/drive_reset` is one pulse; `held` is refused.
+- `session/reset`: on `trx64u` soft and cold are the same reset. The C64 is held in reset and let go;
+  RAM stays. Then the keys and joystick lines of this connection go, as when the holder goes.
+- `session/power` `"off"` is answered first; the board switches off 200 ms later. `"on"` is refused
+  (-32013): the board cannot switch itself on.
+
+#### Input
+
+| Method | Params | Answer |
+|---|---|---|
+| `session/type` | `text`; `hold_cycles`, `gap_cycles` (80,000 each) | `{c64Cycles, queued}` |
+| `session/key_down`, `session/key_up` | `key` | `{ok, pressed}` |
+| `session/release_keys` | none | `{ok}` |
+| `session/joystick_set` | `port` 1 or 2; `up`, `down`, `left`, `right`, `fire` | `{ok}` |
+| `session/joystick_clear` | `port` (none: both) | `{ok}` |
+
+- The key ids are the TRX64 emulator's: `A`-`Z`, `0`-`9`, `F1`, `F3`, `F5`, `F7`, `RETURN`, `SPACE`,
+  `DEL`, `HOME`, `CRSR_DN`, `CRSR_RT`, `L_SHIFT`, `R_SHIFT`, `CTRL`, `C_EQ`, `RUN_STOP`, `POUND`,
+  `UP_ARROW`, `LARROW`, `+ - . : @ , * ; = /` and `RESTORE`.
+- A key stays down until `session/key_up` or `session/release_keys`. `pressed` lists the keys this
+  connection holds, in the order they went down. `RESTORE` is a tap: `key_down` taps the line once,
+  `key_up` does nothing.
+- `session/type` taps one key per character, a shifted character with the left SHIFT. `\n` and `\r`
+  are RETURN, `^` UP_ARROW, `_` LARROW, `£` POUND; lower case types as upper case. The whole text is
+  checked first: a character without a key types nothing (-32602 names it). At most 1,024 characters
+  per call.
+- Hold and gap are rounded up to ticks of the base's 20 ms timer (1 to 255 ticks). Taps that the
+  base's queue (127) has no room for wait in the device; more than 1,024 waiting: -32015.
+- A tap runs on that timer, not on the CPU's cycles: a tap that ends while the machine stands (a
+  breakpoint, the menu) is not seen by the C64.
+- `session/joystick_set`: the port's five lines become exactly these and stay until changed.
+- `at_cycle` is refused: the device has no cycle-timed input.
+- The keys and lines are the sources the base's REST `machine:input` uses too: a release there lets go
+  of what this connection pressed, and the other way round.
+- A base without key input (before base 4.4) or a host without the sources: -32013.
+
+#### Not served
+
+`session/screenshot`, `session/frame_indices`, `session/pot_...`, `session/drives`,
+`session/drive_stop`, `session/drive_type`, `session/drive_unit` and `download/...` answer -32601.
