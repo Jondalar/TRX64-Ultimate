@@ -112,11 +112,12 @@ static TrxReuGate reu_gate;         // A08: the REU is on, the ring is off
 static inline bool reu_on(void) { return CART_RD(reu) != 0; }
 
 // U47 (issue #58): the SIDs are silent while a scrub holds the machine, as the firmware silences them from its freeze to its unfreeze (c64.cc
-// backup_io -> freezer_mute_sids, unfreeze -> freezer_unmute_sids). The base's freeze halts the machine, which is silent; what sounds is what the
-// scrub runs: the rest of the frozen frame (scrub_begin_locked's run on to line 0), every step's frame, a debugger land (scrub_show_locked,
-// land_locked). So the mute spans the scrub: from the start of scrub_begin_locked to wherever it ends (scrub_final_locked, commit_locked, the
-// loads). The mixer belongs to the trx64u library (TOML A, blocks audio_mixer and speaker_mixer, owner core), so the ring asks it: u64.mute_sids 1
-// zeroes the SIDs' gains and the speaker's, 0 writes back the gains its settings give (u64cfg.cc).
+// backup_io -> freezer_mute_sids, unfreeze -> freezer_unmute_sids). What sounds is what the scrub runs: the rest of the frozen frame
+// (scrub_begin_locked's run on to line 0), every step's frame, a debugger land (scrub_show_locked, land_locked). So the scrub holds the mute from the
+// start of scrub_begin_locked to wherever it ends (scrub_final_locked, commit_locked, the loads). Inside a freeze the freeze holds it too (the trx64u
+// library's core hooks freeze_start .. menu_closed, U47 part 3); a scrub also runs outside one (the monitor's land under a breakpoint, tw.step through
+// REST with the menu closed), so it holds the mute itself. The mixer belongs to the trx64u library (TOML A, blocks audio_mixer and speaker_mixer,
+// owner core), so the ring asks it: u64.mute_sids 1 holds, 0 lets go; the SIDs sound again when no holder is left (u64cfg.cc u64cfg_mute).
 static void scrub_hold(bool on)
 {
     if (scrubbing == on) {

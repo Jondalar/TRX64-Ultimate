@@ -160,6 +160,7 @@ op	ring.stop
 op	ring.fx	value:int:-100000:100000:0:
 op	ring.init
 op	ring.poll
+op	ring.freeze
 op	ring.unfreeze
 op	ring.still	behind:int:0:1:0:
 op	mon.run	line:string:0:0:60:

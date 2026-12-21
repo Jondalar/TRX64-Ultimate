@@ -30,8 +30,8 @@ TREX CRT is an asset of the `fw-<branch>-<sha8>` pre-release beside `trx64u.cor`
 
 ## State
 
-Pinned now: MultiCore's SDK 0.6.7 (base 4.3, the release `sdk-0.6.7`, U45 step 2); `sdk.pin` names what each pin since 0.6.0 brought. The rest
-of this section is the cut to base 4.0.
+Pinned now: MultiCore's SDK 0.7.0 (base 4.5, the release `sdk-0.7.0` in `trx64-mc/sdk-foundation`, U47 part 3: the screen group the
+Timewarp page draws on); `sdk.pin` names what each pin since 0.6.0 brought. The rest of this section is the cut to base 4.0.
 
 Base 4.0 (MultiCore T239.3 P2-6, D57, D58; our P2-5, one joint cut, 2026-11-26): built on MultiCore's SDK 0.6.0 (base 4.0, the release
 `sdk-0.6.0-b3f13bfc`; since U23 `sdk-0.6.0-bbf383ec`, the same API headers: the 576p menu canvas 720 x 540, the menu opaque, the cartridge's
@@ -51,9 +51,10 @@ none, the online search heap_keep 0 and heap_peak 16 MiB). The core's descriptio
 TOML, and `base/desc.toml`, the API TOML) compiles into record 6. The SDK ships no app image (since 0.4.0):
 `pack_cor.sh` links trx64u's app from the SDK's base archive with `gateware/c64_basic.toml` (TOML A) and
 `app/toml_b.toml` (TOML B), runs the SDK's symbol check over it and packs `trx64u.cor` with the heap of word 0 (U18 §5
-has the figures and what is open). The ring library's Timewarp picture (U18 T-3) needs SDK 0.4.3 or later
-(`api->overlay->frame`, `still_palette`), and 0.4.5 for its bar on the smaller canvases (`canvas()`) and as the only
-bar (the base draws none since 0.4.5); the pin is 0.6.0 (base 4.0; 0.5.2, 0.5.1, 0.5.0 (U21 §7) and 0.4.6 before, U18 §5).
+has the figures and what is open). The ring library's Timewarp picture needs base 4.5 (SDK 0.7.0, U47 part 3): it takes the screen
+(`api->screen`), draws the still and its bar into two buffers of its own at the live picture's place (`ring/twgeom.h`, made by
+`tools/hdmi_modes.py` from the scaler's table) and flips them at a frame start; before it, the picture went through the overlay group
+(SDK 0.4.3 to 0.6.7, U18 T-3).
 `pack_cor.sh --emu` runs the packed `trx64u.cor` in ue2emu 0.7.4 on the Mac: BASIC READY from the started core, and what
 the app registers equals `base/ops_trx64u.txt` (2026-11-24, U18 §5 step 2b; on 0.4.6 too, and the UCI answers the DOS target from our own server,
 U18 §5). Earlier runs: ue2emu on MultiCore's shared
@@ -107,8 +108,8 @@ the online search is ours (U20 D22: `apps/online`, linked against this SDK's `on
 
 ## Packing trx64u.cor
 
-1. The SDK: `./fetch_sdk.sh --release` takes the pinned tarball from MultiCore's SDK release (`sdk.pin` `sdk_release`, U20 D11; the CI of
-   GitHub and of Gitea both fetch it so),
+1. The SDK: `./fetch_sdk.sh --release` takes the pinned tarball from MultiCore's SDK release (`sdk.pin` `sdk_release` in the repository
+   `sdk_repository`, through `tools/builds.sh fetch --repo`, U20 D11, U47 part 3; the CI of GitHub and of Gitea both fetch it so),
    `./fetch_sdk.sh --download` from our Gitea registry when `sdk.pin` names an `sdk_package` (TREX generic `trx64-sdk/<version>-<commit8>`; no
    pin since 0.6.0 names one: there is no registry copy of them, and the script says so), `./fetch_sdk.sh <tarball>` a local file
    (MultiCore's `.ci/sdk/` holds them). A new pin: fetch the SDK of a MultiCore release, put its sha256 and hashes into `sdk.pin`, and compare

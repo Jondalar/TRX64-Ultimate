@@ -400,13 +400,15 @@ static uint8_t mixer_side(uint8_t source_raw, uint8_t master_raw, uint16_t pan)
 #define MIXER_CHANNELS 6
 static_assert(2 * MIXER_CHANNELS == DRV_audio_mixer_gain_COUNT, "a right and a left gain per channel");
 
-static void write_mixer(void)
+// sids_off: the four SIDs' channels (the first four) silent, as Gideon's u64_mute_sids (u64_config.cc:1686-1699: mixer bytes 0-7) and the firmware's
+// freeze (trx64g c64.cc freezer_mute_sids); the samplers as the settings say.
+static void write_mixer(bool sids_off)
 {
     uint8_t master = volume_ctrl[V(K_MASTER, 24)];
     for (int i = 0; i < MIXER_CHANNELS; i++) {
         int vol = V(K_VOL0 + i, 24);
         int pan = V(K_PAN0 + i, 5);
-        uint8_t src = volume_ctrl[vol];
+        uint8_t src = (sids_off && i < 4) ? 0 : volume_ctrl[vol];
         HW_WR_I(audio_mixer_gain, 2 * i, mixer_side(src, master, pan_ctrl[10 - pan]));    // right
         HW_WR_I(audio_mixer_gain, 2 * i + 1, mixer_side(src, master, pan_ctrl[pan]));     // left
     }
@@ -431,11 +433,71 @@ static void write_speaker(void)
     write_speaker_gains(on ? volume_ctrl[V(K_SPK0, 0)] : 0);
 }
 
+// ---- the mute (U47, issue #58) -------------------------------------------------------------------------------------------------------------------
+// The SIDs and the speaker are silent while any holder holds the mute: the freeze (lib_trx64u.cc, from the core hook freeze_start to menu_closed, as
+// trx64g silences its SIDs from the freeze to the unfreeze) and the ring's scrub (u64.mute_sids from ring.cc scrub_hold: a scrub runs frames, also
+// outside a freeze: the monitor's land, tw.step through REST). The base's own freeze mute (T335 D3) sets the setting "Volume" only, which trx64u does
+// not have (desc.toml own_volume, "Vol Master"), so it silences nothing here. The mixer's registers are write only and the settings are their only
+// source: while muted every write of them is zeros (fx_audio too: a volume changed in the frozen menu sounds after the close), the gains the settings
+// give come back when the last holder lets go. g_mute_mu orders the holders' tasks (the main loop, the executor, REST, the monitor) and fx_audio.
+static SvcMutex *g_mute_mu;
+static unsigned g_mute;                                             // U64_MUTE_* held, under g_mute_mu
+
+static void mute_lock(void)
+{
+    if (g_mute_mu) {
+        g_api->sync->mutex_lock(g_mute_mu, SYNC_FOREVER);
+    }
+}
+
+static void mute_unlock(void)
+{
+    if (g_mute_mu) {
+        g_api->sync->mutex_unlock(g_mute_mu);
+    }
+}
+
+// The mixer and the speaker as the holders and the settings say, with g_mute_mu held.
+static void mixer_out(void)
+{
+    write_mixer(g_mute != 0);
+    if (g_mute) {
+        write_speaker_gains(0);                                     // the speaker's four bytes (Gideon's u64_mute_sids: the speaker mixer too)
+    } else {
+        write_speaker();
+    }
+}
+
 int fx_audio(CoreCtx *, const OpArgs &, OpOut &)
 {
-    write_mixer();
-    write_speaker();
+    mute_lock();
+    mixer_out();
+    mute_unlock();
     return OPE_OK;
+}
+
+void u64cfg_mute_init(void)
+{
+    if (!g_mute_mu && g_api->sync) {
+        g_mute_mu = g_api->sync->mutex_new();
+    }
+}
+
+void u64cfg_mute(unsigned holder, bool on)
+{
+    mute_lock();
+    const unsigned was = g_mute;
+    g_mute = on ? (g_mute | holder) : (g_mute & ~holder);
+    const bool change = (was != 0) != (g_mute != 0);
+    if (change) {
+        mixer_out();
+    }
+    const unsigned now = g_mute;
+    mute_unlock();
+    if (change) {                                                   // the holder that made the change: the first one in, or the last one out
+        lib_logf("[u64cfg] SIDs %s (the %s %s)", now ? "muted" : "back, the settings' gains", holder == U64_MUTE_FREEZE ? "freeze" : "scrub",
+                 on ? "holds" : "let go");
+    }
 }
 
 void u64cfg_power_on_keys(void)
@@ -462,30 +524,10 @@ void u64cfg_power_on_keys(void)
     }
 }
 
-void u64cfg_mute_sids(void)
+// u64.mute_sids (U47, issue #58): the ring's scrub holds the mute (value 1) or lets it go (0); the SIDs sound again when no holder is left (u64cfg_mute).
+int op_mute_sids(CoreCtx *, const OpArgs &a, OpOut &)
 {
-    for (int i = 0; i < 8; i++) {                                   // the four SIDs' channels, both sides
-        HW_WR_I(audio_mixer_gain, i, 0);
-    }
-    write_speaker_gains(0);                                         // the speaker's four bytes
-}
-
-void u64cfg_restore_mixer(CoreCtx *)
-{
-    write_mixer();
-    write_speaker();
-}
-
-// u64.mute_sids (U47, issue #58): value 1 silences the SIDs through the mixer (u64cfg_mute_sids), 0 writes the gains back from the settings, which are
-// the only source of what the mixer and the speaker hold (write_mixer and write_speaker; nothing else writes these registers). The ring library calls it
-// around the frames its Timewarp scrub runs (ring.cc scrub_hold), as the firmware silences the SIDs from its freeze to its unfreeze.
-int op_mute_sids(CoreCtx *c, const OpArgs &a, OpOut &)
-{
-    if (a.i(0)) {
-        u64cfg_mute_sids();
-    } else {
-        u64cfg_restore_mixer(c);
-    }
+    u64cfg_mute(U64_MUTE_SCRUB, a.i(0) != 0);
     return OPE_OK;
 }
 

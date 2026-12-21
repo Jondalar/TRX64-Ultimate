@@ -115,11 +115,11 @@ PY
       pin() { sed -n "s/^$1=//p" "$T/sdk.pin"; }
       ver="$(cor_version)"
       python3 -I - "$d/deliver.json" "$(git -C "$ROOT" rev-parse HEAD)" "$ver" "$e" "${BUILDS_TAG_PREFIX}bit-$e" \
-        "$(sha256sum "${CI_BIT_CACHE:?}/$e/c64_basic.bit" | cut -d' ' -f1)" "$(pin sdk_version)" "$(pin source_commit)" "$(pin sdk_release)" "$(pin sdk_tarball_sha256)" <<'PY'
+        "$(sha256sum "${CI_BIT_CACHE:?}/$e/c64_basic.bit" | cut -d' ' -f1)" "$(pin sdk_version)" "$(pin source_commit)" "$(pin sdk_release)" "$(pin sdk_tarball_sha256)" "$(pin sdk_repository)" <<'PY'
 import json, sys
-out, commit, ver, entry, tag, bitsha, sdkv, sdkc, sdkr, sdks = sys.argv[1:]
+out, commit, ver, entry, tag, bitsha, sdkv, sdkc, sdkr, sdks, sdkrepo = sys.argv[1:]
 json.dump({"commit": commit, "version": ver, "bitstream": {"entry": entry, "release": tag, "c64_basic.bit": bitsha},
-           "sdk": {"version": sdkv, "commit": sdkc, "release": sdkr, "tarball_sha256": sdks}}, open(out, "w"), indent=2, sort_keys=True)
+           "sdk": {"version": sdkv, "commit": sdkc, "release": sdkr, "repository": sdkrepo, "tarball_sha256": sdks}}, open(out, "w"), indent=2, sort_keys=True)
 PY
       (cd "$d" && sha256sum trx64u.cor trex_crt.u2a trx64u.elf deliver.json | tee SHA256SUMS) ;;
     # 12: the .cor in ue2emu with its own app (software/trx64u/tools/emu_ops.py: READY., the ping of the monitor library, the operations and states the

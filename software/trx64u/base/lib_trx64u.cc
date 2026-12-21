@@ -107,10 +107,29 @@ static int hook_start(char *msg, int msglen)
     return 0;
 }
 
+// freeze_start (base 4.5, T335 D7): a freeze has begun, the machine stands, the menu is not shown yet (core_hooks.h: the main loop, no core lock, no
+// poll in the core until the freeze ends). The SIDs and the speaker go silent for the whole freeze, as trx64g's freeze silences them up to its
+// unfreeze (c64.cc freezer_mute_sids): the base's own freeze mute (D3) sets the setting "Volume" only (volume.cc volume_freeze), which trx64u does not
+// have, and what sounds in a frozen menu is what runs in it (the ring's scrub, an app's DMA on the port). Then the ring takes its frame: ring.freeze
+// parses the log up to the stop (the core's poll does not run while frozen, lib_ring.cc when_frozen false, and ran up to TRX_RING_POLL_MS before),
+// so every user of the timeline in this freeze (the Timewarp page and its steps, tw.* through REST, the state files) starts from the frozen frame, as
+// the firmware's timewarp_action polls before its page (trx_timewarp_ui.cc:333). Nothing is logged after it while the machine stands; a scrub's
+// frames are parsed by the scrub itself (ring.cc scrub_show_locked).
+static void hook_freeze_start(void)
+{
+    u64cfg_mute(U64_MUTE_FREEZE, true);
+    char m[OP_MSG_MAX];
+    int rc = op_call("ring.freeze", 0, 0, m, sizeof(m));
+    if (rc != OPE_OK && rc != OPE_NOT_FOUND) {
+        lib_logf("[trx64u] ring.freeze: %s", m);
+    }
+}
+
 // menu_closed: what the debugger held is given back, then the ring puts the machine on the frame RETURN chose in Timewarp, after a scrub without one on
-// the newest frame (ring.unfreeze), and lets the machine go on (core_hooks.h: the menu task, the
-// machine still stopped, no core lock; the monitor's when_frozen poll and an executor operation may run meanwhile). The hook keeps no state of its own; the
-// two operations guard what they share with their own tasks. A library that is not loaded has no operation: OPE_NOT_FOUND is no failure.
+// the newest frame (ring.unfreeze), then the SIDs sound again (the freeze's hold of the mute ends; a scrub's hold ended in the unfreeze), and the base
+// lets the machine go on (core_hooks.h: the menu task, the machine still stopped, no core lock; the monitor's when_frozen poll and an executor operation
+// may run meanwhile; run.cc close_menu: volume_freeze and freeze->leave come after the hook). The two operations guard what they share with their own
+// tasks. A library that is not loaded has no operation: OPE_NOT_FOUND is no failure.
 static void hook_menu_closed(void)
 {
     static const char *const ops[2] = { "monitor.release", "ring.unfreeze" };
@@ -121,16 +140,16 @@ static void hook_menu_closed(void)
             lib_logf("[trx64u] %s: %s", ops[i], m);
         }
     }
+    u64cfg_mute(U64_MUTE_FREEZE, false);
 }
 
-// menu_video: the base's Timewarp page (layout "timeline") came up (1) or went (0); the menu task, no core lock. The base calls it for no other screen and
-// only on a change: only screens.cc's timeline turns ui_live_key on, and ui_live_key calls the hook when the value changes (SDK 0.6.7, MultiCore 2fa7d7f0
-// screens.cc:1803-1813, ui.cc:2290-2303). The picture under the page is the ring library's (U18 T-3, MultiCore T256 D11): its export "ringstill"
+// menu_video: the base's Timewarp page (layout "timeline") came up (1) or went (0); the menu task, no core lock. The base calls it only on a change:
+// only screens.cc's timeline turns ui_live_key on, and ui_live_key calls the hook when the value changes (SDK 0.7.0 ui.cc ui_live_key). The picture
+// under the page is the ring library's (U18 T-3, MultiCore T256 D11; since SDK 0.7.0 the whole pixel layer, T335): its export "ringstill"
 // (ring/ring_still.h) takes the page's coming, with the palette the person set for the bar it paints, and its going, and hands both to its operation
-// ring.still. This hook runs on this library's account (the base's hook scope, hookhost.cc:130-137), and a linked library's allocation goes on the
-// account of the task's scope (libload.cc:156-165), so the still is not taken here: the registry runs ring.still on the ring library's account, where
-// its scrub steps update it too (ops.cc:419-423; U47, issue #58). Without the ring library the page keeps the base's still, its capture of the menu's
-// stop. c64_basic shows no picture of a halted machine by itself: vic_scaler.v shows black while the whole machine is halted (top.v: .blank(c64_halted)).
+// ring.still. This hook runs on this library's account (the base's hook scope, hookhost.cc), and a linked library's allocation and screen calls go on
+// the account of the task's scope (libload.cc, libsvc.cc owner_at), so nothing is taken here: the registry runs ring.still on the ring library's
+// account, where its scrub steps paint too (ops.cc; U47, issue #58). Without the ring library the page keeps the base's picture.
 // The still's colours are the person's once the base has the source (u64cfg.cc u64cfg_still_palette, tried here too).
 static void hook_menu_video(int behind)
 {
@@ -148,7 +167,8 @@ static void hook_menu_video(int behind)
 // warm_reset and no cold_start). base_setting_changed is null: the core follows none of the base's settings. It names no "kbd_joystick" cap, so the base
 // has no "Joystick Input" for it, and the bitstream has no paddle swap register (designs/c64_basic/ultimate_sys.vhd decodes no 0x1A in the C64 I/O page).
 static const CoreHooks core_hooks = { sizeof(CoreHooks), c64_hook_init, c64_hook_release, 0, 0, c64_hook_media_flush, c64_hook_media_pending, hook_start,
-                                      hook_menu_closed, 0, c64_hook_slot_spec, c64_hook_slot_mount, c64_hook_slot_eject, hook_menu_video };
+                                      hook_menu_closed, 0, c64_hook_slot_spec, c64_hook_slot_mount, c64_hook_slot_eject, hook_menu_video, 0,
+                                      hook_freeze_start };
 
 // The library's named exports (LibRecord::export_list); the TOML B's `exports` of [[library]] trx64u lists the same names and majors, and the base
 // refuses the start when trx64u_register does not return each of them.
@@ -214,7 +234,7 @@ static const LibOpDecl ops[] = {
     // u64cfg.cc
     { "u64.fx_video", value_arg, 1, fx_video },
     { "u64.fx_audio", value_arg, 1, fx_audio },
-    { "u64.mute_sids", value_arg, 1, op_mute_sids },             // U47: the ring's scrub (1 mute, 0 the settings' gains)
+    { "u64.mute_sids", value_arg, 1, op_mute_sids },             // U47: the ring's scrub holds the SIDs' mute (1) or lets it go (0)
     { "u64.fx_sid", value_arg, 1, fx_sid },
     { "u64.fx_fsid", value_arg, 1, fx_fsid },
     { "u64.fx_chip", value_arg, 1, fx_chip },

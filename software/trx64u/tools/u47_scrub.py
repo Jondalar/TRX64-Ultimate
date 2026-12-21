@@ -610,6 +610,50 @@ class Pic:
         return rows
 
 
+def rect(pic, level=24):
+    """U47 part 3: the bounding box (left, right, top, bottom) of the output pixels that are not black (a channel above `level`), None when all are.
+    Outside vic_scaler.v's window the output is black (000000), so on a frame whose border colours are not black this is the picture's rectangle."""
+    tbl = bytes(0 if v <= level else 1 for v in range(256))
+    stride = pic.w * pic.bpp
+    left = right = top = bottom = None
+    for y in range(pic.h):
+        row = bytearray(pic.px[y * stride:(y + 1) * stride])
+        if pic.bpp == 4:
+            row[3::4] = bytes(pic.w)                                  # the alpha channel is no colour
+        row = bytes(row).translate(tbl)
+        a = row.find(1)
+        if a < 0:
+            continue
+        z = row.rfind(1)
+        top = y if top is None else top
+        bottom = y
+        left = a // pic.bpp if left is None else min(left, a // pic.bpp)
+        right = z // pic.bpp if right is None else max(right, z // pic.bpp)
+    return None if top is None else (left, right, top, bottom)
+
+
+def edge_diff(a, b, r, width=8, y_skip=()):
+    """U47 part 3: the output pixels around the four edges of rectangle r = (left, right, top, bottom) where pictures a and b differ in colour: the
+    columns left - width .. left + width - 1 and right - width + 1 .. right + width, the rows top .. top + width - 1 and bottom - width + 1 ..
+    bottom (and the rows above and below the rectangle the window leaves black), every row / column in between; rows in y_skip left out."""
+    left, right, top, bottom = r
+    xs = list(range(max(0, left - width), min(a.w, left + width))) + list(range(max(0, right - width + 1), min(a.w, right + width + 1)))
+    ys = [y for y in range(max(0, top - width), min(a.h, bottom + width + 1)) if y not in y_skip]
+    bad = []
+    for y in ys:
+        for x in xs:
+            if a.idx(x, y) != b.idx(x, y):
+                bad.append((x, y, a.idx(x, y), b.idx(x, y)))
+    edge_rows = list(range(max(0, top - width), min(a.h, top + width))) + list(range(max(0, bottom - width + 1), min(a.h, bottom + width + 1)))
+    for y in edge_rows:
+        if y in y_skip:
+            continue
+        for x in range(max(0, left - width), min(a.w, right + width + 1)):
+            if a.idx(x, y) != b.idx(x, y):
+                bad.append((x, y, a.idx(x, y), b.idx(x, y)))
+    return bad
+
+
 def grid(pic, x0, sx, y0, sy, rows):
     """The window's VIC pixel (x, y) -> colour index, sampled at the centre of the output pixels it covers."""
     return [[pic.idx(int(x0 + (x + 0.5) * sx), int(y0 + (y + 0.5) * sy)) for x in range(400)] for y in range(rows)]

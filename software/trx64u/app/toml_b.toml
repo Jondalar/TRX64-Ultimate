@@ -142,14 +142,16 @@ name = "ring"
 sources = ["lib_ring.cc", "ring.cc", "ringfile.cc", "trxring.cc", "trx_c64re_nodes.cc", "trx_sha256.c", "trx_inflate.c", "ringops.cc", "ring_api.cc",
            "ringsys.cc", "ringmachine.cc", "twstill.cc", "twbar.cc"]
 headers = ["ringsys.h", "ringops.h", "ring_steps.h", "ring_still.h", "ringmachine.h", "trx_ring.h", "trx_ring_recs.h", "trx_ring_reu.h", "trx_c64re.h",
-           "trx_c64re_nodes.h", "trx_trxring.h", "trx_drive.h", "trx_ea.h", "trx_inflate.h", "trx_json.h", "trx_sha256.h", "twbar.h", "jsmn.h"]
+           "trx_c64re_nodes.h", "trx_trxring.h", "trx_drive.h", "trx_ea.h", "trx_inflate.h", "trx_json.h", "trx_sha256.h", "twbar.h", "twgeom.h", "jsmn.h"]
 register = "ring_register"
 exports = [{ name = "ring", major = 1 }, { name = "ringsteps", major = 1 }, { name = "ringstill", major = 1 }]
 needs = ["c64cart", "cbm1541", "uci"]
 heap_keep = 1486893
-# heap_peak, set as the keep 1,486,893 + the Timewarp page's still 1,036,800 (twstill.cc; taken in the operation ring.still, so on this library's
-# account, U47) + a .trxring save 1,444,975 at once (U18 history 2026-11-24) = 3,968,668.
-heap_peak = 3968668
+# heap_peak, set as the keep 1,486,893 + the Timewarp page's two buffers at the largest plan, 1080p Fill's 960 x 540 RGB565 = 1,036,800 bytes each
+# and 15 for the alignment each, 2,073,630 (twstill.cc make_buffers, twgeom.h; taken in the operation ring.still, so on this library's account,
+# U47 part 3; the mode in use takes less: 1080p Integer and Fit 2 x 864,015) + a .trxring save 1,444,975 at once (U18 history 2026-11-24)
+# = 5,005,498.
+heap_peak = 5005498
 
 # The machine code monitor of F4 (trxmon's engine, ../trxmon) and its RPC on TCP 4312. Exports "textgrid" (the F4 screen).
 [[library]]
