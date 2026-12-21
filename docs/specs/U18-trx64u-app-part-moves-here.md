@@ -1463,3 +1463,7 @@ Nothing decided yet.
 - **2026-11-28: a gap of the move, now U24.** C64RE's `c64u` backend (REST in the Ultimate's shape, `machine:input`, uploads, the
   monitor socket) worked with trx64g and was never carried over to trx64u's base; the move did not list it. U24
   ([U24-c64re-on-trx64u.md](U24-c64re-on-trx64u.md)) builds it.
+- **2026-12-20: T-3 broke with base 4.0 (7c7d40b), U47 fixes it** (issue #58). Linked, the ring library has no image range, so the still that
+  the export `page()` took inside trx64u's hook went on trx64u's account (heap_peak 66,044) and was refused: no bar, the base's 4:3 still,
+  no update. The still now opens and closes in the ring library's operation `ring.still`
+  ([U47](U47-timewarp-still-owner.md)).

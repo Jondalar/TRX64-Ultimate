@@ -1,10 +1,26 @@
 # The TRX64 SDK that software/trx64u builds against (U18). fetch_sdk.sh checks the tarball against this file and
 # unpacks it into software/trx64u/.sdk/ (not in git).
-# RELEASE: 0.6.7 (base 4.3, ABI major 4), the GitHub release sdk_release of MultiCore's SDK lane in the builds repository (ci/pkg.env MC_BUILDS_REPO),
-# published by the first push to their main that carries the version (T303: one release per SDK version, the tag names no commit), commit
-# 2fa7d7f0 (U45 step 2). For trx64u: 0.6.7 descrec.py check_ops checks a file row's apply for one text `path`, as desc_check.cc does
-# (T239.3 D17; 0.6.6 asked for an int `value` and refused our six file rows at the pack), and a core without the library `mouse` drops USB
-# mouse reports (T321 S11; app/toml_b.toml links `mouse`, so not us). Before it: 0.6.6 (5e6bd9df): SvcSettings::set_text (T323, base 4.3: a file row's apply keeps the path it is given); 0.6.5 the
+# RELEASE: 0.7.1 (base 4.5, ABI major 4, commit 78648da9), the GitHub release sdk_release of the repository sdk_repository. For trx64u: the
+# base's linker.x keeps the four targets port_asm.S reaches with jal/j next to the start-up code (our sdk-foundation#3): with U46 and U47 together
+# the app's own code put them past R_RISCV_JAL's 1 MiB on 0.7.0 ("relocation truncated to fit", run 50700787203); api.md 4.19.5 says a core
+# with own_volume mutes in its library through freeze_start / menu_closed (ours: lib_trx64u.cc). API headers as in 0.7.0.
+# Before it: 0.7.0 (base 4.5, ABI major 4), the GitHub release sdk-0.7.0 of the repository sdk_repository (MultiCore's public SDK repository since
+# 0.7.0; the bitstreams stay in the builds repository, ci/pkg.env MC_BUILDS_REPO), commit e626fd47 (U47 part 3). For trx64u: the screen group
+# (T335, api->screen, base 4.5): a library takes the whole pixel layer while the machine is frozen and flips its own buffers (the ring's Timewarp
+# still, twstill.cc); the base's bottom layer is black (D2); the core hook freeze_start (D7; lib_trx64u.cc mutes the SIDs from there); the base's
+# freeze mutes the setting "Volume" only (D3, desc.h VOLUME_KEY), which trx64u does not have (own_volume, "Vol Master"), so it silences nothing
+# here. maps/partition.map.toml is gone (c64_basic has no block partition). libs/shared.toml as in 0.6.7.
+# Before it: 0.6.8 (base 4.4, ABI major 4), the GitHub release sdk_release of MultiCore's SDK lane in the builds repository (ci/pkg.env MC_BUILDS_REPO),
+# from their integration 4efa895a (the merge of their #454), released by hand (Alex's go). For trx64u: T333's seven members at the end of SvcIo, the
+# C64's keys and joystick lines for a library on the sources of REST's machine:input (keys_tap, keys_press, keys_release, keys_release_all, joy_set,
+# joy_release_all, input_held; api.md 4.15.20-4.15.25), which U46 P7 calls; a reset through api->ops lets go of nothing (4.15.20.1). Else between
+# 2fa7d7f0 and 4efa895a for what trx64u links: base 0.3.5 (sys.app_version, ping's firmware_version); T284 took the partial cores out of the base
+# (Reload core, partial.h, hw_partial, hw_release_expansion_port, board.partition_linked: the MultiCore profile is the ICAP byte 0x7A and a valid
+# hand-over page; c64_basic links no block partition, so trx64u's profile is as before); FoFs::open_slot and busy_why (T327); comments of api.md 4.2.2.1,
+# 4.18.4 and 8.5.9 say whose account a linked library's calls go on (T333 §6: comments only); libs/shared.toml unchanged.
+# Before it: 0.6.7 (base 4.3), the release sdk-0.6.7 of the builds repository, commit 2fa7d7f0 (U45 step 2): descrec.py check_ops checks a file
+# row's apply for one text `path`, as desc_check.cc does (T239.3 D17; 0.6.6 asked for an int `value` and refused our six file rows at the pack),
+# and a core without the library `mouse` drops USB mouse reports (T321 S11; app/toml_b.toml links `mouse`, so not us). Before it: 0.6.6 (5e6bd9df): SvcSettings::set_text (T323, base 4.3: a file row's apply keeps the path it is given); 0.6.5 the
 # base's rows "ROM <role>" for desc.toml's four [[rom]] (T311: in no tab of our menu, every settings tab names its groups; a choice set through
 # REST or a .cfg is what the start and machine.put_builtin_rom put) and the host's "Joystick in menus" (T287, Off by default: the menu reads no
 # joystick line); 0.6.4 the base's operation config.load_job (T312; our slots load in one call). libs/shared.toml as in 0.6.3.
@@ -22,19 +38,20 @@
 # lib_slot), only those of the libraries they `needs`; register functions have C linkage; CoreDialogs (coredlg.h). Its rtl_check.py has
 # MultiCore's round 4 (rule C, "a decoded constant-0 arm counts as a read", is gone), which ci/lint.sh runs as `check` on c64_basic's TOML A.
 # A library or sub-app built against 0.5.x does not load on it (ABI major 4).
-# fetch_sdk.sh --release takes the tarball there (GitHub's runners and Gitea's CI alike, ci/cor.sh and ci/lint.sh) and checks it against the SHA-256
-# GitHub lists and the release's SHA256SUMS. There is no copy in
+# fetch_sdk.sh --release takes the tarball from the release sdk_release of sdk_repository (GitHub's runners and Gitea's CI alike, ci/cor.sh and
+# ci/lint.sh; tools/builds.sh fetch --repo) and checks it against the SHA-256 GitHub lists and the release's SHA256SUMS. There is no copy in
 # our Gitea registry (U20: Gitea is the archive; a registry upload is Alex's), so the pin names no sdk_package and --download refuses.
 # build.sh checks the unpacked VERSION against source_commit and the hashes below. The SDK ships no app image (since 0.4.0): the app is linked
 # here from the base archive (pack_cor.sh), and base_archive_sha256 is the hash of its lib/libtrxbase.a as VERSION names it.
-sdk_version=0.6.7
-sdk_tarball=trx64-sdk-0.6.7.tar.gz
-sdk_tarball_sha256=5f7f3234ff4c1924ff636fd8b6557a7daa892c406814eee8127cf323a5c294ef
+sdk_version=0.7.1
+sdk_tarball=trx64-sdk-0.7.1.tar.gz
+sdk_tarball_sha256=ac85b334040d8eab7571e3876def992d4fd51a33c74b9922ae529f269f2bb45d
 source_branch=main
-source_commit=2fa7d7f0
-base_api=4.3
+source_commit=78648da9
+base_api=4.5
 abi_major=4
-api_headers_sha256=8cfd1a020713c85651f9a52c269e963657d89facb3121eb79eb203f78de69ecb
-base_archive_sha256=af5e96719af1598d21539576985a4250de220cb686ca217ef7153c4d334c3b68
+api_headers_sha256=b06c3e04388750757aded47aac3501f5d76aee67d854bd65317487944b888e7b
+base_archive_sha256=c65d06ff423d3a7863b9b14be7ede3281c5fca39b255ea68c0e6466a87938ba5
 # The online search is no sub-app any more (base 4.0, D58): apps/online is linked into the app from app/toml_b.toml. The release's unzip.u2a is not taken.
-sdk_release=sdk-0.6.7
+sdk_repository=trx64-mc/sdk-foundation
+sdk_release=sdk-0.7.1

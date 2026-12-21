@@ -32,9 +32,24 @@ The run, in a work directory made for it (--work: a new or empty directory, else
    runtime server) are on free ports of 127.0.0.1.
  - It waits for READY. from the C64 the application started (wait_ready: ue2emu's C64 shows READY. before the core's start) and
    prints the screen with the times of the steps; exports the list (when the service asks for a token, as it does when the core
-   folder exists, POST /v1/ui/grant gets one); sends a JSON-RPC ping over WebSocket to TCP 4312 and prints the answer; runs the
-   ROM row checks (U45 step 2, u45_checks: the six file rows set by path through REST, a wrong file refused, "" back to the built-in
-   ROM, a bare name read in the core's own roms folder, F3 is the row's operation) and the JiffyDOS checks (U42, k11_checks: test ROMs
+   folder exists, POST /v1/ui/grant gets one); sends a JSON-RPC ping over WebSocket to TCP 4312 with that token (t=) and client=emu,
+   prints the answer and checks its "device" and "limits" (U46 P2, u46_ping: the core's name and version are the .cor's, the firmware's
+   the same as "build" says, the video's canvas the stream's frame); checks the handshake (U46 P1, u46_handshake: under the gate an upgrade without t= is refused with -32010 and one
+   with a wrong t= with -32011, both close 1008 and hold nothing; with t= and client=emu the ping answers, and a second connection
+   meanwhile is refused with -32001 naming "emu", close 1013); checks the streams (U46 P3, u46_streams: stream/start of the picture and of the
+   sound to the address the guest sees this script come from, which ue2emu's user-mode network hands to a UDP port of 127.0.0.1 here; the
+   datagrams as ue2emu's stream generators send them (its spec S24 §3), stream/stop ends them, the holder's end ends what it started); checks the
+   uploads (U46 P4, u46_uploads: a PRG and a D64 in the core's folder on the stick, read on the host after ue2emu's usb-sync; the cleanup, the
+   refusals, the holder's end); checks the media and programs (U46 P5, u46_media: test media made here, uploaded over TCP 4312: runtime/run_prg and
+   session/load_prg proved by the C64's memory read over the RPC, a D64 on drive 8 proved by LOAD"$",8 and LIST typed, a cartridge run and taken out,
+   its file kept by the upload cleanup while it runs); checks the drive and the machine (U46 P6, u46_machine: session/reset soft and cold to READY.,
+   drive 8's status, its power off and on proved by LOAD"$",8, the bare press, drive_reset, session/power off answered and then logged); checks the
+   keys and joysticks (U46 P7, u46_input: session/type of PRINT 6*7 to 42 on the screen and of 138 characters into screen RAM, the joystick lines
+   and keys read back from CIA 1 by a program, a RESTORE tap's NMI, session/reset and the holder's end letting go); runs the Timewarp still
+   checks (U47, u47_checks: the page opened through the menu shows the ring library's still, a scrub step paints it again, the page's close
+   removes it, ring.still through REST, and no failure line of the still or the base's heap budget) and the scrub checks (u47_scrub_checks,
+   ue2emu 0.8 and later); runs the ROM row checks (U45 step 2, u45_checks: the six file rows set by path through REST, a wrong file
+   refused, "" back to the built-in ROM, a bare name read in the core's own roms folder, F3 is the row's operation) and the JiffyDOS checks (U42, k11_checks: test ROMs
    made from the emulator's own on the stick's k11/ and in the roms folder, the ROM set across menu Resets, the C64 reading the KERNAL
    and the drive's ROM back); a failure is exit 2; ends ue2emu (control `quit`, then its process group) and prints the lines of its log
    that show the start: the image, the hand-over, the core identified, the libraries loaded, the menu's refusals, the files written,
@@ -42,7 +57,7 @@ The run, in a work directory made for it (--work: a new or empty directory, else
  - It writes the list to --out (else stdout). --check compares the list with the golden as sets of lines (blank and # lines of the
    golden left out, as descrec.py's load_ops does).
 Everything but the list goes to stderr. Exit 0: done (and the list equals the golden); 1: the list differs from the golden; 2: no
-list, no ping answer, a ROM row or a JiffyDOS check failed (the reason, and the end of ue2emu's log).
+list, no ping answer, a handshake, stream, upload, media, drive, machine, input, Timewarp still or scrub, ROM row or JiffyDOS check failed (the reason, and the end of ue2emu's log).
 Defaults: --ue2emu $UE2EMU, else ~/Development/u64-emulator/target/release/ue2emu; --roms $UE2EMU_ROMS, else
 ~/Development/u64-emulator/firmware/1541ultimate/roms; --timeout 300, the seconds from ue2emu's start to the ping's answer (ue2emu
 gets --max-seconds of that plus 60, so it ends by itself when this script cannot end it).
@@ -524,8 +539,16 @@ def ws_read(f, n):
     return b
 
 
+class WsClosed(EOFError):
+    """The server's close frame: its code and reason."""
+
+    def __init__(self, code, reason):
+        EOFError.__init__(self, "the server closed the socket (%s%s)" % (code if code is not None else "no code", ": " + reason if reason else ""))
+        self.code, self.reason = code, reason
+
+
 def ws_message(f, sock):
-    """The next text or binary message; a ping is answered, a close ends it."""
+    """The next text or binary message; a ping is answered, a close ends it (WsClosed)."""
     parts = []
     while True:
         b0, b1 = ws_read(f, 2)
@@ -542,21 +565,21 @@ def ws_message(f, sock):
         if op == 9:
             ws_send(sock, 10, data)
         elif op == 8:
-            raise EOFError("the server closed the socket (%s)" % (struct.unpack(">H", data[:2])[0] if len(data) >= 2 else "no code"))
+            raise WsClosed(struct.unpack(">H", data[:2])[0] if len(data) >= 2 else None, data[2:].decode("utf-8", "replace"))
         elif op != 10:
             parts.append(data)
             if b0 & 0x80:
                 return b"".join(parts)
 
 
-def rpc_once(port, method):
-    """One JSON-RPC 2.0 call over the WebSocket of TCP 4312; the answer to it, as text."""
+def ws_open(port, target):
+    """A WebSocket to TCP 4312 upgraded with the request target `target` (its query: av=, t=, client=): the socket and its reader."""
     sock = socket.create_connection(("127.0.0.1", port), timeout=20)
     try:
         f = sock.makefile("rb")
         key = base64.b64encode(os.urandom(16)).decode()
-        sock.sendall(("GET /?av=0 HTTP/1.1\r\nHost: 127.0.0.1:%d\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: %s\r\n"
-                      "Sec-WebSocket-Version: 13\r\n\r\n" % (port, key)).encode())
+        sock.sendall(("GET %s HTTP/1.1\r\nHost: 127.0.0.1:%d\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: %s\r\n"
+                      "Sec-WebSocket-Version: 13\r\n\r\n" % (target, port, key)).encode())
         head = []
         while True:
             line = f.readline()
@@ -569,14 +592,53 @@ def rpc_once(port, method):
         accept = [h.split(":", 1)[1].strip() for h in head[1:] if h.lower().startswith("sec-websocket-accept:")]
         if not head or " 101 " not in head[0] + " " or accept != [want]:
             raise EOFError("no WebSocket upgrade: %s" % " / ".join(head))
-        ws_send(sock, 1, json.dumps({"jsonrpc": "2.0", "id": 1, "method": method}).encode())
+        return sock, f
+    except BaseException:
+        sock.close()
+        raise
+
+
+def ws_call(sock, f, method, rid=1, params=None):
+    """One JSON-RPC 2.0 call on an open WebSocket; the answer to it, as text (messages that answer something else are passed over)."""
+    req = {"jsonrpc": "2.0", "id": rid, "method": method}
+    if params is not None:
+        req["params"] = params
+    ws_send(sock, 1, json.dumps(req).encode())
+    while True:
+        text = ws_message(f, sock).decode("utf-8", "replace")
+        try:
+            if json.loads(text).get("id") == rid:
+                return text
+        except ValueError:
+            continue
+
+
+def ws_refused(port, target):
+    """The refusal a connection upgraded with `target` gets before it says anything: the first id-null error (as JSON, None when there was none)
+    and the close frame's code and reason."""
+    sock, f = ws_open(port, target)
+    try:
+        err = None
         while True:
-            text = ws_message(f, sock).decode("utf-8", "replace")
             try:
-                if json.loads(text).get("id") == 1:
-                    break
+                text = ws_message(f, sock).decode("utf-8", "replace")
+            except WsClosed as c:
+                return err, c.code, c.reason
+            try:
+                j = json.loads(text)
             except ValueError:
                 continue
+            if "error" in j and j.get("id") is None and err is None:
+                err = j
+    finally:
+        sock.close()
+
+
+def rpc_once(port, method, target="/?av=0"):
+    """One JSON-RPC 2.0 call over the WebSocket of TCP 4312, upgraded with `target`; the answer to it, as text."""
+    sock, f = ws_open(port, target)
+    try:
+        text = ws_call(sock, f, method)
         try:
             ws_send(sock, 8, struct.pack(">H", 1000))
         except OSError:
@@ -586,13 +648,46 @@ def rpc_once(port, method):
         sock.close()
 
 
-def ping(port, deadline):
-    """The answer to ping. No server yet, no upgrade, or the server's busy refusal (an id-null error, then close 1013) are tried
-    again until the deadline; an error answer to the ping itself is not."""
+class RpcSession:
+    """JSON-RPC 2.0 over one WebSocket of TCP 4312 held open (the monitor library's server takes one client at a time, U46 D2): call() sends a
+    request and returns the answer to it as text, notifications and other ids in between are passed over. token: the UI service's token, which
+    the upgrade carries as t= with client= (holder_target): under the gate an upgrade without it is refused (U46 P1b)."""
+
+    def __init__(self, port, token=None, client="emu"):
+        self.sock, self.f = ws_open(port, holder_target(token, client) if token else "/?av=0")
+        self.id = 0
+
+    def call(self, method, params=None):
+        self.id += 1
+        return ws_call(self.sock, self.f, method, self.id, params)
+
+    def result(self, method, params=None):
+        """call(), the answer's result; an error answer is a failure."""
+        j = json.loads(self.call(method, params))
+        if "result" not in j:
+            raise Failed("TCP 4312: %s %s answered %s" % (method, params, j))
+        return j["result"]
+
+    def close(self):
+        try:
+            ws_send(self.sock, 8, struct.pack(">H", 1000))
+        except OSError:
+            pass
+        self.sock.close()
+
+
+def holder_target(token, client="emu"):
+    """The request target of a client that drives the board (U46 D2): av=0, the UI service's token, its name."""
+    return "/?av=0&t=%s&client=%s" % (urllib.parse.quote(token, safe=""), urllib.parse.quote(client, safe=""))
+
+
+def ping(port, deadline, target):
+    """The answer to ping on a connection upgraded with `target`. No server yet, no upgrade, or a refusal (an id-null error, then a close)
+    are tried again until the deadline; an error answer to the ping itself is not."""
     last = None
     while True:
         try:
-            text = rpc_once(port, "ping")
+            text = rpc_once(port, "ping", target)
             if "result" not in json.loads(text):
                 raise Failed("TCP 4312 (127.0.0.1:%d) answered ping with: %s" % (port, text))
             return text
@@ -601,6 +696,792 @@ def ping(port, deadline):
         if time.time() > deadline:
             raise Failed("TCP 4312 (127.0.0.1:%d) gave no ping result; last: %s" % (port, last))
         time.sleep(1)
+
+
+# ---- U46: ping's device and limits (P2), the handshake (P1) (docs/specs/U46-c64re-native-rpc.md §3.1, §3.9, D7) -----------------------------
+VIDEO_KEYS = ("model", "videoStandard", "chip", "cyclesPerLine", "linesPerFrame", "cyclesPerFrame", "cpuHz", "frameRate", "canvas")
+
+
+def u46_ping(answer, man):
+    """ping's "device" and "limits" (§3.9): product a name, core and core_version the .cor's (the hand-over names the core; pack_cor.sh's
+    --version is the manifest's and the app's), firmware_version and firmware_git what "build" says, video trxmon's identity with the canvas of
+    the stream's frame (384 x 272, 384 x 240 at 60 Hz); limits max_upload 8454144 and max_chunk 11904."""
+    r = json.loads(answer)["result"]
+    d, lim, b = r.get("device"), r.get("limits"), r.get("build", {})
+    bad = []
+    if lim != {"max_upload": 8454144, "max_chunk": 11904}:
+        bad.append("limits %s" % json.dumps(lim))
+    if not isinstance(d, dict) or sorted(d) != sorted(["product", "core", "core_version", "firmware_version", "firmware_git", "video"]):
+        raise Failed("u46: ping's device is not the six members of §3.9: %s" % json.dumps(d))
+    if not isinstance(d["product"], str) or not d["product"]:
+        bad.append("product %r" % d["product"])
+    if d["core"] != man["name"]:
+        bad.append("core %r, the .cor's name %r" % (d["core"], man["name"]))
+    if d["core_version"] != man["version"]:
+        bad.append("core_version %r, the .cor's version %r" % (d["core_version"], man["version"]))
+    for k in ("firmware_version", "firmware_git"):
+        if d[k] != b.get(k) or not d[k]:
+            bad.append("%s %r, build's %r" % (k, d[k], b.get(k)))
+    v = d["video"]
+    if not isinstance(v, dict) or tuple(v) != VIDEO_KEYS:
+        bad.append("video's members %s" % (list(v) if isinstance(v, dict) else v))
+    else:
+        want = {"width": 384, "height": 240 if v["videoStandard"] == "NTSC" else 272}
+        if v["canvas"] != want:
+            bad.append("canvas %s at %s, the stream's frame is %s" % (v["canvas"], v["videoStandard"], want))
+    if bad:
+        raise Failed("u46: ping: " + "; ".join(bad))
+    say("u46: ping's device and limits: %s" % json.dumps({"device": d, "limits": lim}))
+
+
+def u46_handshake(port, token, deadline):
+    """Under the base's gate (the REST service asked for a token): no t= refused with -32010 and a wrong t= with -32011, both id null and close
+    1008 with the message as the reason, and neither holds the board (the holder gets in right after); with t= and client=emu the ping answers;
+    a second connection meanwhile is refused with -32001, data {port: 4312}, close 1013, its reason naming "emu". A busy refusal while the
+    connection before is still being dropped is tried again (at most 10 s)."""
+    def refusal(what, target, code, close):
+        t_end = min(deadline, time.time() + 10)
+        while True:
+            err, ccode, reason = ws_refused(port, target)
+            if code != -32001 and err and err["error"].get("code") == -32001 and time.time() < t_end:
+                time.sleep(0.2)                                    # the connection before is still the holder
+                continue
+            break
+        e = (err or {}).get("error", {})
+        ok = e.get("code") == code and ccode == close and bool(reason) and e.get("message") == reason
+        say("u46: %s: %s, close %s -> %s" % (what, json.dumps(err), ccode, "ok" if ok else "WRONG"))
+        if not ok:
+            raise Failed("u46: %s: want error %d with id null and close %d with the message as its reason; got %s, close %s %r"
+                         % (what, code, close, json.dumps(err), ccode, reason))
+        return e
+
+    refusal("no t=", "/?av=0&client=emu", -32010, 1008)
+    wrong = "0" * 32 if token != "0" * 32 else "1" * 32
+    refusal("a wrong t=", "/?av=0&t=%s&client=emu" % wrong, -32011, 1008)
+    sock, f = holder(port, token, deadline)
+    try:
+        say("u46: t= and client=emu: ping answers; the board is held")
+        e = refusal("a second connection while emu holds", "/?av=0", -32001, 1013)
+        m = re.search(r"held by emu \(([0-9.]+):[0-9]+\)", e.get("message", ""))
+        if not m or e.get("data") != {"port": 4312}:
+            raise Failed("u46: the busy refusal does not name emu with its address or lacks data {port: 4312}: %s" % json.dumps(e))
+        return m.group(1)
+    finally:
+        ws_close(sock)
+
+
+def holder(port, token, deadline):
+    """A connection that holds the board (t= and client=emu) and has had its ping answered: the socket and its reader. A refusal while the connection
+    before is still being dropped is tried again (at most 10 s)."""
+    t_end = min(deadline, time.time() + 10)
+    while True:
+        sock, f = ws_open(port, holder_target(token))
+        try:
+            text = ws_call(sock, f, "ping")
+            break
+        except WsClosed as c:                                      # the connection before is still being dropped
+            sock.close()
+            if time.time() > t_end:
+                raise Failed("u46: t= and client=emu: refused (%s %r)" % (c.code, c.reason))
+            time.sleep(0.2)
+    if "result" not in json.loads(text):
+        sock.close()
+        raise Failed("u46: t= and client=emu: ping answered %s" % text)
+    return sock, f
+
+
+def ws_close(sock):
+    try:
+        ws_send(sock, 8, struct.pack(">H", 1000))
+    except OSError:
+        pass
+    sock.close()
+
+
+# ---- U46 P3: the streams (§3.7, D5, D9; the FPGA's generators as ue2emu models them, its spec S24) -------------------------------------------------
+VIC_DGRAM, AUDIO_DGRAM = 780, 770                                  # S24 §3: 12 + 768 (4 lines of 384 pixels, 4 bits), 2 + 192 stereo s16le frames
+
+
+def udp_listener():
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    s.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 8 << 20)
+    s.bind(("127.0.0.1", 0))
+    return s
+
+
+def udp_take(s, seconds):
+    """Every datagram that reaches s within `seconds`."""
+    out, t_end = [], time.time() + seconds
+    while True:
+        left = t_end - time.time()
+        if left <= 0:
+            return out
+        s.settimeout(left)
+        try:
+            out.append(s.recv(2048))
+        except socket.timeout:
+            return out
+
+
+def vic_check(dgrams):
+    """The VIC datagrams as S24 §3 (and the receiver it names) reads them: 780 bytes, "<HHHHBBH" seq, frame, line (bit 15: the frame's last), width 384,
+    4 lines, 4 bits, encoding 0; a PAL frame is 68 of them, lines 0 to 268. The count, the frames seen, the complete ones."""
+    frames, bad = {}, []
+    for d in dgrams:
+        if len(d) != VIC_DGRAM:
+            bad.append("a datagram of %d bytes" % len(d))
+            continue
+        seq, frame, line, width, lines, bits, enc = struct.unpack_from("<HHHHBBH", d)
+        if (width, lines, bits, enc) != (384, 4, 4, 0) or (line & 0x7FFF) % 4 or (line & 0x7FFF) > 268 or bool(line & 0x8000) != ((line & 0x7FFF) == 268):
+            bad.append("header seq %d frame %d line 0x%04x width %d lines %d bits %d encoding %d" % (seq, frame, line, width, lines, bits, enc))
+            continue
+        frames.setdefault(frame, set()).add(line & 0x7FFF)
+    complete = sum(1 for ls in frames.values() if ls == set(range(0, 272, 4)))
+    return len(dgrams), len(frames), complete, bad[:5]
+
+
+def audio_check(dgrams):
+    """The audio datagrams (S24 §3): 770 bytes, a 16-bit sequence and 192 stereo s16le frames. The count, the sequence steps that are not +1, the bad sizes."""
+    sizes = [len(d) for d in dgrams if len(d) != AUDIO_DGRAM]
+    seqs = [struct.unpack_from("<H", d)[0] for d in dgrams if len(d) == AUDIO_DGRAM]
+    gaps = sum(1 for a, b in zip(seqs, seqs[1:]) if (b - a) & 0xFFFF != 1)
+    return len(dgrams), gaps, sizes[:5]
+
+
+def u46_streams(port, token, host, deadline):
+    """stream/start sends the FPGA's picture and sound (in ue2emu its stream generators, S24) to `host`, the address the guest sees this script's
+    connections come from (the busy refusal names it): ue2emu's user-mode network hands a datagram to that address to this machine's 127.0.0.1. Each
+    kind: started, the datagrams arrive as S24 §3 lays them out, stream/stop answers and they stop; ping lists both methods; a kind of its own and no ip
+    are refused with -32602; then both started and the holder's connection closed: its end stops them (D9). The two-byte datagrams the base's
+    stream.start_to sends while it asks ARP for the address are not stream datagrams and are left out."""
+    def call(sock, f, method, params):
+        a = json.loads(ws_call(sock, f, method, params=params))
+        if "result" not in a:
+            raise Failed("u46: %s %s: %s" % (method, json.dumps(params), json.dumps(a)))
+        return a["result"]
+
+    def data(s, seconds):
+        return [d for d in udp_take(s, seconds) if len(d) != 2]
+
+    def silent(s, what):
+        data(s, 1.0)                                               # what was on its way when the stream stopped
+        late = data(s, 2.0)
+        if late:
+            raise Failed("u46: %s: %d datagrams still came 1 to 3 s after it" % (what, len(late)))
+
+    lv, la = udp_listener(), udp_listener()
+    try:
+        ports = {"video": lv.getsockname()[1], "audio": la.getsockname()[1]}
+        sock, f = holder(port, token, deadline)
+        try:
+            methods = json.loads(ws_call(sock, f, "ping"))["result"]["capabilities"]["methods"]
+            if "stream/start" not in methods or "stream/stop" not in methods:
+                raise Failed("u46: ping's methods lack stream/start or stream/stop: %s" % methods)
+            for params, want in (({"kind": "debug", "ip": host}, "kind must be"), ({"kind": "video"}, "ip is needed")):
+                a = json.loads(ws_call(sock, f, "stream/start", params=params))
+                if a.get("error", {}).get("code") != -32602 or want not in a["error"].get("message", ""):
+                    raise Failed("u46: stream/start %s: want -32602 (%s), got %s" % (json.dumps(params), want, json.dumps(a)))
+            say("u46: streams: ping lists stream/start and stream/stop; kind \"debug\" and no ip refused with -32602")
+            for kind, s, check in (("video", lv, vic_check), ("audio", la, audio_check)):
+                dest = "%s:%d" % (host, ports[kind])
+                r = call(sock, f, "stream/start", {"kind": kind, "ip": host, "port": ports[kind]})
+                if r != {"kind": kind, "dest": dest, "message": "Streaming to %s" % dest}:
+                    raise Failed("u46: stream/start %s: %s" % (kind, json.dumps(r)))
+                got = data(s, 3.0)
+                res = check(got)
+                say("u46: stream/start %s -> %s; 3 s at 127.0.0.1:%d: %s" % (kind, json.dumps(r), ports[kind], json.dumps(res)))
+                if not got or res[-1] or (kind == "video" and not res[2]):
+                    raise Failed("u46: the %s stream: %s" % (kind, json.dumps(res)))
+                r = call(sock, f, "stream/stop", {"kind": kind})
+                if r != {"kind": kind, "stopped": True}:
+                    raise Failed("u46: stream/stop %s: %s" % (kind, json.dumps(r)))
+                silent(s, "stream/stop %s" % kind)
+                say("u46: stream/stop %s -> %s; none came 1 to 3 s after it" % (kind, json.dumps(r)))
+            for kind in ("video", "audio"):
+                call(sock, f, "stream/start", {"kind": kind, "ip": host, "port": ports[kind]})
+            n = (len(data(lv, 1.0)), len(data(la, 1.0)))
+            if not all(n):
+                raise Failed("u46: both streams started: video %d, audio %d datagrams in 1 s" % n)
+        finally:
+            ws_close(sock)
+        silent(lv, "the holder's end (D9), video")
+        silent(la, "the holder's end (D9), audio")
+        say("u46: both streams started (%d video, %d audio datagrams in 1 s), the holder closed: none came 1 to 3 s after (D9)" % n)
+    finally:
+        lv.close()
+        la.close()
+
+
+# ---- U46 P4: uploads into the core's own folder (§3.10, D13) --------------------------------------------------------------------------------------------
+def u46_uploads(port, token, deadline, rest, ctl, stick, cid):
+    """A PRG and a D64 uploaded over TCP 4312 land in the core's own folder on the stick (/Usb0/cores/<id>/c64re, the .cor's medium), byte for byte on
+    the host after ue2emu's usb-sync; the PRG keeps its name, the D64 named disk.bin gets the extension of its content; the next upload/begin removed
+    the PRG (no medium holds it) and keeps the D64 while drive A holds it (mounted through REST); a second upload/begin, a chunk out of order, one over
+    max_chunk, size 0 and one over the maximum are refused with their codes; a hash that differs is refused and its file removed; an upload the
+    holder leaves open is removed at its end (D9)."""
+    folder, host = "/Usb0/cores/%s/c64re" % cid, os.path.join(stick, "cores", cid, "c64re")
+    b = Bench(rest, ctl, "u46")
+
+    def answer(sock, f, method, params):
+        return json.loads(ws_call(sock, f, method, params=params))
+
+    def result(sock, f, method, params):
+        a = answer(sock, f, method, params)
+        if "result" not in a:
+            raise Failed("u46: %s %s: %s" % (method, json.dumps({k: (v if k != "data_b64" else "...") for k, v in params.items()}), json.dumps(a)))
+        return a["result"]
+
+    def refused(sock, f, method, params, code, words):
+        a = answer(sock, f, method, params)
+        e = a.get("error", {})
+        if e.get("code") != code or words not in e.get("message", ""):
+            raise Failed("u46: %s: want %d (%s), got %s" % (method, code, words, json.dumps(a)))
+        return e["message"]
+
+    def chunks(sock, f, uid, data, start=0):
+        for o in range(start, len(data), 11904):
+            r = result(sock, f, "upload/chunk", {"id": uid, "offset": o, "data_b64": base64.b64encode(data[o:o + 11904]).decode()})
+            if r != {"received": min(o + 11904, len(data))}:
+                raise Failed("u46: upload/chunk at %d: %s" % (o, r))
+
+    def begin(sock, f, name, data, sha=None):
+        r = result(sock, f, "upload/begin", {"name": name, "size": len(data), "sha256": sha or hashlib.sha256(data).hexdigest()})
+        if set(r) != {"id", "max_chunk"} or r["max_chunk"] != 11904:
+            raise Failed("u46: upload/begin %s: %s" % (name, r))
+        return r["id"]
+
+    def on_stick():
+        ctl.cmd("usb-sync")
+        return sorted(os.listdir(host)) if os.path.isdir(host) else []
+
+    prg = b"\x01\x08" + bytes((i * 7) & 0xFF for i in range(13000))
+    d64 = bytes((i // 256 + i) & 0xFF for i in range(174848))
+    sock, f = holder(port, token, deadline)
+    try:
+        methods = json.loads(ws_call(sock, f, "ping"))["result"]["capabilities"]["methods"]
+        missing = [m for m in ("upload/begin", "upload/chunk", "upload/end", "upload/abort") if m not in methods]
+        if missing:
+            raise Failed("u46: ping's methods lack %s" % missing)
+        uid = begin(sock, f, "hello.prg", prg)
+        refused(sock, f, "upload/begin", {"name": "x.prg", "size": 1, "sha256": "0" * 64}, -32013, "end or abort " + uid)
+        refused(sock, f, "upload/chunk", {"id": uid, "offset": 5, "data_b64": "AAAA"}, -32602, "chunks come in order")
+        refused(sock, f, "upload/chunk", {"id": uid, "offset": 0, "data_b64": base64.b64encode(b"\0" * 11905).decode()}, -32602, "at most 11904")
+        chunks(sock, f, uid, prg)
+        r = result(sock, f, "upload/end", {"id": uid})
+        if r != {"path": "%s/%s-hello.prg" % (folder, uid[1:]), "size": len(prg), "sha256": hashlib.sha256(prg).hexdigest()}:
+            raise Failed("u46: upload/end of the PRG: %s" % r)
+        name = os.path.basename(r["path"])
+        have = on_stick()
+        if have != [name] or open(os.path.join(host, name), "rb").read() != prg:
+            raise Failed("u46: the stick's %s after the PRG: %s" % (folder, have))
+        say("u46: uploads: the PRG (%d bytes, 2 chunks) -> %s, on the stick byte for byte; a second begin, a chunk out of order and one over max_chunk "
+            "refused" % (len(prg), r["path"]))
+        uid = begin(sock, f, "disk.bin", d64)
+        chunks(sock, f, uid, d64)
+        r = result(sock, f, "upload/end", {"id": uid})
+        if r != {"path": "%s/%s-disk.d64" % (folder, uid[1:]), "size": len(d64), "sha256": hashlib.sha256(d64).hexdigest()}:
+            raise Failed("u46: upload/end of the D64: %s" % r)
+        dname = os.path.basename(r["path"])
+        have = on_stick()
+        if have != [dname] or open(os.path.join(host, dname), "rb").read() != d64:
+            raise Failed("u46: the stick's %s after the D64 (the PRG removed by its begin): %s" % (folder, have))
+        say("u46: uploads: the D64 as disk.bin (%d bytes, %d chunks) -> %s, on the stick byte for byte; the PRG removed by its begin"
+            % (len(d64), (len(d64) + 11903) // 11904, r["path"]))
+        b.op("drive.mount", slot="iec:drive_a", path=r["path"], mode="ro")
+        if b.state("drive.drive_a.path") != r["path"]:
+            raise Failed("u46: drive A does not hold %s: %r" % (r["path"], b.state("drive.drive_a.path")))
+        for size in (0, 8454145):
+            refused(sock, f, "upload/begin", {"name": "x.prg", "size": size, "sha256": "0" * 64}, -32013, "1 to 8454144 bytes")
+        uid = begin(sock, f, "bad.prg", b"abc", hashlib.sha256(b"abd").hexdigest())
+        chunks(sock, f, uid, b"abc")
+        refused(sock, f, "upload/end", {"id": uid}, -32013, "the file is removed")
+        uid = begin(sock, f, "gone.prg", prg)
+        chunks(sock, f, uid, prg[:11904])
+    finally:
+        ws_close(sock)
+    sock, f = holder(port, token, deadline)                           # in once the one before is dropped
+    ws_close(sock)
+    have = on_stick()
+    if have != [dname]:
+        raise Failed("u46: the stick's %s at the end: %s (want the mounted %s only)" % (folder, have, dname))
+    b.op("drive.eject", slot="iec:drive_a")
+    say("u46: uploads: drive A holding the D64, the next begins kept it; size 0 and 8454145 refused (-32013); a wrong hash refused, its file "
+        "removed; an upload left open removed at the holder's end (D9): the stick holds %s only" % dname)
+
+
+# ---- U46 P5: media and programs (§3.3) ---------------------------------------------------------------------------------------------------------------
+# The test media are made here, none of them game data: a BASIC line that pokes two bytes into the cassette buffer, a machine-code routine at $C000 with
+# two entries, a D64 with a directory and that BASIC file in it, an 8 KiB cartridge whose cold start writes three bytes into RAM at $C000 and then
+# cycles the border colour. RAMTAS clears pages 0, 2 and 3 at every reset, so a byte in the cassette buffer is the program's own.
+MARK = 0x033C
+CART_MARK = b"CRT"
+
+
+def u46_basic():
+    """10 POKE828,66:POKE829,67 at $0801 (the tokens: POKE $97)."""
+    body = b"\x97" + b"828,66:" + b"\x97" + b"829,67" + b"\x00"
+    nxt = 0x0801 + 4 + len(body)
+    return b"\x01\x08" + struct.pack("<HH", nxt, 10) + body + b"\x00\x00"
+
+
+def u46_code():
+    """At $C000: LDA #$41, STA $033C, RTS; at $C006: LDA #$5A, STA $033D, JMP $C00B (it stays there)."""
+    return b"\x00\xc0" + bytes([0xA9, 0x41, 0x8D, 0x3C, 0x03, 0x60, 0xA9, 0x5A, 0x8D, 0x3D, 0x03, 0x4C, 0x0B, 0xC0])
+
+
+def u46_d64(name, files):
+    """A 35-track D64: the BAM at 18/0 (disk name `name`, id "U4"), one directory block at 18/1, each file's bytes from track 17 on in one block (a file
+    here is less than 254 bytes)."""
+    secs = [21] * 17 + [19] * 7 + [18] * 6 + [17] * 5
+    img = bytearray(174848)
+
+    def off(t, s):
+        return (sum(secs[:t - 1]) + s) * 256
+
+    used = {(18, 0), (18, 1)} | {(17, i) for i in range(len(files))}
+    bam = bytearray(256)
+    bam[0:4] = bytes([18, 1, 0x41, 0])
+    for t in range(1, 36):
+        free = [s for s in range(secs[t - 1]) if (t, s) not in used]
+        bits = sum(1 << s for s in free)
+        bam[4 * t:4 * t + 4] = bytes([len(free), bits & 0xFF, (bits >> 8) & 0xFF, (bits >> 16) & 0xFF])
+    bam[0x90:0xAB] = name.encode().ljust(16, b"\xa0") + b"\xa0\xa0U4\xa02A\xa0\xa0\xa0\xa0"
+    img[off(18, 0):off(18, 0) + 256] = bam
+    d = bytearray(256)
+    d[0:2] = bytes([0, 0xFF])
+    for i, (fname, data) in enumerate(files):
+        if len(data) > 254:
+            raise ValueError("u46_d64: one block per file")
+        e = bytearray(30)
+        e[0], e[1], e[2] = 0x82, 17, i
+        e[3:19] = fname.encode().ljust(16, b"\xa0")
+        e[28:30] = struct.pack("<H", 1)
+        d[2 + 32 * i:32 + 32 * i] = e
+        blk = bytearray(256)
+        blk[0:2] = bytes([0, len(data) + 1])
+        blk[2:2 + len(data)] = data
+        img[off(17, i):off(17, i) + 256] = blk
+    img[off(18, 1):off(18, 1) + 256] = d
+    return bytes(img)
+
+
+def u46_crt():
+    """A normal 8 KiB cartridge (CRT type 0, EXROM low, GAME high): CBM80 at $8004; its cold start at $8009 writes "CRT" to $C000-$C002, then counts the
+    border colour up for ever."""
+    rom = bytearray(b"\xff" * 0x2000)
+    rom[0:9] = bytes([0x09, 0x80, 0x09, 0x80, 0xC3, 0xC2, 0xCD, 0x38, 0x30])
+    code = [0x78, 0xA2, 0xFF, 0x9A]
+    for i, ch in enumerate(CART_MARK):
+        code += [0xA9, ch, 0x8D, i, 0xC0]
+    loop = 0x8009 + len(code)
+    code += [0xEE, 0x20, 0xD0, 0x4C, loop & 0xFF, loop >> 8]
+    rom[9:9 + len(code)] = bytes(code)
+    head = b"C64 CARTRIDGE   " + struct.pack(">IHHBB", 0x40, 0x0100, 0, 0, 1) + bytes(6) + b"U46 TEST".ljust(32, b"\0")
+    return head + b"CHIP" + struct.pack(">IHHHH", 0x10 + len(rom), 0, 0, 0x8000, len(rom)) + bytes(rom)
+
+
+class Rpc:
+    """One connection that holds the board, for the checks of a part: calls with their answers checked, uploads, the C64's memory read over the RPC."""
+
+    def __init__(self, port, token, deadline, ctl, tag):
+        self.sock, self.f = holder(port, token, deadline)
+        self.ctl, self.tag = ctl, tag
+
+    def answer(self, method, params=None):
+        return json.loads(ws_call(self.sock, self.f, method, params=params))
+
+    def ok(self, method, params=None):
+        a = self.answer(method, params)
+        if "result" not in a:
+            raise Failed("%s: %s %s: %s" % (self.tag, method, json.dumps(params), json.dumps(a)))
+        return a["result"]
+
+    def refused(self, method, params, code, words):
+        a = self.answer(method, params)
+        e = a.get("error", {})
+        if e.get("code") != code or words not in e.get("message", ""):
+            raise Failed("%s: %s %s: want %d (%s), got %s" % (self.tag, method, json.dumps(params), code, words, json.dumps(a)))
+        return e["message"]
+
+    def upload(self, name, data):
+        r = self.ok("upload/begin", {"name": name, "size": len(data), "sha256": hashlib.sha256(data).hexdigest()})
+        for o in range(0, len(data), 11904):
+            self.ok("upload/chunk", {"id": r["id"], "offset": o, "data_b64": base64.b64encode(data[o:o + 11904]).decode()})
+        return self.ok("upload/end", {"id": r["id"]})["path"]
+
+    def mem(self, addr, n, lens="ram"):
+        return bytes(self.ok("session/read_memory", {"addr": addr, "length": n, "lens": lens})["bytes"])
+
+    def wait_mem(self, addr, want, what, lens="ram", seconds=30):
+        """Until the C64's memory at addr holds `want` (read over the RPC every 200 ms of the machine's time)."""
+        for _ in range(seconds * 5):
+            got = self.mem(addr, len(want), lens)
+            if got == want:
+                return
+            self.ctl.cmd("wait 200")
+        raise Failed("%s: %s: $%04X holds %s, not %s; the screen:\n%s" % (self.tag, what, addr, got.hex(), want.hex(),
+                                                                          "\n".join("  |" + l for l in self.ctl.c64_screen() if l.strip())))
+
+    def where(self, method, r, want):
+        """A result of a media, program, drive or machine method: `want`'s members as given, then "paused" false and a "pc" (§3)."""
+        rest = {k: v for k, v in r.items() if k not in ("paused", "pc")}
+        if rest != want or r.get("paused") is not False or not isinstance(r.get("pc"), int):
+            raise Failed("%s: %s: %s, want %s and paused false, a pc" % (self.tag, method, json.dumps(r), json.dumps(want)))
+        say("%s: %s -> %s" % (self.tag, method, json.dumps(r)))
+
+    def close(self):
+        ws_close(self.sock)
+
+
+def typed(ctl, line, done, what, x, seconds=60):
+    """A line typed on the C64's keyboard (ue2emu's control), RETURN, then until done(screen) (sampled every 500 ms of the machine's time).
+    x, the holder's Rpc, sends a ping every 5 s of the machine's time: the monitor pings a holder silent for 20 s and drops it after 50 s
+    (monsrv.cc KEEPALIVE_IDLE_MS, KEEPALIVE_DEAD_MS), and this client answers its ping only while it reads, as a client that holds the
+    board keeps its connection alive."""
+    ctl.cmd("type " + line)
+    ctl.cmd("key return")
+    for i in range(seconds * 2):
+        if i % 10 == 9:
+            x.ok("ping")
+        ctl.cmd("wait 500")
+        screen = ctl.c64_screen()
+        if done(screen):
+            return screen
+    raise Failed("u46: %s: %r; the screen:\n%s" % (what, line, "\n".join("  |" + l for l in screen if l.strip())))
+
+
+def ready_last(screen):
+    lines = [l.strip() for l in screen if l.strip()]
+    return bool(lines) and lines[-1] == "READY."
+
+
+def u46_media(port, token, deadline, rest, ctl, stick, cid):
+    """§3.3 against the core in ue2emu. Programs uploaded over the RPC: runtime/run_prg runs a BASIC file (BASIC RUN: its bytes poked), the machine code
+    at its load address (SYS) and at a `run` address (it stays in its loop there); session/load_prg leaves the BASIC file placed, not run, with READY.:
+    RUN typed on the keyboard runs it. A D64 with a directory: media/mount on drive 8 (the drive's path in the base's state), LOAD"$",8 and LIST typed show
+    its name and its file; media/unmount empties the drive. A cartridge: media/mount runs it (its cold start writes RAM, CBM80 at $8004 through the CPU's
+    view); the next upload/begin keeps its file while it runs (plat_media's role 0 names it: the P4 cleanup), media/unmount role "auto" takes it out,
+    and the upload/begin after that removes the file. The results carry paused false and a pc; the refusals with their codes."""
+    host = os.path.join(stick, "cores", cid, "c64re")
+    b = Bench(rest, ctl, "u46")
+    x = Rpc(port, token, deadline, ctl, "u46")
+
+    def on_stick():
+        ctl.cmd("usb-sync")
+        return sorted(os.listdir(host)) if os.path.isdir(host) else []
+
+    try:
+        methods = x.ok("ping")["capabilities"]["methods"]
+        missing = [m for m in ("media/mount", "media/unmount", "runtime/run_prg", "session/load_prg") if m not in methods]
+        if missing:
+            raise Failed("u46: ping's methods lack %s" % missing)
+        x.refused("runtime/run_prg", {"bytes_b64": "AQhh"}, -32602, "upload it first")
+        x.refused("media/mount", {"path": "/Usb0/none.d64"}, -32602, "cannot open /Usb0/none.d64")
+
+        basic, code = u46_basic(), u46_code()
+        p = x.upload("basic.prg", basic)
+        x.where("runtime/run_prg", x.ok("runtime/run_prg", {"prg_path": p}), {"loadAddress": 0x0801, "action": "BASIC RUN"})
+        x.wait_mem(MARK, b"\x42\x43", "the BASIC file run")
+        q = x.upload("code.prg", code)
+        x.where("runtime/run_prg", x.ok("runtime/run_prg", {"prg_path": q}), {"loadAddress": 0xC000, "action": "g $c000 (default = load address)"})
+        x.wait_mem(MARK, b"\x41\x00", "the machine code run at its load address")
+        x.refused("runtime/run_prg", {"prg_path": q, "run": "zz"}, -32602, "run must be an address")
+        x.where("runtime/run_prg", x.ok("runtime/run_prg", {"prg_path": q, "run": "$C006"}), {"loadAddress": 0xC000, "action": "g $c006"})
+        x.wait_mem(MARK, b"\x00\x5a", "the machine code run at $C006")
+        pc = x.ok("debug/state")["pc"]
+        if pc not in (0xC00B, 0xC00C, 0xC00D):
+            raise Failed("u46: after run $C006 the CPU is at $%04X, not in the loop at $C00B" % pc)
+        say("u46: run_prg: the BASIC file poked 66 67, the code at $C000 poked $41, at $C006 $5A and stays in its loop ($%04X)" % pc)
+
+        p = x.upload("basic.prg", basic)
+        x.refused("session/load_prg", {"prg_path": p, "load_address": 0x1000}, -32602, "load_address must be the file's own")
+        x.refused("session/load_prg", {"prg_path": p, "run": 2049}, -32602, "runtime/run_prg does it")
+        x.where("session/load_prg", x.ok("session/load_prg", {"prg_path": p, "load_address": 0x0801}),
+                {"loadAddress": 0x0801, "endAddress": 0x0801 + len(basic) - 3, "bytesLoaded": len(basic) - 2, "reset": True})
+        x.wait_mem(0x0801, basic[2:], "the BASIC file placed")
+        if x.mem(MARK, 2) != b"\0\0":
+            raise Failed("u46: session/load_prg ran the program: $033C holds %s" % x.mem(MARK, 2).hex())
+        typed(ctl, "run", ready_last, "RUN after session/load_prg", x)
+        x.wait_mem(MARK, b"\x42\x43", "RUN typed after session/load_prg")
+        say("u46: load_prg: the file placed at $0801, not run ($033C 00 00), RUN typed ran it")
+
+        disk = u46_d64("U46 DISK", [("HELLO", basic)])
+        d = x.upload("disk.bin", disk)
+        x.refused("media/mount", {"path": d, "unit": 9}, -32602, "unit 9: no drive there; drive A answers to 8")
+        x.where("media/mount", x.ok("media/mount", {"path": d, "unit": 8}),
+                {"mountedPath": d, "type": "d64", "slot": 8, "sha256": hashlib.sha256(disk).hexdigest()})
+        if b.state("drive.drive_a.path") != d:
+            raise Failed("u46: drive A does not hold %s: %r" % (d, b.state("drive.drive_a.path")))
+        typed(ctl, 'load"$",8', lambda s: ready_last(s) and any("LOADING" in l for l in s), 'LOAD"$",8', x)
+        screen = typed(ctl, "list", ready_last, "LIST", x)
+        if not any('"U46 DISK' in l for l in screen) or not any('"HELLO"' in l for l in screen):
+            raise Failed("u46: LIST of the mounted D64 lacks its name or its file:\n%s" % "\n".join("  |" + l for l in screen if l.strip()))
+        say("u46: the D64 on drive 8: LOAD\"$\",8 and LIST show %s" % " / ".join(l.strip() for l in screen if "U46 DISK" in l or "HELLO" in l))
+        p = x.upload("basic.prg", basic)
+        x.refused("media/mount", {"path": p}, -32602, "a PRG goes to runtime/run_prg")
+        if os.path.basename(d) not in on_stick():
+            raise Failed("u46: the mounted D64 was removed by the next upload/begin")
+        x.where("media/unmount", x.ok("media/unmount", {"unit": 8}), {"ok": True})
+        if b.state("drive.drive_a.path"):
+            raise Failed("u46: media/unmount left drive A holding %r" % b.state("drive.drive_a.path"))
+
+        cart = u46_crt()
+        c = x.upload("test.bin", cart)
+        x.where("media/mount", x.ok("media/mount", {"path": c}),
+                {"mountedPath": c, "type": "crt", "slot": "cartridge", "sha256": hashlib.sha256(cart).hexdigest()})
+        x.wait_mem(0xC000, CART_MARK, "the cartridge's cold start")
+        sig = x.mem(0x8004, 5, "cpu")
+        if sig != b"\xc3\xc2\xcd\x38\x30":
+            raise Failed("u46: the CPU sees %s at $8004, not the cartridge's CBM80" % sig.hex())
+        x.ok("upload/abort", {"id": x.ok("upload/begin", {"name": "x.prg", "size": 1, "sha256": "0" * 64})["id"]})
+        if os.path.basename(c) not in on_stick():
+            raise Failed("u46: the running cartridge's file was removed by the next upload/begin (plat_media role 0 did not name it)")
+        say("u46: the cartridge %s runs (RAM $C000 \"CRT\", CBM80 at $8004 through the CPU); the next upload/begin kept its file" % c)
+        x.where("media/unmount", x.ok("media/unmount", {"role": "auto"}), {"ok": True})
+        for _ in range(100):
+            ctl.cmd("wait 200")
+            if ready_last(ctl.c64_screen()) and x.mem(0x8004, 5, "cpu") != sig:
+                break
+        else:
+            raise Failed("u46: after media/unmount role auto: no READY. or the cartridge still seen at $8004")
+        x.ok("upload/abort", {"id": x.ok("upload/begin", {"name": "y.prg", "size": 1, "sha256": "0" * 64})["id"]})
+        if os.path.basename(c) in on_stick():
+            raise Failed("u46: the cartridge's file stayed after it was taken out and the next upload/begin ran")
+        say("u46: media/unmount role auto took the cartridge out (READY., no CBM80 at $8004); the next upload/begin removed its file")
+    finally:
+        x.close()
+
+
+# ---- U46 P6: drives and machine (§3.4, §3.5) -------------------------------------------------------------------------------------------------------
+KINDS = {"1541": ["d64", "g64"], "1571": ["d64", "g64", "d71", "g71"], "1581": ["d81"]}
+
+
+def u46_machine(port, token, deadline, rest, ctl, log):
+    """§3.4 and §3.5 against the core in ue2emu. session/reset soft and cold: READY. again, a byte poked at $C000 still there (trx64u's core has no
+    warm reset of its own, so both are the base's reset of the C64: held and let go, RAM kept). session/drive_status of drive 8 (its type, its kinds,
+    the disk mounted for it); session/drive_power off: the status follows and LOAD"$",8 answers DEVICE NOT PRESENT; on: the disk is still in, LOAD"$",8
+    and LIST show it; the bare press reinitializes it; session/drive_reset pulses it. session/power "on" refused (-32013); "off" answered first, then the
+    log shows machine.power_off's answer (ue2emu's control module records it, the machine runs on). Each result with paused false and a pc."""
+    x = Rpc(port, token, deadline, ctl, "u46")
+    b = Bench(rest, ctl, "u46")
+    try:
+        methods = x.ok("ping")["capabilities"]["methods"]
+        missing = [m for m in ("session/drive_status", "session/drive_power", "session/drive_reset", "session/reset", "session/power") if m not in methods]
+        if missing:
+            raise Failed("u46: ping's methods lack %s" % missing)
+
+        for mode in ("soft", "cold"):
+            typed(ctl, "poke49152,77", ready_last, "POKE before session/reset", x)
+            r = x.ok("session/reset", {"mode": mode})
+            if not isinstance(r.get("c64Cycles"), int):
+                raise Failed("u46: session/reset %s: no c64Cycles: %s" % (mode, json.dumps(r)))
+            x.where("session/reset", r, {"mode": mode, "c64Cycles": r["c64Cycles"]})
+            for _ in range(100):
+                ctl.cmd("wait 200")
+                if ready_last(ctl.c64_screen()) and not any("POKE" in l.upper() for l in ctl.c64_screen()):
+                    break
+            else:
+                raise Failed("u46: no READY. after session/reset %s:\n%s" % (mode, "\n".join("  |" + l for l in ctl.c64_screen() if l.strip())))
+            if x.mem(0xC000, 1) != b"\x4d":
+                raise Failed("u46: session/reset %s: $C000 holds %s, not the 4D poked before" % (mode, x.mem(0xC000, 1).hex()))
+        x.refused("session/reset", {"mode": "warm"}, -32602, 'mode must be "soft" or "cold"')
+        say("u46: session/reset soft and cold: READY. again, $C000 kept (4D)")
+
+        s = x.ok("session/drive_status", {"unit": 8})
+        dtype = s.get("type")
+        if dtype not in KINDS:
+            raise Failed("u46: drive 8 has no type: %s" % json.dumps(s))
+        x.where("session/drive_status", s, {"device": 8, "powered": True, "type": dtype, "busId": 8, "disk": None, "kinds": KINDS[dtype]})
+        disk = u46_d64("U46 DRIVE", [("PROBE", u46_basic())])
+        d = x.upload("drive.bin", disk)
+        x.ok("media/mount", {"path": d, "unit": 8})
+        x.where("session/drive_status", x.ok("session/drive_status", {}),
+                {"device": 8, "powered": True, "type": dtype, "busId": 8, "disk": {"path": d, "format": "d64"}, "kinds": KINDS[dtype]})
+        x.refused("session/drive_status", {"unit": 9}, -32602, "unit 9: no drive there; drive A answers to 8")
+
+        x.where("session/drive_power", x.ok("session/drive_power", {"unit": 8, "on": False}), {"device": 8, "powered": False})
+        if x.ok("session/drive_status", {})["powered"] is not False or b.setting("Drive") != "Disabled":
+            raise Failed("u46: drive_power off: the status or the setting Drive did not follow")
+        typed(ctl, "?chr$(147)", ready_last, "the screen cleared", x)
+        typed(ctl, 'load"$",8', lambda sc: ready_last(sc) and any("DEVICE NOT PRESENT" in l for l in sc), 'LOAD"$",8 with drive 8 off', x)
+        x.where("session/drive_power", x.ok("session/drive_power", {"unit": 8, "on": True}), {"device": 8, "powered": True})
+        if b.setting("Drive") != "Enabled":
+            raise Failed("u46: drive_power on: the setting Drive is %r" % b.setting("Drive"))
+        typed(ctl, "?chr$(147)", ready_last, "the screen cleared", x)
+        typed(ctl, 'load"$",8', lambda sc: ready_last(sc) and any("LOADING" in l for l in sc), 'LOAD"$",8 with drive 8 on again', x)
+        screen = typed(ctl, "list", ready_last, "LIST", x)
+        if not any('"U46 DRIVE' in l for l in screen) or not any('"PROBE"' in l for l in screen):
+            raise Failed("u46: after drive_power off and on the disk is not listed:\n%s" % "\n".join("  |" + l for l in screen if l.strip()))
+        say("u46: drive_power off: status powered false, setting Disabled, LOAD\"$\",8 DEVICE NOT PRESENT; on: the disk still in, listed")
+        x.where("session/drive_power", x.ok("session/drive_power", {}), {"device": 8, "reinitialized": True})
+        x.refused("session/drive_power", {"on": 1}, -32602, "on must be true or false")
+        x.where("session/drive_reset", x.ok("session/drive_reset", {"unit": 8}), {"device": 8})
+        x.refused("session/drive_reset", {"held": True}, -32602, "cannot hold the line")
+        s = x.ok("session/drive_status", {})
+        if s["powered"] is not True or (s["disk"] or {}).get("path") != d:
+            raise Failed("u46: after the bare press and drive_reset: %s" % json.dumps(s))
+        typed(ctl, "?chr$(147)", ready_last, "the screen cleared", x)
+        typed(ctl, 'load"$",8', lambda sc: ready_last(sc) and any("LOADING" in l for l in sc), 'LOAD"$",8 after drive_reset', x)
+        x.ok("media/unmount", {"unit": 8})
+        say("u46: drive_power bare press: reinitialized, powered; drive_reset: powered, the disk in, LOAD\"$\",8 loads")
+
+        x.refused("session/power", {"op": "on"}, -32013, "the board cannot switch itself on")
+        x.refused("session/power", {"op": "cycle"}, -32602, 'op must be "off"')
+        lines = Log(log)
+        lines.poll()
+        r = x.ok("session/power", {"op": "off"})
+        x.where("session/power", r, {"op": "off", "powered": False, "c64Cycles": r.get("c64Cycles")})
+        want = "monitor: session/power off: Power off sent to the control module"
+        for _ in range(50):
+            ctl.cmd("wait 200")
+            got = [l for l in lines.poll() if "session/power off" in l]
+            if got:
+                if not any(want in l for l in got):
+                    raise Failed("u46: session/power off: the log says %s" % got)
+                break
+        else:
+            raise Failed("u46: session/power off: no log line of machine.power_off in 10 s of the machine's time")
+        x.ok("ping")
+        say("u46: session/power off answered %s, then the log: %s (ue2emu's control module recorded it; the machine runs on)" % (json.dumps(r), want))
+    finally:
+        x.close()
+
+# ---- U46 P7: the C64's keys and joysticks (§3.2) ---------------------------------------------------------------------------------------------------
+# The 64 screen codes $00-$3F as the KERNAL's editor prints them for these characters, each typed with its key (and the left SHIFT for a shifted one):
+# "@" $00, "A"-"Z" $01-$1A, "[" $1B, the pound sign $1C, "]" $1D, "^" (UP_ARROW) $1E, "_" (LARROW) $1F, the space $20, "!"-"?" $21-$3F.
+U46_SET = "@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\u00a3]^_ !\"#$%&'()*+,-./0123456789:;<=>?"
+U46_IN = 0x0340
+
+
+def u46_inprg():
+    """At $C000: $0342 = 0 and the NMI vector ($0318) on $C023 (INC $0342, RTI: each RESTORE counts); then for ever $DC00 = $7F (the keyboard's column 7
+    driven, as the KERNAL's scan leaves it), $DC00 to $0340 (port 2's lines in bits 0-4) and $DC01 to $0341 (column 7's keys and port 1's lines)."""
+    c = [0xA9, 0x00, 0x8D, 0x42, 0x03,                                  # LDA #0, STA $0342
+         0xA9, 0x23, 0x8D, 0x18, 0x03, 0xA9, 0xC0, 0x8D, 0x19, 0x03,    # the NMI vector: $C023
+         0xA9, 0x7F, 0x8D, 0x00, 0xDC,                                  # $C00F: LDA #$7F, STA $DC00
+         0xAD, 0x00, 0xDC, 0x8D, 0x40, 0x03,                            # LDA $DC00, STA $0340
+         0xAD, 0x01, 0xDC, 0x8D, 0x41, 0x03,                            # LDA $DC01, STA $0341
+         0x4C, 0x0F, 0xC0,                                              # JMP $C00F
+         0xEE, 0x42, 0x03, 0x40]                                        # $C023: INC $0342, RTI
+    assert len(c) == 0x27 and c[0x0F] == 0xA9 and c[0x23] == 0xEE
+    return b"\x00\xc0" + bytes(c)
+
+
+def u46_ready(ctl, what):
+    for _ in range(100):
+        ctl.cmd("wait 200")
+        if ready_last(ctl.c64_screen()):
+            return
+    raise Failed("u46: no READY. %s:\n%s" % (what, "\n".join("  |" + l for l in ctl.c64_screen() if l.strip())))
+
+
+def u46_input(port, token, deadline, ctl):
+    """§3.2 against the core in ue2emu, on the base's sources (MATRIX_KEYB and the joystick lines ue2emu feeds the C64 from). session/type with its
+    defaults types ?CHR$(147) and PRINT 6*7 and RETURN: 42 on the screen, READY.; 64 characters twice and ten digits (138 taps: more than the base's
+    queue of 127, the rest handed on by the poll) land in screen RAM as the editor's codes $00-$3F. A program copies CIA 1's ports: joystick_set and
+    joystick_clear on port 2 ($DC00 bits 0-4) and port 1 ($DC01), key_down and key_up of SPACE and Q ($DC01 with column 7 driven), release_keys, a
+    RESTORE tap (its NMI counted); session/reset and the holder's end let go of what was held. The refusals with their codes."""
+    x = Rpc(port, token, deadline, ctl, "u46")
+    try:
+        methods = x.ok("ping")["capabilities"]["methods"]
+        mine = ("session/type", "session/key_down", "session/key_up", "session/release_keys", "session/joystick_set", "session/joystick_clear")
+        missing = [m for m in mine if m not in methods]
+        if missing:
+            raise Failed("u46: ping's methods lack %s" % missing)
+        x.refused("session/screenshot", {}, -32601, "method not found: session/screenshot")
+        x.refused("session/type", {"text": "A{"}, -32602, "character 2 (U+007B '{') has no key of the C64; nothing was typed")
+        x.refused("session/type", {"text": "A", "hold_cycles": 10 ** 7}, -32602, "hold_cycles: at most")
+        x.refused("session/key_down", {"key": "FOO"}, -32602, 'no key "FOO"')
+        x.refused("session/key_down", {"key": "A", "at_cycle": 1}, -32602, "at_cycle is not taken")
+        x.refused("session/joystick_set", {"port": 3, "fire": True}, -32602, "port must be 1 or 2")
+
+        r = x.ok("session/type", {"text": "?CHR$(147)\n"})
+        if r.get("queued") != 11 or not isinstance(r.get("c64Cycles"), int):
+            raise Failed("u46: session/type: %s" % json.dumps(r))
+        r = x.ok("session/type", {"text": "PRINT 6*7\n"})
+        for _ in range(150):
+            ctl.cmd("wait 200")
+            screen = [l.strip() for l in ctl.c64_screen() if l.strip()]
+            if screen[-3:] == ["PRINT 6*7", "42", "READY."]:
+                break
+        else:
+            raise Failed("u46: session/type ?CHR$(147), PRINT 6*7: the screen:\n%s" % "\n".join("  |" + l for l in ctl.c64_screen() if l.strip()))
+        say("u46: session/type (hold and gap 80,000 cycles) ?CHR$(147) and PRINT 6*7: the screen %s (%s)" % (" / ".join(screen), json.dumps(r)))
+
+        x.ok("session/type", {"text": "?CHR$(147)\n"})
+        u46_ready(ctl, "after ?CHR$(147)")
+        pnt = x.mem(0xD1, 3)                                    # the editor's line ($D1/$D2) and column ($D3): where the next character goes
+        at = pnt[0] + 256 * pnt[1] + pnt[2]
+        if not 0x0400 <= at < 0x0400 + 1000 - 138:
+            raise Failed("u46: the cursor's place after ?CHR$(147) is $%04X ($D1-$D3 %s)" % (at, pnt.hex()))
+        text = U46_SET * 2 + "0123456789"
+        r = x.ok("session/type", {"text": text, "hold_cycles": 39000, "gap_cycles": 19000})
+        if r.get("queued") != 138:
+            raise Failed("u46: session/type of 138 characters: %s" % json.dumps(r))
+        x.wait_mem(at, bytes(range(64)) * 2 + bytes(range(0x30, 0x3A)), "138 characters typed (2 and 1 ticks)", seconds=60)
+        x.ok("session/type", {"text": "\n"})
+        u46_ready(ctl, "after the 138 characters")
+        say("u46: session/type of 138 characters (the 64 of the screen codes $00-$3F twice, 0-9; 2 + 1 ticks each): screen RAM from $%04X (the cursor) "
+            "holds them" % at)
+
+        prg = x.upload("input.prg", u46_inprg())
+        x.ok("runtime/run_prg", {"prg_path": prg})
+        x.wait_mem(U46_IN, b"\x7f\xff\x00", "the CIA 1 copy with nothing held")
+        for params, want, what in (({"port": 2, "fire": True}, b"\x6f\xff", "port 2 fire"),
+                                   ({"port": 2, "up": True, "left": True}, b"\x7a\xff", "port 2 up and left"),
+                                   ({"port": 1, "down": True, "right": True}, b"\x7a\xf5", "port 1 down and right, port 2 as it was")):
+            if x.ok("session/joystick_set", params) != {"ok": True}:
+                raise Failed("u46: session/joystick_set %s" % json.dumps(params))
+            x.wait_mem(U46_IN, want, "joystick_set " + what)
+        x.ok("session/joystick_clear", {"port": 2})
+        x.wait_mem(U46_IN, b"\x7f\xf5", "joystick_clear port 2 (port 1 stays)")
+        x.ok("session/joystick_clear", {})
+        x.wait_mem(U46_IN, b"\x7f\xff", "joystick_clear both")
+        say("u46: joystick_set/_clear: $DC00 7F -> 6F (port 2 fire) -> 7A (up, left); $DC01 F5 (port 1 down, right); cleared 7F FF")
+
+        for method, key, want, held in (("session/key_down", "SPACE", b"\xef", ["SPACE"]), ("session/key_down", "Q", b"\xaf", ["SPACE", "Q"]),
+                                        ("session/key_up", "SPACE", b"\xbf", ["Q"])):
+            r = x.ok(method, {"key": key})
+            if r != {"ok": True, "pressed": held}:
+                raise Failed("u46: %s %s: %s, want pressed %s" % (method, key, json.dumps(r), held))
+            x.wait_mem(U46_IN + 1, want, "%s %s" % (method, key))
+        if x.ok("session/release_keys", {}) != {"ok": True}:
+            raise Failed("u46: session/release_keys")
+        x.wait_mem(U46_IN + 1, b"\xff", "release_keys")
+        r = x.ok("session/key_down", {"key": "RESTORE"})
+        if r != {"ok": True, "pressed": []}:
+            raise Failed("u46: session/key_down RESTORE: %s" % json.dumps(r))
+        x.wait_mem(U46_IN + 2, b"\x01", "one NMI of the RESTORE tap")
+        x.ok("session/key_up", {"key": "RESTORE"})
+        ctl.cmd("wait 500")
+        if x.mem(U46_IN + 2, 1) != b"\x01":
+            raise Failed("u46: RESTORE: %s NMIs after key_up, not 1" % x.mem(U46_IN + 2, 1).hex())
+        say("u46: key_down SPACE, Q: $DC01 EF, AF; key_up SPACE: BF; release_keys: FF; key_down RESTORE: one NMI, key_up nothing more")
+
+        x.ok("session/key_down", {"key": "SPACE"})
+        x.ok("session/joystick_set", {"port": 2, "fire": True})
+        x.wait_mem(U46_IN, b"\x6f\xef", "SPACE and port 2 fire before session/reset")
+        x.ok("session/reset", {"mode": "soft"})
+        u46_ready(ctl, "after session/reset")
+        x.ok("runtime/run_prg", {"prg_path": x.upload("input.prg", u46_inprg())})
+        x.wait_mem(U46_IN, b"\x7f\xff", "after session/reset: SPACE and port 2 let go")
+        if x.ok("session/key_up", {"key": "Z"})["pressed"] != []:
+            raise Failed("u46: session/reset left SPACE in this connection's pressed")
+        say("u46: session/reset let go of SPACE and port 2's fire ($DC00 7F, $DC01 FF with the program run again)")
+
+        x.ok("session/key_down", {"key": "Q"})
+        x.ok("session/joystick_set", {"port": 2, "down": True})
+        x.wait_mem(U46_IN, b"\x7d\xbf", "Q and port 2 down before the holder goes")
+    finally:
+        x.close()
+    y = Rpc(port, token, deadline, ctl, "u46")
+    try:
+        y.wait_mem(U46_IN, b"\x7f\xff", "after the holder's end: Q and port 2 let go")
+        say("u46: the holder's end let go of Q and port 2's down (the next holder reads $DC00 7F, $DC01 FF)")
+        y.ok("session/reset", {"mode": "cold"})
+        u46_ready(ctl, "after the last session/reset")
+    finally:
+        y.close()
 
 
 # ---- U42: JiffyDOS, the ROM set (docs/specs/U42-jiffydos.md S1-S4; Kawari's K11 test, the names kept) ----------------------------------------------
@@ -904,6 +1785,539 @@ def k11_checks(rest, ctl, stock_k, stock_d):
     expect("S1 back to Standard: the row In use is empty", note(), "")
 
 
+# ---- U47: the Timewarp page's still on the ring library's account (issue #58, docs/specs/U47-timewarp-still-owner.md) --------------------------------
+# The page as the person opens it: menu.screen asks for F1/timewarp (the row "Timewarp..." and its hotkey do the same), the menu button opens the menu
+# there, and the base calls the core hook menu_video(1) (trx64u's lib_trx64u.cc), whose export call hands the page to the operation ring.still, which
+# takes the picture (SDK 0.7.0's screen group, U47 part 3). A scrub step (tw.step, the LEFT key's operation) paints the still again; the menu button
+# closes the menu (the base takes the picture back, the ring's `lost` asks for the close), menu_video(0) gives it back. Then ring.still through REST:
+# behind 1 with the menu closed is refused (take() needs the frozen machine: "[RING] Timewarp still: take: ..."), behind 0 is done. Every other failure
+# of the still logs "[RING] Timewarp still: <why>" (twstill.cc: no memory, take, show, give_back, the operation's answer), the base's budget refusal
+# "... over its declared heap peak ..." (libload.cc alloc_for): either line fails the check.
+U47_SHOWN = "[RING] Timewarp still shown"
+U47_PAINTED = "[RING] Timewarp still painted again"
+U47_BAD = re.compile(r"\[RING\] Timewarp still: |over its declared heap peak")
+
+
+U47_EMU_LINE = re.compile(r"c64: SB_LOAD: ")
+
+
+class U47Log:
+    """ue2emu's log for the checks below: the lines a poll gave after the one a wait took stay for the next wait; every line read goes into `seen`, and a
+    failure line (U47_BAD) ends the check at once."""
+
+    def __init__(self, path):
+        self.log, self.queue, self.seen, self.carry = Log(path), [], [], ""
+        self.log.poll()                                             # the lines before the check
+
+    def lines(self):
+        for l in self.log.poll():
+            # ue2emu writes its SB_LOAD line into the same stream as the firmware's console, also into the middle of a console line (measured:
+            # "[lib] [trx64u] menu_vi" + its line + "deo(0)"): the console line is put together again, the emulator's line kept by itself
+            l, self.carry = self.carry + l, ""
+            m = U47_EMU_LINE.search(l)
+            if m and m.start() > 0:
+                self.carry = l[:m.start()]
+                l = l[m.start():]
+            self.queue.append(l)
+        while self.queue:
+            l = self.queue.pop(0)
+            self.seen.append(l)
+            if U47_BAD.search(l):
+                raise Failed("u47: %s" % l)
+            yield l
+
+    def wait(self, ctl, want, what, limit_s=60):
+        """Emulated time in steps of 200 ms until a line contains `want`."""
+        t0 = time.time()
+        while True:
+            try:
+                for l in self.lines():
+                    if want in l:
+                        return l
+            except Failed as e:
+                raise Failed("%s (%s)" % (e, what))
+            if time.time() - t0 > limit_s:
+                raise Failed("u47: %s: no line with %r within %d s; the log since the check:\n%s" % (what, want, limit_s,
+                                                                                             "\n".join("  " + l for l in self.seen[-20:])))
+            ctl.cmd("wait 200")
+
+    def clean(self, ctl, what, ms):
+        """ms of emulated time, then every line since must be no failure line."""
+        ctl.cmd("wait %d" % ms)
+        try:
+            for _ in self.lines():
+                pass
+        except Failed as e:
+            raise Failed("%s (%s)" % (e, what))
+
+
+def u47_checks(rest, ctl, log_path):
+    """S2: the still shows when the Timewarp page comes, is painted again at a scrub step and goes with the page, without a failure line; ring.still
+    through REST answers done for 1 and 0."""
+    log = U47Log(log_path)
+    b = Bench(rest, ctl, "u47")
+
+    def step(what, want):
+        say("u47: %-62s ok (%s)" % (what, log.wait(ctl, want, what)))
+
+    b.op("menu.screen", screen="F1/timewarp", unless="")
+    ctl.cmd("button")
+    step("the menu opens on Timewarp: menu_video(1)", "[trx64u] menu_video(1)")
+    step("the page's still is shown (ring.still on ring's account)", U47_SHOWN)
+    rest.post("/v1/ops/tw.step?value=-1")                           # its own answer is the ring's; the still is painted again either way (ringops.cc painted)
+    step("a scrub step paints it again (tw.step -1)", U47_PAINTED)
+    ctl.cmd("button")
+    step("the menu closes: menu_video(0)", "[trx64u] menu_video(0)")
+    log.clean(ctl, "the page goes", 1000)
+    say("u47: %-62s ok" % "the still goes with the page (no remove failure)")
+    j = b.op("ring.still", want_ok=False, behind=1)
+    l = None
+    ctl.cmd("wait 500")
+    try:
+        for _ in log.lines():                                       # the refusal's line is a failure line (U47_BAD): it ends the loop
+            pass
+    except Failed as e:
+        l = str(e)
+    if not l or "[RING] Timewarp still: take: " not in l:
+        raise Failed("u47: REST ring.still behind=1 with the menu closed: no line \"[RING] Timewarp still: take: \" (%s; answer %s)" % (l, j))
+    say("u47: %-62s ok (%s)" % ("REST ring.still behind=1, the menu closed: refused, not frozen", j.get("msg", "")))
+    b.op("ring.still", behind=0)
+    log.clean(ctl, "REST ring.still behind=0", 500)
+    say("u47: %-62s ok" % "REST ring.still behind=0: done, no failure line")
+
+
+# ---- U47: Timewarp's scrub as the firmware's (trx64g) Timewarp does it (issue #58) ----------------------------------------------------------------
+# The generated test program of u47_scrub.py (no game data) runs as a PRG, then as an EasyFlash CRT (banks switched every frame, its counter in the
+# cartridge RAM, the split's colour read from the bank in place). Measured:
+#  - the picture: every live picture and every still equals the frame the program draws (u47_scrub.model), colour by colour (TOLERANCE per channel,
+#    the two lines the program writes the VIC in left out), and a still on the counter of a live picture equals that picture;
+#  - the sound, from ue2emu's WAV (--audio-wav: the mixer's output, the gains the library writes applied): the tone while the program runs and after
+#    the close, nothing while the page is open, while it steps and while the frozen menu saves the machine (machine.save_c64re: DMA reads of the
+#    whole machine); the mute's holders from the log: the freeze holds it from freeze_start (before the page's still) and lets go after the ring's
+#    rewind and before the base lets the machine run ("[core] menu closed, machine running"); ring.cc scrub_hold holds it for a scrub outside a
+#    freeze (the land below). The PRG's and the CRT's page is opened again until the freeze left a compare that is not a frame start's (the steps
+#    then need ring.cc's run on to line 0); every session reports where the freeze stopped;
+#  - the first step from the page shows the page's still, the frame drawn last (the core hook freeze_start polls the ring, ring.freeze, as trx64g
+#    polls before its page);
+#  - the ways out: the menu button after steps goes on from the newest frame, RETURN (tw.resume) from the frame shown, on a full timeline,
+#    RUN/STOP (tw.cancel) runs no frame and goes on from the newest (trx_timewarp_ui.cc:241-257, 297-299, 345-347);
+#  - the debugger's land under a breakpoint does not run the program on (ring.cc land_locked);
+#  - white (U47 part 3): no grab taken while the page opens, after a step while it redraws, or as it closes has a white pixel, and no grab after a
+#    step shows a picture drawn in part (each is the still before the step or the one after it: the layer flips whole buffers at a frame start);
+#  - geometry (U47 part 3): the still's rectangle is the live picture's, to the output pixel (u47_scrub.rect), and the pictures agree pixel for
+#    pixel along its four edges (u47_scrub.edge_diff), at 50 Hz on frames of the PRG whose border colours are not black and at 60 Hz (System Mode
+#    NTSC) on the READY screen. ue2emu shows 1080p Fit only (no mode_req: twstill.cc takes row 2 / 8 at Fit); the other rows and scales are
+#    tests/twgeom/check.py's.
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import u47_scrub as u47s                                                    # noqa: E402
+
+U47S_LIVE = (160, 4, 0, 4, 270)          # ue2emu's 1920 x 1080 picture: the VIC window at x 160, 4 x 4 output pixels per VIC pixel, all 270 lines
+# The still under the page (twstill.cc, twgeom.h row 2 Fit): the live window's place, 800 x 540 at factor 2, the 238 lines above the bar (plan y 476).
+U47S_STILL = (160, 4, 0, 4, 238)
+U47S_RECT = (160, 1759, 0, 1079)         # the picture's rectangle at 1080p Fit, 50 and 60 Hz (hdmi_modes.vh rows 2 and 8, scale 1: 1600 x 1080 at 160, 0)
+U47S_MUTED = "[u64cfg] SIDs muted (the freeze holds)"
+U47S_BACK = "[u64cfg] SIDs back, the settings' gains (the freeze let go)"
+U47S_RUNNING = "[core] menu closed, machine running"
+U47S_SPLIT_ROWS = {4 * (v - 16) + k for v in u47s.SPLIT_LINES for k in range(4)}   # the output rows of the lines the program writes the VIC in
+# An EasyFlash still is compared above line 251 only: there the IRQ counts in the cartridge's RAM ($DF00) and sets the border from it. ue2emu keeps
+# EasyFlash's 256 bytes at $DF00 in the slot's own array (u64-emulator c64-bridge slot.rs: EasyFlash io_ram), not in guest DDR, where the ring
+# puts the cartridge RAM back (ring.cc cart_ram_put through c64cart.ram_write): measured, the border of lines 252-253 in a stepped still follows
+# $DF00 as the frozen machine left it, one count on per step. The counter the still shows (cell row 0) is in the C64's RAM and is compared.
+U47S_EF_ROWS = 251 - 16
+U47S_STEP = "[RING] scrub to seq "
+U47S_REWIND = "[RING] scrub rewind to seq "
+# U47S_SKIP (comma separated) leaves checks out one by one, so that a negative control can be run against one check alone: picture (each still and live
+# picture against the frame the program draws), sound (the tone and the silence in the WAV), open (the first step from the page goes to the frame
+# before the frozen one), menu (the menu button after steps goes on from the newest), land (the debugger's land under a breakpoint), return (RETURN),
+# cancel (RUN/STOP), crt (the EasyFlash part). The program still runs and the page still opens and steps where a check left in needs it.
+U47S_CHECKS = ("picture", "sound", "open", "menu", "land", "return", "cancel", "crt", "white", "geometry")
+U47S_IRQ = {"irq0": "lines 300-8", "irq1": "lines 8-183", "irq2": "lines 183-251", "irq3": "lines 251-300"}   # the next IRQ: where the program is
+U47S_IRQ_CMP = {"irq0": 8, "irq1": 183, "irq2": 251, "irq3": 300}         # the raster compare then; a frame start has 8
+U47S_LAND = re.compile(r"\[RING\] land on seq \d+: (\d+) \+ \d+ records")
+# The RAM writes of the PRG's frame up to the breakpoint at irq2: three IRQ entries of 6 stack bytes each (the CPU's 3, the KERNAL's 3 at $FF48) and
+# the 2 vector bytes irq0 and irq1 write; the main loop writes nothing. A land that let the program run on walks back irq2's and irq3's writes too.
+U47S_LAND_WRITES = 22
+
+
+def u47_scrub_files(stick):
+    os.makedirs(os.path.join(stick, "u47"), exist_ok=True)
+    for name, data in (("scrub.prg", u47s.prg()), ("scrub.crt", u47s.crt())):
+        with open(os.path.join(stick, "u47", name), "wb") as f:
+            f.write(data)
+
+
+# The scrub checks place the VIC window in the png at fixed output coordinates (U47S_LIVE, U47S_STILL). ue2emu writes the png at the output size
+# (1920 x 1080 for TRX64) from S45 on, first released in 0.8.0; 0.7.0 (MultiCore's emu image in CI) writes the frame at its own size.
+U47S_MIN_UE2EMU = (0, 8, 0)
+
+
+def ue2emu_version(path):
+    """ue2emu --version ('ue2emu 0.8.2') as a tuple; (0,) when it answers nothing that parses."""
+    try:
+        out = subprocess.run([path, "--version"], capture_output=True, text=True, timeout=20).stdout
+    except (OSError, subprocess.SubprocessError):
+        return (0,)
+    m = re.search(r"(\d+)\.(\d+)\.(\d+)", out)
+    return tuple(int(x) for x in m.groups()) if m else (0,)
+
+
+def u47_scrub_checks(rest, ctl, log_path, work, wav, mon_port):
+    log = U47Log(log_path)
+    b = Bench(rest, ctl, "u47s")
+    shots = os.path.join(work, "u47shots")
+    os.makedirs(shots, exist_ok=True)
+    seq = [0]
+    grabs = {"n": 0}                                                        # the grabs the white check looked at
+    shot = {}                                                               # the last still's picture (step), for the geometry check
+    picture = []                                                            # the stills that differ: reported after the other checks ran
+    skip = {w for w in os.environ.get("U47S_SKIP", "").split(",") if w}
+    if skip - set(U47S_CHECKS):
+        raise Failed("u47s: U47S_SKIP names %s; the checks are %s" % (",".join(sorted(skip - set(U47S_CHECKS))), ",".join(U47S_CHECKS)))
+    if skip:
+        say("u47s: left out by U47S_SKIP: %s" % ",".join(c for c in U47S_CHECKS if c in skip))
+
+    def png(tag):
+        seq[0] += 1
+        path = os.path.join(shots, "%03d-%s.png" % (seq[0], tag))
+        ctl.cmd("png " + path)
+        return u47s.Pic(path)
+
+    def no_white(pic, what):
+        """U47 part 3: a grab of the output has no white pixel (no colour of the program is white; the palettes' white is F7F7F7)."""
+        grabs["n"] += 1
+        white = pic.white_rows()
+        if white and "white" not in skip:
+            raise Failed("u47s: %s: the grab has white pixels in %d rows (the first %d, the last %d)" % (what, len(white), white[0], white[-1]))
+
+    def frame(pic, live, ef, what, soft=False):
+        g = u47s.grid(pic, *(U47S_LIVE if live else U47S_STILL))
+        if ef and not live:
+            g = g[:U47S_EF_ROWS]
+        c = u47s.counter(g)
+        if c is None:
+            raise Failed("u47s: %s: cell row 0 shows no counter" % what)
+        bad = [] if "picture" in skip else u47s.diff(g, u47s.model(c, ef))
+        if bad and soft:
+            picture.append("%s (counter %d): %d pixels differ from the frame the program draws, the first (x, y, seen, drawn) %s, lines %d-%d"
+                           % (what, c, len(bad), bad[:3], 16 + bad[0][1], 16 + bad[-1][1]))
+        elif bad:
+            raise Failed("u47s: %s (counter %d): %d pixels differ from the frame the program draws, the first (x, y, seen, drawn) %s"
+                         % (what, c, len(bad), bad[:4]))
+        return c, g
+
+    def sound(what, ms, want):
+        a = os.path.getsize(wav)
+        ctl.cmd("wait %d" % ms)
+        return heard(what, a, os.path.getsize(wav), want)
+
+    def heard(what, a, z, want):
+        if "sound" in skip:
+            return
+        loud, total, top = u47s.wav_windows(wav, a, z)
+        ok = loud == 0 if want == "silent" else total > 0 and loud >= total * 9 // 10
+        if not ok or total == 0:
+            raise Failed("u47s: %s: %d of %d windows of 20 ms with the tone (peak-to-peak up to %d), wanted %s" % (what, loud, total, top, want))
+        say("u47s: %-62s ok (%d of %d windows with the tone, peak-to-peak up to %d)" % (what, loud, total, top))
+
+    def steps_logged():
+        return sum(1 for l in log.seen if U47S_STEP in l)
+
+    frozen = []                                                             # per page session: the raster compare the freeze left
+
+    def open_page(what, ef=False, moved=False):
+        """The page over the running program. moved: opened again (up to 8 times) until the freeze left a compare that is not the frame start's,
+        so that the session's steps need the run on to line 0."""
+        for k in range(8):
+            b.op("menu.screen", screen="F1/timewarp", unless="")
+            ctl.cmd("button")
+            no_white(png("opening"), what + ": as the page opens")
+            log.wait(ctl, U47_SHOWN, what)
+            no_white(png("opened"), what + ": the still shown")
+            ctl.cmd("wait 300")
+            # where the freeze stopped the program: the IRQ vector ($0314, ue2emu's monitor r) names the next IRQ, so the compare and the lines
+            m = re.search(r"CINV \$0314->\$([0-9a-fA-F]{4})", "\n".join(ctl.cmd("monitor r")))
+            at = {u47s.label(n, ef): n for n in U47S_IRQ}
+            v = int(m.group(1), 16) if m else None
+            if v not in at:
+                raise Failed("u47s: %s: the IRQ vector is %s, none of the program's (monitor r)" % (what, "$%04X" % v if m else "not shown"))
+            if not moved or U47S_IRQ_CMP[at[v]] != 8 or k == 7:
+                frozen.append("%s (compare %d)%s" % (U47S_IRQ[at[v]], U47S_IRQ_CMP[at[v]], ", opened %d times" % (k + 1) if k else ""))
+                return
+            close_page("the page closes, to be opened again elsewhere in the frame")
+            ctl.cmd("wait %d" % (137 + 61 * k))
+
+    def close_page(what):
+        ctl.cmd("button")
+        no_white(png("closing"), what + ": as the page closes")
+        log.wait(ctl, "[trx64u] menu_video(0)", what)
+
+    last = {}
+
+    def step(cur, to, ef, prev, what, exact=True):
+        """tw.step from the frame with counter cur to the frame with counter `to`: the grabs while the page redraws, then the still; returns its
+        counter and grid. The page opens on the newest frame, the one the machine was frozen in, and shows the frame drawn last, the one before it
+        (measured: the page's still is a whole frame of the program, and tw.step -1 from the page shows its counter): from the page cur is the
+        page's counter + 1. exact False: a still older than `to` is accepted (the check "open" left out)."""
+        mark = len(log.seen)
+        j = rest.post("/v1/ops/tw.step?value=%d" % (to - cur))
+        early = [png("redraw"), png("redraw")]
+        log.wait(ctl, U47_PAINTED, what)
+        ctl.cmd("wait 300")
+        last["pic"] = png("still")
+        c, g = frame(last["pic"], False, ef, what, soft=True)
+        if c != to and (exact or c > to):
+            raise Failed("u47s: %s: the still shows counter %d, wanted %d (tw.step answered %s)" % (what, c, to, j))
+        if not any(U47S_STEP in l for l in log.seen[mark:]):
+            raise Failed("u47s: %s: no scrub line in the log" % what)
+        for e in early:
+            no_white(e, what + ": a grab while the page redraws")
+            eg = u47s.grid(e, *U47S_STILL)
+            part = [16 + y for y in range(len(g)) if eg[y] != g[y] and (prev is None or eg[y] != prev[y]) and 16 + y not in u47s.SPLIT_LINES]
+            if part and "white" not in skip:
+                raise Failed("u47s: %s: a grab while the page redraws shows a picture drawn in part: %d lines are neither the still before the step "
+                             "nor the one after it (the first VIC line %d)" % (what, len(part), part[0]))
+        shot["still"] = last["pic"]
+        return c, g
+
+    def geometry(what, lp, sp, y_skip=()):
+        """The still's rectangle is the live picture's and U47S_RECT, and the two agree along its edges, pixel for pixel."""
+        rl, rs = u47s.rect(lp), u47s.rect(sp)
+        if rl != U47S_RECT:
+            raise Failed("u47s: geometry %s: the live picture's rectangle is %s, not %s (left, right, top, bottom)" % (what, rl, U47S_RECT))
+        if rs != rl:
+            raise Failed("u47s: geometry %s: the still's rectangle is %s, the live picture's %s (left, right, top, bottom)" % (what, rs, rl))
+        bad = u47s.edge_diff(lp, sp, rl, y_skip=y_skip)
+        if bad:
+            raise Failed("u47s: geometry %s: along the edges %d output pixels differ, the first (x, y, live, still) %s" % (what, len(bad), bad[:4]))
+        say("u47s: %-62s ok (%s: %d, %d to %d, %d, the edges pixel for pixel)" % ("geometry: the still's rectangle is the live picture's", what,
+                                                                                rs[0], rs[2], rs[1], rs[3]))
+
+    # ---- the PRG: picture, sound, the ways out
+    b.op("prg.run", path="/Usb0/u47/scrub.prg")
+    ctl.cmd("wait 3000")
+    live, live_pic = {}, {}
+    while len(live) < 3 or not any(c & 7 not in (0, 7) for c in live):  # one frame at least whose two border colours are not black (geometry)
+        p = png("live")
+        c, g = frame(p, True, False, "the running program's picture")
+        live[c], live_pic[c] = g, p
+        ctl.cmd("wait 500")
+        if len(live) > 12:
+            raise Failed("u47s: no live frame with two border colours that are not black in %s" % sorted(live))
+    say("u47s: %-62s ok (counters %s)" % ("the program's picture as drawn (PRG)", sorted(live)))
+    sound("the tone while the program runs", 1000, "the tone")
+    mark = len(log.seen)
+    open_page("the Timewarp page opens (PRG)", moved=True)
+    sound("the page open, no step: silent", 1000, "silent")
+    if "sound" not in skip:
+        shown = [i for i in range(mark, len(log.seen)) if U47_SHOWN in log.seen[i]]
+        muted = [i for i in range(mark, len(log.seen)) if U47S_MUTED in log.seen[i]]
+        if not muted or not shown or muted[0] > shown[-1]:
+            raise Failed("u47s: the freeze does not hold the SIDs' mute before the page's still: no line %r before %r" % (U47S_MUTED, U47_SHOWN))
+        say("u47s: %-62s ok" % "the freeze holds the SIDs' mute from freeze_start (log)")
+        a = os.path.getsize(wav)
+        j = rest.post("/v1/ops/machine.save_c64re?" + urllib.parse.urlencode({"name": "u47dma"}))      # Bench.op's own first argument is `name`
+        if j.get("code", 0) != 0:
+            raise Failed("u47s: machine.save_c64re in the frozen menu: %s" % j)
+        ctl.cmd("wait 300")
+        heard("silent while the frozen menu saves the machine (DMA)", a, os.path.getsize(wav), "silent")
+        say("u47s: %-62s ok (%s)" % ("machine.save_c64re in the frozen menu", j.get("msg", "")))
+    now, g = frame(png("still"), False, False, "the still as the page opens")
+    a = os.path.getsize(wav)
+    cur, prev = step(now + 1, now, False, g, "tw.step -1 from the page: the frame it shows", exact="open" not in skip)
+    if "open" not in skip:
+        say("u47s: %-62s ok (counter %d)" % ("the first step from the page goes to the frame it shows", cur))
+    geo = []
+    for to in [cur - 1, cur - 2] + sorted(live, reverse=True):
+        cur, g = step(cur, to, False, prev, "tw.step to counter %d" % to)
+        if to in live and "picture" not in skip:
+            bad = u47s.diff(g, live[to])
+            if bad:
+                picture.append("the still of counter %d differs from the live picture of that frame in %d pixels, the first %s" % (to, len(bad), bad[:3]))
+        if to in live and to & 7 not in (0, 7) and cur == to:
+            geo.append((to, live_pic[to], shot["still"]))
+        prev = g
+    heard("silent while the scrub runs its frames (%d steps)" % (3 + len(live)), a, os.path.getsize(wav), "silent")
+    if "geometry" not in skip:
+        if not geo:
+            raise Failed("u47s: geometry: no still on a counter of a live frame whose border colours are not black")
+        for to, lp, sp in geo:
+            geometry("50 Hz, counter %d" % to, lp, sp, U47S_SPLIT_ROWS)
+    mark = len(log.seen)
+    close_page("the menu button closes the page after the steps")
+    log.wait(ctl, U47S_REWIND, "the close after the steps rewinds")
+    if "sound" not in skip:
+        log.wait(ctl, U47S_RUNNING, "the base lets the machine run after the close")
+        idx = lambda t: [i for i in range(mark, len(log.seen)) if t in log.seen[i]]
+        rw, bk, rn = idx(U47S_REWIND), idx(U47S_BACK), idx(U47S_RUNNING)
+        if not (rw and bk and rn and rw[0] < bk[0] < rn[0]):
+            raise Failed("u47s: the freeze does not let the SIDs' mute go after the ring's rewind and before the machine runs: %r at %s, %r at %s, %r at %s"
+                         % (U47S_REWIND, rw, U47S_BACK, bk, U47S_RUNNING, rn))
+        say("u47s: %-62s ok" % "the freeze lets the mute go after the rewind, before the machine runs (log)")
+    ctl.cmd("wait 500")
+    c, _ = frame(png("live"), True, False, "the picture after the close")
+    if "menu" not in skip:
+        if c <= now:
+            raise Failed("u47s: after the menu button the program counts from %d: it went on from the frame shown (%d), not from the newest (%d)" % (c, cur, now))
+        say("u47s: %-62s ok (counter %d after the newest %d)" % ("the menu button after steps goes on from the newest frame", c, now))
+    sound("the tone after the close", 1000, "the tone")
+
+    if "return" not in skip:
+        # This page on a full timeline, the board's state after 81.9 s (ring.cc TL_CAP, 4096 frames; parse_locked and trim() drop the oldest with
+        # each frame from then on): the step from the page and RETURN as on the shorter one.
+        held = ""
+        for _ in range(150):
+            held = b.state("tw.ring")
+            m = re.search(r"([\d.]+) s$", held)
+            if m and float(m.group(1)) >= 81.9:
+                break
+            ctl.cmd("wait 1000")
+        else:
+            raise Failed("u47s: the timeline is not full after 150 s: tw.ring %r" % held)
+        open_page("the Timewarp page opens again (RETURN, the timeline full)")
+        now, prev = frame(png("still"), False, False, "the still as the page opens")
+        # 300 frames back: from the close to the grab after it the program runs about 100 frames in ue2emu (measured 97-102: the close, the log's
+        # lines read in steps of 200 ms, the 500 ms), so a counter between the frame shown and the newest names RETURN's frame with a margin
+        cur, prev = step(now + 1, now - 299, False, prev, "tw.step -300 from the page", exact="open" not in skip)
+        b.op("tw.resume")
+        close_page("RETURN closes the page")
+        ctl.cmd("wait 500")
+        c, _ = frame(png("live"), True, False, "the picture after RETURN")
+        if not cur < c < now:
+            raise Failed("u47s: after RETURN on counter %d the program counts from %d (the newest frame was %d)" % (cur, c, now))
+        say("u47s: %-62s ok (counter %d from %d; tw.ring %s)" % ("RETURN goes on from the frame shown", c, cur, held))
+
+    if "cancel" not in skip:
+        open_page("the Timewarp page opens again (RUN/STOP)")
+        now, prev = frame(png("still"), False, False, "the still as the page opens")
+        cur, prev = step(now + 1, now - 19, False, prev, "tw.step -20 from the page", exact="open" not in skip)
+        k = steps_logged()
+        b.op("tw.cancel")
+        ctl.cmd("wait 300")
+        for _ in log.lines():
+            pass
+        if steps_logged() != k:
+            raise Failed("u47s: tw.cancel ran a frame (a scrub line after it): the firmware's RUN/STOP runs none")
+        close_page("RUN/STOP closes the page")
+        log.wait(ctl, U47S_REWIND, "the close after RUN/STOP rewinds")
+        ctl.cmd("wait 500")
+        c, _ = frame(png("live"), True, False, "the picture after RUN/STOP")
+        if c <= now:
+            raise Failed("u47s: after RUN/STOP the program counts from %d: not from the newest frame (%d)" % (c, now))
+        say("u47s: %-62s ok (counter %d after the newest %d)" % ("RUN/STOP runs no frame and goes on from the newest", c, now))
+
+    if "land" not in skip:
+        # The debugger's land keeps the machine where it stands (ring.cc land_locked: scrub_begin_locked(false)); a run on to the next frame start
+        # first, as a scrub step makes it, would run the program on past the breakpoint. The monitor library stops the program at a breakpoint in
+        # the IRQ of line 251 and lands on the frame it is in (checkpoint/capture, checkpoint/restore). The land walks back every RAM write since
+        # that frame's start ([RING] land on seq: <n> + ... records): the writes up to the breakpoint, and with a run on the rest of the frame's.
+        # ue2emu's C64 clock (monitor clock) is reported, no measure: the land runs on to the snap's position in the next frame, which lies after
+        # line 0 cycle 12 in some frames, so a run on to there adds nothing then. Nor is SB_LOAD's "cycles back": ue2emu pairs a snap by the hash
+        # of its CPU image, which the program's idle loop makes the same in every frame.
+        bp, idle = u47s.label("irq2"), u47s.label("idle")
+        rpc = RpcSession(mon_port, rest.token)
+
+        def c64_clock():
+            m = re.search(r"c64\s+cycle (\d+)", "\n".join(ctl.cmd("monitor clock")))
+            if not m:
+                raise Failed("u47s: the land: ue2emu's monitor clock shows no C64 cycle")
+            return int(m.group(1))
+        try:
+            rpc.result("debug/break_add", {"pc": bp})
+            st = None
+            for _ in range(50):
+                st = rpc.result("session/state")
+                if st["cpu"]["pc"] == bp and st["runState"] == "paused":
+                    break
+                ctl.cmd("wait 100")
+            else:
+                raise Failed("u47s: the land: no stop at the breakpoint $%04X (session/state: %s)" % (bp, st))
+            line = st["vic"]["rasterLine"]
+            for _ in log.lines():
+                pass
+            mark = len(log.seen)
+            t0 = c64_clock()
+            ref = rpc.result("checkpoint/capture")["ref"]
+            rpc.result("checkpoint/restore", {"id": ref["id"], "then": "keep"})
+            ran = c64_clock() - t0
+            after = rpc.result("session/state")
+            rpc.result("debug/break_del", {})
+            rpc.result("debug/continue")
+        finally:
+            rpc.close()
+        b.op("monitor.release")                                           # run control back to the menu's stop (lib_monitor.cc dbg_release)
+        for _ in log.lines():
+            pass
+        noline = [l for l in log.seen[mark:] if "no stop on line 0" in l]
+        landed = [m for m in (U47S_LAND.search(l) for l in log.seen[mark:]) if m]
+        if not landed:
+            raise Failed("u47s: the land made no line %r" % U47S_LAND.pattern)
+        undone = int(landed[-1].group(1))
+        if noline or undone > U47S_LAND_WRITES:
+            raise Failed("u47s: the land under a breakpoint (line %d, PC $%04X) walked back %d RAM writes, the frame has %d up to the breakpoint%s: "
+                         "the program ran on past the breakpoint first" % (line, bp, undone, U47S_LAND_WRITES, " (%s)" % noline[0] if noline else ""))
+        if not idle <= after["cpu"]["pc"] < idle + 3:
+            raise Failed("u47s: after the land the PC is $%04X, not the idle loop ($%04X) the frame start has" % (after["cpu"]["pc"], idle))
+        say("u47s: %-62s ok (stopped on line %d at $%04X, %d RAM writes walked back, the C64 ran %d cycles to the snap, then PC $%04X)"
+            % ("the debugger's land keeps the machine where it stands", line, bp, undone, ran, after["cpu"]["pc"]))
+        ctl.cmd("wait 500")
+        c0, _ = frame(png("live"), True, False, "the picture after the land and continue")
+        ctl.cmd("wait 500")
+        c1, _ = frame(png("live"), True, False, "the picture after the land and continue")
+        if c1 <= c0:
+            raise Failed("u47s: after the land and debug/continue the program does not run (counter %d, then %d)" % (c0, c1))
+
+    # ---- the EasyFlash CRT: the picture with banks switched and the bank's colour in the split
+    if "crt" not in skip:
+        b.op("c64.run_crt", path="/Usb0/u47/scrub.crt")
+        ctl.cmd("wait 3000")
+        live = {}
+        for _ in range(3):
+            c, g = frame(png("live"), True, True, "the running cartridge's picture")
+            live[c] = g
+            ctl.cmd("wait 500")
+        say("u47s: %-62s ok (counters %s)" % ("the cartridge's picture as drawn (EasyFlash)", sorted(live)))
+        open_page("the Timewarp page opens (EasyFlash)", ef=True, moved=True)
+        now, prev = frame(png("still"), False, True, "the still as the page opens (EasyFlash)")
+        cur, prev = step(now + 1, now, True, prev, "tw.step -1 from the page (EasyFlash)", exact="open" not in skip)
+        for to in [cur - 1, cur - 2] + sorted(live, reverse=True):
+            cur, g = step(cur, to, True, prev, "tw.step to counter %d (EasyFlash)" % to)
+            if to in live and "picture" not in skip:
+                bad = u47s.diff(g, live[to])
+                if bad:
+                    picture.append("the EasyFlash still of counter %d differs from the live picture in %d pixels, the first %s" % (to, len(bad), bad[:3]))
+            prev = g
+        close_page("the menu button closes the page (EasyFlash)")
+        b.op("c64.remove_cart")
+    b.reset()                                                               # the start screen, which u45 and k11 begin from (BASIC lines typed)
+    if "geometry" not in skip:
+        # 60 Hz: System Mode NTSC (ue2emu's C64 turns into the 263-line model, its 1080p picture 4 x 4.5 per VIC pixel); the READY screen, whose
+        # border (light blue) fills the edges of the window
+        b.op("settings.set", key="System Mode", value="NTSC")
+        ctl.cmd("wait 4000")
+        lp = png("live60")
+        mark = len(log.seen)
+        b.op("menu.screen", screen="F1/timewarp", unless="")
+        ctl.cmd("button")
+        log.wait(ctl, U47_SHOWN, "the Timewarp page opens at 60 Hz")
+        ctl.cmd("wait 300")
+        sp = png("still60")
+        row = [l for l in log.seen[mark:] if U47_SHOWN in l][-1]
+        if "row 8 scale 1" not in row:
+            raise Failed("u47s: geometry 60 Hz: the still is not laid out for 1080p60 Fit: %s" % row)
+        geometry("60 Hz, READY", lp, sp)
+        close_page("the menu button closes the page at 60 Hz")
+        b.op("settings.set", key="System Mode", value="PAL")
+        ctl.cmd("wait 4000")
+        b.reset()
+    if "white" not in skip:
+        say("u47s: %-62s ok (%d grabs)" % ("no white and no picture drawn in part while the page opens, steps, closes", grabs["n"]))
+    if picture:
+        raise Failed("u47s: %d stills are not the frame the program drew:\n%s" % (len(picture), "\n".join("  " + p for p in picture)))
+    if "picture" not in skip:
+        say("u47s: %-62s ok (%d page sessions, frozen in %s)" % ("each still is the frame the program drew, and the live picture of its counter",
+                                                               len(frozen), ", ".join(frozen)))
+
+
 # ---- the run --------------------------------------------------------------------------------------------------------------------------
 def run(args, work, state):
     """The run; `state` gets the log, the process and the control connection as they come, for finish() whatever happens."""
@@ -926,6 +2340,7 @@ def run(args, work, state):
         f.write(cor)
     stock_k, stock_d = k11_files(roms, stick, core)
     stock_b, stock_c = u45_files(roms, stick)
+    u47_scrub_files(stick)
 
     base = [args.ue2emu, "run"] + BOARD + ["--firmware", image, "--roms", roms, "--c64-roms", roms]
     sd = make_sd(base, work)
@@ -935,7 +2350,7 @@ def run(args, work, state):
                   "--sd", sd, "--headless", "--speed", "max", "--control", "127.0.0.1:%d" % ctl_port, "--net", "user",
                   "--hostfwd", "tcp:127.0.0.1:%d:80,tcp:127.0.0.1:%d:4312" % (rest_port, mon_port),
                   "--handover", "path=/Usb0/cores/%s.cor,core=%s,id=%s,version=%s" % (cid, name, cid, version),
-                  "--max-seconds", str(args.timeout + 60)]
+                  "--max-seconds", str(args.timeout + 60), "--audio-wav", os.path.join(work, "audio.wav")]
     say("ue2emu:", shlex.join(cmd))
     say("ports: control 127.0.0.1:%d, REST 127.0.0.1:%d -> 80, monitor 127.0.0.1:%d -> 4312" % (ctl_port, rest_port, mon_port))
     log = os.path.join(work, "emu.log")
@@ -948,8 +2363,32 @@ def run(args, work, state):
     wait_ready(ctl, proc, Log(log), name, t0, deadline)
     rest = Rest(rest_port, deadline)
     state["lines"], state["ops"], state["states"] = export(rest)
-    answer = ping(mon_port, deadline)
-    say("ping (TCP 4312 at 127.0.0.1:%d), %.1f s after ue2emu's start: %s" % (mon_port, time.time() - t0, answer))
+    if not rest.token:
+        raise Failed("the REST service asked for no token: the base does not gate, which the U46 handshake checks need")
+    answer = ping(mon_port, deadline, holder_target(rest.token))
+    say("ping (TCP 4312 at 127.0.0.1:%d, t= and client=emu), %.1f s after ue2emu's start: %s" % (mon_port, time.time() - t0, answer))
+    u46_ping(answer, man)
+    host = u46_handshake(mon_port, rest.token, deadline)
+    say("u46: handshake checks done, %.1f s after ue2emu's start" % (time.time() - t0))
+    u46_streams(mon_port, rest.token, host, deadline)
+    say("u46: stream checks done, %.1f s after ue2emu's start" % (time.time() - t0))
+    u46_uploads(mon_port, rest.token, deadline, rest, ctl, stick, cid)
+    say("u46: upload checks done, %.1f s after ue2emu's start" % (time.time() - t0))
+    u46_media(mon_port, rest.token, deadline, rest, ctl, stick, cid)
+    say("u46: media and program checks done, %.1f s after ue2emu's start" % (time.time() - t0))
+    u46_machine(mon_port, rest.token, deadline, rest, ctl, log)
+    say("u46: drive and machine checks done, %.1f s after ue2emu's start" % (time.time() - t0))
+    u46_input(mon_port, rest.token, deadline, ctl)
+    say("u46: key and joystick checks done, %.1f s after ue2emu's start" % (time.time() - t0))
+    u47_checks(rest, ctl, log)
+    say("u47: Timewarp still checks done, %.1f s after ue2emu's start" % (time.time() - t0))
+    emu_v = ue2emu_version(args.ue2emu)
+    if emu_v < U47S_MIN_UE2EMU:
+        say("u47s: NOT RUN: ue2emu %s writes its png at the picture's own size; the scrub checks read the 1920 x 1080 output (ue2emu S45, "
+            "%s and later). They run with pack_cor.sh --emu and a newer ue2emu." % (".".join(map(str, emu_v)), ".".join(map(str, U47S_MIN_UE2EMU))))
+    else:
+        u47_scrub_checks(rest, ctl, log, work, os.path.join(work, "audio.wav"), mon_port)
+        say("u47s: Timewarp scrub checks done, %.1f s after ue2emu's start" % (time.time() - t0))
     u45_checks(rest, ctl, (stock_k, stock_d, stock_b, stock_c))
     say("u45: ROM row checks done, %.1f s after ue2emu's start" % (time.time() - t0))
     k11_checks(rest, ctl, stock_k, stock_d)

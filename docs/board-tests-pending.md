@@ -193,6 +193,11 @@ die Datei an, die die folgenden brauchen**, nicht mehr T66-FILES.
 
 ## 1c. U24: C64RE steuert trx64u (braucht eine trx64u-`.cor` mit U24 und SDK 0.6.1)
 
+**Replaced by 1d (U46, 2026-12-20).** C64RE no longer drives trx64u through REST, a bridge or the UDP ident
+([U46](specs/U46-c64re-native-rpc.md) D1, D6): these rows are not run; 1d covers them, Wasteland included. U24-MON's
+expectation no longer holds either: a connection without the token is refused at the handshake (-32010), there is no
+refusal per method.
+
 | ID | Was | Erwartung | Wer | Zeit |
 |---|---|---|---|---|
 | U24-SELECT | In C64RE `runtime_backend list`, dann `probe` ohne Token, dann `select` mit dem Token (`POST /v1/ui/grant`). | `list` findet das Board, `probe` ohne Token meldet, dass es einen will, `select` mit Token waehlt "monitor". | C+A | 5 min |
@@ -202,6 +207,42 @@ die Datei an, die die folgenden brauchen**, nicht mehr T66-FILES.
 | U24-MACHINE | Reset, Reboot, Power off aus C64RE. | Laufen ohne Rueckfrage am Schirm (Token = Zustimmung, D4); `POST /v1/ops/...` fragt weiter. | C+A | 5 min |
 | U24-MON | Monitor-Verbindung mit Token: Checkpoint setzen und zurueckspringen; dann ohne Token verbinden und dasselbe. | Mit Token geht es; ohne Token Absage mit `t=<token>` im Text. | C+A | 10 min |
 | U24-WASTELAND | Wasteland-CRT: im Intro SPACE, auf dem Titel S und R, alles per C64RE. | Ein neuer Spielstand wird angelegt. | C+A | 10 min |
+
+## 1d. U46: C64RE drives trx64u over the RPC (CI build of branch `u46-c64re-rpc`, C64RE after its change)
+
+**PASSED 2026-12-20** (build 118e3958); the immediate re-select is C64RE's (spec 923, Alex: U46 done). Results in [U46](specs/U46-c64re-native-rpc.md) §9.
+
+Alex and the C64RE session together. What is built and what each answer means: [U46](specs/U46-c64re-native-rpc.md) §3 and
+the manual, [6. Connecting C64RE](manual/06-monitor.md#connecting-c64re).
+
+**Before.** (1) The CI build of `u46-c64re-rpc` as `/SD/cores/trx64u-u46.cor`, its ROMs in `/SD/cores/trx64u-u46/roms/`;
+start it from the MultiCore menu. (2) The core's folder is `/SD/cores/trx64u-u46/`, so this core has its own token: one
+`POST /v1/ui/grant` to the board's address answers `{"token":"..."}`; once `/SD/cores/trx64u-u46/ui.token` exists the
+grant is refused and the token is in that file. Uploads land in `/SD/cores/trx64u-u46/c64re/`. (3) C64RE with its U46
+change (U46 §4 "C64RE"), given the board's address. The Mac running C64RE must receive UDP from the board (same subnet,
+no firewall), else it has no picture. (4) Test media from C64RE's own test files, no game data in this repo: a D64 with
+a directory, a BASIC PRG, a machine-code PRG, an 8 KiB CRT, an EasyFlash CRT, the 4 MB test CRT, and Wasteland's EasyFlash CRT for C64RE to upload.
+
+| ID | What | Expected | Who | Time |
+|---|---|---|---|---|
+| U46-TOKEN | C64RE selects the board without a token, then with a wrong one, then with the right one. | No token: -32010 `token missing: connect with t=<token> (the UI service's token)`, close 1008. Wrong: -32011 `token refused: t= is not the UI service's token`, close 1008. Neither holds the board: the next try gets in. With the token: `ping` answers, C64RE has the board. | C+A | 5 min |
+| U46-BUSY | While C64RE holds the board, a second client connects, with or without the token (a second C64RE session, or a WebSocket client). | -32001 `port 4312 is held by <C64RE's client name> (<address>:<port>) (trxmon serves one RPC connection at a time)`, data `{"port":4312}`, close 1013. The first session keeps working. | C+A | 5 min |
+| U46-PING | Read `ping`. | `device`: `core` "TRX64U", `core_version` the CI build's, `firmware_version` and `firmware_git` the base's, `product` the board's name; `video` on a PAL machine `c64-pal`, `cpuHz` 985248, `canvas` 384 x 272. `limits`: `max_upload` 8454144, `max_chunk` 11904. `capabilities.methods` has the 21 device methods (`stream/`, `upload/`, `media/`, `runtime/run_prg`, `session/load_prg`, `session/drive_*`, `session/reset`, `session/power`, `session/type`, `session/key_*`, `session/release_keys`, `session/joystick_*`). | C | 5 min |
+| U46-STREAMS | C64RE starts the video and the audio stream (`stream/start` to its own address), shows the screen (`runtime_render_screen`), plays something with sound; then `stream/stop` for both. | `message` "Streaming to <ip>:<port>"; the picture is the C64's screen, the sound comes. After the stop no more packets arrive. | C+A | 10 min |
+| U46-DISK | Upload the D64 (`upload/begin`, `upload/chunk`, `upload/end`), `media/mount` it on unit 8, type `LOAD"$",8` and `LIST`. Then `session/drive_status`. | `upload/end` answers `/SD/cores/trx64u-u46/c64re/<n>-<name>.d64`. The directory lists. `drive_status`: `powered` true, `type` "1541", `disk` with that path and `format` "d64". | C+A | 10 min |
+| U46-PRG | Upload the BASIC PRG, `runtime/run_prg`; then the machine-code PRG with `run` "$xxxx" (its entry). | BASIC: `action` "BASIC RUN", the program runs. Machine code: `action` "g $xxxx", it runs from there. Each `upload/begin` removes the PRGs uploaded before it (no medium holds them). | C+A | 10 min |
+| U46-LOADPRG | Upload a PRG, `session/load_prg`; then type `RUN`. | `reset: true`, `endAddress` = load address + bytes - 1; READY, the program does not run until `RUN` is typed. | C+A | 5 min |
+| U46-CRT | Upload the 8 KiB CRT, `media/mount`; one more `upload/begin` (then abort it); `media/unmount` with `role` "auto"; `upload/begin` again. Then the EasyFlash CRT and the 4 MB test CRT the same way. | The cartridge starts (cold start), `slot` "cartridge". The `upload/begin` while it runs keeps its file; after the unmount the machine is at READY without the cartridge, and the next `upload/begin` removes the file. Both large CRTs upload and start. | C+A | 20 min |
+| U46-DRIVE | With the D64 mounted: `session/drive_power` `on` false, type `LOAD"$",8`; `on` true, `LOAD"$",8` again; `drive_power` without `on`; `session/drive_reset`; `LOAD"$",8`. | Off: `powered` false, the menu's **Drive** says Disabled, `?DEVICE NOT PRESENT ERROR`. On: `powered` true, Enabled, the directory loads (the disk stayed in). Without `on`: `reinitialized` true. After the reset the directory loads. | C+A | 10 min |
+| U46-RESET | Type `POKE49152,77`, `session/reset` `mode` "soft"; `PRINT PEEK(49152)`. The same with `mode` "cold". | Both: READY, `77` (on trx64u both are the same reset; RAM stays), `c64Cycles` in the answer. | C+A | 5 min |
+| U46-TYPE | `session/type` `?CHR$(147)` and `PRINT 6*7` with RETURN; then a text with `"`, `!`, `$`, `£`; then one with `{`. | Screen cleared, `42`, READY. The shifted characters and `£` appear as typed. `{`: -32602 naming the character, nothing typed. | C+A | 5 min |
+| U46-KEYS | `session/key_down` CRSR_RT, wait 2 s, `session/key_up` CRSR_RT. Then `key_down` RUN_STOP, `key_down` RESTORE, `key_up` RUN_STOP. | The cursor runs right while the key is down and stops at the `key_up`; `pressed` is `["CRSR_RT"]`, then `[]`. RUN/STOP + RESTORE: the warm start (screen cleared, READY). | C+A | 5 min |
+| U46-JOY | At READY: `session/joystick_set` port 2 `up`; read `$DC00` (`session/read_memory`, lens `io`) at once after the answer, then 20, 100 and 200 ms after it. The same with `fire`, then `session/joystick_clear`. Then port 1 `down`, read `$DC01`. Then in a game: joystick port 2. | The base writes the port register when the call comes, so the value should be in the first read: `$7E` for up, `$6F` for fire, `$7F` after the clear (the KERNAL leaves column 7 driven); port 1 down `$FD` (port 1 shares the keyboard's row lines: at READY the KERNAL may type a character for it). C64RE saw 100-200 ms of lag under the emulator: write down at which read the value appears. In the game the figure moves. | C+A | 15 min |
+| U46-MON | A checkpoint captured, the machine run on, the checkpoint restored (the debugger over the same connection). | The machine is back at the checkpoint. | C+A | 5 min |
+| U46-RESEL | C64RE releases the board and selects it again at once. | It gets the board back; no -32001 naming itself. | C+A | 5 min |
+| U46-END | `key_down` SPACE, `joystick_set` port 2 `fire`, both streams started, an upload begun and not ended; then C64RE's connection ends (release, or the session closed). Connect again and read `$DC00`, `$DC01` and the folder (trxmon `ls`). Then: while connected, pull the network cable for 60 s, plug it in, connect another client. | After the end: no more spaces, `$DC00` `$7F`, `$DC01` `$FF`, no more stream packets, the open upload's file is gone from the folder; the machine and the mounted disk stay. Cable: the other client gets in after the first was dropped (50 s without a byte), and the first one's keys and streams are let go. | C+A | 15 min |
+| U46-WASTELAND | Wasteland as U24-WASTELAND: upload the CRT, start it; in the intro SPACE, on the title S and R, all by C64RE. | A new save game is made. The running CRT stays in the folder over the next `upload/begin`. | C+A | 10 min |
+| U46-POWER | Last: `session/power` `op` "on", then `op` "off". | "on": -32013 `the board cannot switch itself on`. "off": the answer arrives, the board switches off about 200 ms later. Alex switches it on again. | C+A | 5 min |
 
 ## 2. Echte Carts am Port (T16 Abschlusssession, T57 B1-B10)
 

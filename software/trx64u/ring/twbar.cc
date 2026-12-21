@@ -1,8 +1,9 @@
-// Timewarp's bar (twbar.h): the firmware's tw_draw_bar and tw_layout (TREX/1541ultimate:software/io/c64/trx_video.cc :643-758, its 800 x 540 layer of
-// 1080p) at the place of the base's copy (SDK 0.4.3 and 0.4.4 screens.cc build_timeline :919-977; 0.4.5 draws none, T256 D12; the same bar on the canvas of 960 x 540). The firmware drew the
-// texts with the C64 character ROM's lower-case set (trx_video.cc :706-725); here they are drawn with the 8 x 8 font of c64_basic's overlay, built in
-// (twfont.h, made by twfont.py from designs/c64_basic/mem/ovl_font8.mem, ASCII order), the position twice as wide and high. Not api->overlay->text():
-// the UI task writes those texts into the surface at its next frame, so they would be no part of this paint (and of no test on the build host).
+// Timewarp's bar (twbar.h): the firmware's tw_draw_bar and tw_layout (TREX/1541ultimate:software/io/c64/trx_video.cc :643-758; trx64g's
+// software/io/c64/trx_video.cc tw_layout :653-672, tw_draw_bar :731-758), laid out on the plan of the Timewarp still (twgeom.h: 800 x 540 at 1080p
+// Integer and Fit, as trx64g's layer), so the bar lies where trx64g's lies in every mode. The firmware drew the texts with the C64 character ROM's
+// lower-case set (trx_video.cc :706-725); here they are drawn with the 8 x 8 font of c64_basic's overlay, built in (twfont.h, made by twfont.py from
+// designs/c64_basic/mem/ovl_font8.mem, ASCII order). Not api->screen->text(): the base's main loop writes those texts into the buffer within a frame
+// or two, so they would be no part of this paint (and of no test on the build host).
 #include "twbar.h"
 #include "twfont.h"
 
@@ -21,13 +22,14 @@ static const uint8_t tw_glyphs[5][8] = {
     { 0xC1, 0xE1, 0xF1, 0xF9, 0xF1, 0xE1, 0xC1, 0x00 },
 };
 
-TwRect tw_bar_rect(int cw, int ch)
+TwRect tw_bar_rect(int pw, int ph)
 {
+    const int big = pw >= 720 ? 2 : 1;
     TwRect r;
-    r.w = cw - 32 < 768 ? cw - 32 : 768;
-    r.x = (cw - r.w) / 2;
-    r.h = 48;
-    r.y = ch - 64;
+    r.h = 16 + 16 * big;
+    r.x = 16 * pw / 800;
+    r.w = pw - 2 * r.x;
+    r.y = ph - r.h - 16 * ph / 540;
     return r;
 }
 
@@ -80,9 +82,10 @@ static int text_len(const char *s)
     return n;
 }
 
-void tw_bar_paint(uint16_t *px, int w, int h, int cw, int ch, const uint16_t pal[16], const TwBar *b)
+void tw_bar_paint(uint16_t *px, int w, int h, int pw, int ph, const uint16_t pal[16], const TwBar *b)
 {
-    const TwRect l = tw_bar_rect(cw, ch);
+    const TwRect l = tw_bar_rect(pw, ph);
+    const int big = pw >= 720 ? 2 : 1;
     // the background: the frame under it, 1/4 of each channel, and 3/4 the bar's colour (the firmware's barmix)
     const int x0 = l.x < 0 ? 0 : l.x, x1 = l.x + l.w > w ? w : l.x + l.w;
     const int y0 = l.y < 0 ? 0 : l.y, y1 = l.y + l.h > h ? h : l.y + l.h;
@@ -94,21 +97,22 @@ void tw_bar_paint(uint16_t *px, int w, int h, int cw, int ch, const uint16_t pal
             p[i] = (uint16_t)((r << 11) | (g << 5) | bl);
         }
     }
-    // trx_video.cc tw_layout at the large scale 2: the glyph and the position on the row 8 below the top, the small texts 4 lower, the track 32 below the top
+    // trx64g's tw_layout: the glyph and the position on row_y, the small texts on small_y, the track at track_y
     const int end = l.x + l.w;
-    const int info_x = l.x + 172, hint_end = l.x + l.w - 12;
+    const int row_y = l.y + 4 * big, small_y = row_y + 4 * (big - 1);
+    const int glyph_x = l.x + 12 * pw / 800, pos_x = l.x + 36 * pw / 800, info_x = l.x + 172 * pw / 800, hint_end = l.x + l.w - 12 * pw / 800;
     const int g = (b->glyph < 0 || b->glyph > 4) ? 0 : b->glyph;
-    glyph(px, w, h, l.x + 12, l.y + 8, tw_glyphs[g], 2, pal[14]);
-    text(px, w, h, l.x + 36, l.y + 8, end, b->pos, 2, pal[1]);
-    text(px, w, h, info_x, l.y + 12, end, b->info, 1, b->warn ? pal[10] : pal[15]);
+    glyph(px, w, h, glyph_x, row_y, tw_glyphs[g], big, pal[14]);
+    text(px, w, h, pos_x, row_y, end, b->pos, big, pal[1]);
+    text(px, w, h, info_x, small_y, end, b->info, 1, b->warn ? pal[10] : pal[15]);
     if (b->hint) {
         const int hw = 8 * text_len(b->hint);
-        text(px, w, h, hw < hint_end - info_x ? hint_end - hw : info_x, l.y + 12, end, b->hint, 1, pal[15]);
+        text(px, w, h, hw < hint_end - info_x ? hint_end - hw : info_x, small_y, end, b->hint, 1, pal[15]);
     }
     if (b->track_len > 0) {
         const int len = b->track_len > 1 ? b->track_len - 1 : 1;
         const int pos = b->track_pos < 0 ? 0 : (b->track_pos > len ? len : b->track_pos);
-        const int tx = l.x + 12, tw = l.w - 24, ty = l.y + 32;
+        const int tx = glyph_x, tw = hint_end - glyph_x, ty = l.y + 8 + 12 * big;
         const int cx = tx + (pos * (tw - 4)) / len;
         fill(px, w, h, tx, ty, cx - tx, 4, pal[12]);
         fill(px, w, h, cx, ty, tx + tw - cx, 4, pal[11]);

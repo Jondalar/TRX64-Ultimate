@@ -142,26 +142,35 @@ name = "ring"
 sources = ["lib_ring.cc", "ring.cc", "ringfile.cc", "trxring.cc", "trx_c64re_nodes.cc", "trx_sha256.c", "trx_inflate.c", "ringops.cc", "ring_api.cc",
            "ringsys.cc", "ringmachine.cc", "twstill.cc", "twbar.cc"]
 headers = ["ringsys.h", "ringops.h", "ring_steps.h", "ring_still.h", "ringmachine.h", "trx_ring.h", "trx_ring_recs.h", "trx_ring_reu.h", "trx_c64re.h",
-           "trx_c64re_nodes.h", "trx_trxring.h", "trx_drive.h", "trx_ea.h", "trx_inflate.h", "trx_json.h", "trx_sha256.h", "twbar.h", "jsmn.h"]
+           "trx_c64re_nodes.h", "trx_trxring.h", "trx_drive.h", "trx_ea.h", "trx_inflate.h", "trx_json.h", "trx_sha256.h", "twbar.h", "twgeom.h", "jsmn.h"]
 register = "ring_register"
 exports = [{ name = "ring", major = 1 }, { name = "ringsteps", major = 1 }, { name = "ringstill", major = 1 }]
 needs = ["c64cart", "cbm1541", "uci"]
 heap_keep = 1486893
-heap_peak = 3968668
+# heap_peak, set as the keep 1,486,893 + the Timewarp page's two buffers at the largest plan, 1080p Fill's 960 x 540 RGB565 = 1,036,800 bytes each
+# and 15 for the alignment each, 2,073,630 (twstill.cc make_buffers, twgeom.h; taken in the operation ring.still, so on this library's account,
+# U47 part 3; the mode in use takes less: 1080p Integer and Fit 2 x 864,015) + a .trxring save 1,444,975 at once (U18 history 2026-11-24)
+# = 5,005,498.
+heap_peak = 5005498
 
-# The machine code monitor of F4 (trxmon's engine, ../trxmon) and its RPC on TCP 4312. Exports "textgrid" (the F4 screen).
+# The machine code monitor of F4 (trxmon's engine, ../trxmon) and its RPC on TCP 4312 with the device's own methods (devrpc.cc, U46). Exports "textgrid"
+# (the F4 screen).
 [[library]]
 name = "monitor"
-sources = ["lib_monitor.cc", "monitor.cc", "monsrv.cc", "asm6502.c", "cond.c", "dis6502.c", "hw_trx.c", "mach.c", "mjson.c", "mlib.c", "mon.c",
+sources = ["lib_monitor.cc", "monitor.cc", "monsrv.cc", "devrpc.cc", "asm6502.c", "cond.c", "dis6502.c", "hw_trx.c", "mach.c", "mjson.c", "mlib.c", "mon.c",
            "spans.c", "trace.c", "trx_lens.c", "trxmon_ring.c", "trxmon_rpc.c", "trxmon_ui.c", "ws.c"]
-headers = ["monitor.h", "monlib.h", "monsrv.h"]
+headers = ["monitor.h", "monlib.h", "monsrv.h", "devrpc.h"]
 register = "monitor_register"
 exports = [{ name = "textgrid", major = 1 }]
 needs = ["ring"]
 heap_keep = 0
-# The holder (monsrv.cc Client, 40004 bytes since U24 T2's tok) and, while it holds, the gate's tokens (GATE_TOK 512 x jtok_t 20 = 10240); the other
-# blocks (PlatFile 24, a listing of 64 SvcFsEntry 4608) come after the gate has freed its tokens.
-heap_peak = 50244
+# The holder (monsrv.cc Client, 40036 bytes since U46 P1's client name, 32 bytes; monsrv.cc asserts the size), the open upload (devrpc.cc Upload, 236
+# bytes on the board since U46 P4: 232 and a 4-byte pointer; devrpc.cc asserts it), an open file of the monitor (lib_monitor.cc PlatFile, 24) and the
+# larger of the two listings (lib_monitor.cc plat_dir, 64 SvcFsEntry = 4608; upload/begin's of the folder, 16 SvcFsEntryLong = 4224, freed before the
+# upload's block is taken): 40036 + 236 + 24 + 4608 = 44904. Since U46 P1b the gate parses no request (its 512 jtok_t, 10240, are gone). U46 P5's
+# media/mount hashes in pieces of 4096 (devrpc.cc HASH_PIECE, asserted not above plat_dir's listing), freed before it answers: 40036 + 236 + 24 + 4096
+# = 44392 at most.
+heap_peak = 44904
 
 # The online search (MultiCore T239.3 L-3; ours since U20 D22): the F3 tabs Online and Results (its menu record, app.toml), the operations online.*, and
 # the export "online" the base's file manager reads the folder /Online through.

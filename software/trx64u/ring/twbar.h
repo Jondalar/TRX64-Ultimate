@@ -1,7 +1,7 @@
-// Timewarp's bar, painted into the picture under the Timewarp page (U18 T-3; MultiCore T256 D3, D11: the bar is the ring library's, the base only shows
-// the surface). The firmware's tw_draw_bar (TREX/1541ultimate:software/io/c64/trx_video.cc) on the surface the ring library shows as the still
-// (twstill.cc): its box, glyph, texts and track, at the place the base's own copy of it used (screens.cc build_timeline of SDK 0.4.3 and 0.4.4; 0.4.5 draws none). twbar.cc calls
-// nothing of the base, so a test on the build host compiles it alone. C and C++.
+// Timewarp's bar, painted into the picture under the Timewarp page (U18 T-3; MultiCore T256 D3, D11: the bar is the ring library's). The firmware's
+// tw_draw_bar (TREX/1541ultimate:software/io/c64/trx_video.cc; trx64g's tw_layout) on the buffer the ring library shows through the base's screen group
+// (twstill.cc, U47 part 3): its box, glyph, texts and track, laid out on the still's plan (twgeom.h). twbar.cc calls nothing of the base, so a test on
+// the build host compiles it alone. C and C++.
 #ifndef RING_TWBAR_H
 #define RING_TWBAR_H
 
@@ -26,15 +26,15 @@ typedef struct TwRect {
     int x, y, w, h;
 } TwRect;
 
-// The bar on a canvas of cw x ch pixels: 768 wide (less when the canvas is narrower than 800), centred, 48 high, its top 64 above the canvas's bottom;
-// on the canvas of 960 x 540, x 96, y 476.
-TwRect tw_bar_rect(int cw, int ch);
+// The bar on a plan of pw x ph pixels, as trx64g's tw_layout: x 16 pw / 800, as wide as the plan less twice that, 48 high (32 on a plan narrower
+// than 720), its top 16 ph / 540 above the plan's bottom less its height; on the plan of 800 x 540 (1080p Integer and Fit) x 16, y 476, 768 x 48.
+TwRect tw_bar_rect(int pw, int ph);
 
-// Paints the bar into px, a surface of w x h RGB565 pixels (stride w) that holds the frame as it lies on the canvas (surface pixel = canvas pixel, as the
-// still element lies at the canvas's top left). Under the bar's rectangle each pixel becomes 1/4 itself and 3/4 the bar's colour 0x101018, per channel in
-// RGB565 (the firmware's barmix); over that the glyph (colour 14), the position at twice the size (colour 1), info (10 or 15), the hint (15) and the track
-// (12 up to the entry, 11 after it, the marker 1), in the colours pal[] (RGB565). Nothing outside the surface is written.
-void tw_bar_paint(uint16_t *px, int w, int h, int cw, int ch, const uint16_t pal[16], const TwBar *b);
+// Paints the bar into px, a buffer of w x h RGB565 pixels (stride w) whose top left pw x ph pixels hold the plan's picture. Under the bar's rectangle each
+// pixel becomes 1/4 itself and 3/4 the bar's colour 0x101018, per channel in RGB565 (the firmware's barmix); over that the glyph (colour 14), the
+// position (colour 1; both twice the size on a plan of 720 or wider), info (10 or 15), the hint (15) and the track (12 up to the entry, 11 after it,
+// the marker 1), in the colours pal[] (RGB565), at trx64g's places. Nothing outside the buffer is written.
+void tw_bar_paint(uint16_t *px, int w, int h, int pw, int ph, const uint16_t pal[16], const TwBar *b);
 
 #ifdef __cplusplus
 }

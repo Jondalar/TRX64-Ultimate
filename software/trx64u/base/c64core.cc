@@ -819,6 +819,7 @@ int c64_hook_slot_eject(int slot, char *msg, int msglen)
 // The drive reset is cbm1541.reset, which makes no drive (-1: none there); its result is not the reset's (c64.cc ignored it), a failure is logged.
 int c64_hook_init(char *, int)
 {
+    u64cfg_mute_init();
     u64cfg_power_on_keys();
     c64_mode_reset(true);
     if (setting_ix("Resets when C64 resets", 1)) {

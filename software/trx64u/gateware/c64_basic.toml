@@ -1605,6 +1605,37 @@ size = 0x2
   width = 8
   dir = "w"
 
+# 0x10144F00: the HDMI row and the scale the picture runs in (U16; mode_req.v, top.v:1584, in the overlay window r_ovl of ultimate_sys.vhd:915-916):
+# the reads :106-114 (0x4F04 0x48, 0x4F05 the version 1, 0x4F07 the row in use = family * 6 + hdmi, 0x4F0A the scale in use 0 Integer, 1 Fit,
+# 2 Fill). The base requests the mode (0x4F00, 0x4F01) by its own fixed addresses; trx64u writes nothing here. The ring library reads row and scale
+# to place the Timewarp still where vic_scaler.v shows the picture (twstill.cc, U47 part 3), as trx64g's read_mode does.
+[[block]]
+name = "trx_mode"
+module = "mode_req"
+owner = "base"
+address = 0x10144F04
+size = 0x7
+  [[block.property]]
+  name = "magic"
+  offset = 0x0
+  width = 8
+  dir = "r"
+  [[block.property]]
+  name = "version"
+  offset = 0x1
+  width = 8
+  dir = "r"
+  [[block.property]]
+  name = "row"
+  offset = 0x3
+  width = 8
+  dir = "r"
+  [[block.property]]
+  name = "scale"
+  offset = 0x6
+  width = 8
+  dir = "r"
+
 # 0x10145000: the HDMI palette of the overlay's characters (ultimate_sys.vhd:915-916 region r_ovl 0x140000-0x147FFF, ovl_we :978, ovl_addr :983;
 # overlay.v:105-111: block 5 with address bits 11:6 = 0, entry n's R, G, B at 4n + 0, 1, 2, 4n + 3 ignored; writes only: rdata :116-117 is 0 there).
 [[block]]

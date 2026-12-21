@@ -3,6 +3,10 @@
 **Status:** BUILDING 2026-11-29. §6 answered (D4, D5). Built: B1-B9 (MultiCore T268, merged as their #181) with the `/v1/info` fix
 (their #184, SDK 0.6.2), T1-T4 (here), C1-C3 (C64RE branch). Pipeline green on 0.6.2 (run 46559760817, 2026-12-01; with U23's 60 Hz sync run 46711523329). Next: the merges
 into integration and main (Alex, PR #12), whose pre-release `fw-main-<sha8>` MultiCore pins; the board test.
+**Since U46 (2026-12-20):** C64RE drives trx64u over the monitor socket alone, with no REST, no bridge and no UDP ident
+([U46](U46-c64re-native-rpc.md) D1, D6); its REST client, spec 922 and the bridge go on C64RE's side, the base's REST stays (U46 §8). The
+monitor socket's per-method token refusal of T2 is gone (U46 P1b): under the gate a connection without the token is refused at the handshake.
+U24's board rows are replaced by U46's (`docs/board-tests-pending.md` §1d).
 **Repo:** TRX64U-MultiCore (the base: REST routes, the body path, the token check for libraries; one `fw/` branch that MultiCore reviews
 and pushes, Alex merges); TRX64-Ultimate (the trx64u library: the monitor socket, two operations, the SDK pin, the board test);
 C64ReverseEngineeringMCP (the token; its own spec, §4 "C64RE").
