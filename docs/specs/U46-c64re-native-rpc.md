@@ -596,3 +596,7 @@ Found on the way (no code changed here):
   the grant and keeps it per board). The device's half (the holder dropped before accept) is in the host test and in C64RE's emulator runs.
 - **2026-12-20: done** (Alex: "U46 ist gut ... wenn dann ist es ein Fix im MCP mit dem Handshake und Auth mit Token. Du bist damit fertig").
   The immediate re-select on the board is left to C64RE (spec 923, its token store; 18 ms under ue2emu).
+- **2026-12-21: the emulator check keeps its holder alive.** Integration run 50793005474 (e7e660f, after PR #60) failed in `u46_machine`:
+  two typed lines with drive 8 off took more than 50 s of the machine's time without a call, the monitor dropped the silent holder
+  (`KEEPALIVE_DEAD_MS`) and `session/drive_power` found the socket closed. `typed()` in `emu_ops.py` now takes the holder's Rpc and sends a
+  `ping` every 5 s of the machine's time, as a client that holds the board does. The device was right; only the check changed.

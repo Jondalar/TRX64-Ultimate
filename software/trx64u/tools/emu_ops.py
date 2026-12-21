@@ -1133,11 +1133,16 @@ class Rpc:
         ws_close(self.sock)
 
 
-def typed(ctl, line, done, what, seconds=60):
-    """A line typed on the C64's keyboard (ue2emu's control), RETURN, then until done(screen) (sampled every 500 ms of the machine's time)."""
+def typed(ctl, line, done, what, x, seconds=60):
+    """A line typed on the C64's keyboard (ue2emu's control), RETURN, then until done(screen) (sampled every 500 ms of the machine's time).
+    x, the holder's Rpc, sends a ping every 5 s of the machine's time: the monitor pings a holder silent for 20 s and drops it after 50 s
+    (monsrv.cc KEEPALIVE_IDLE_MS, KEEPALIVE_DEAD_MS), and this client answers its ping only while it reads, as a client that holds the
+    board keeps its connection alive."""
     ctl.cmd("type " + line)
     ctl.cmd("key return")
-    for _ in range(seconds * 2):
+    for i in range(seconds * 2):
+        if i % 10 == 9:
+            x.ok("ping")
         ctl.cmd("wait 500")
         screen = ctl.c64_screen()
         if done(screen):
@@ -1196,7 +1201,7 @@ def u46_media(port, token, deadline, rest, ctl, stick, cid):
         x.wait_mem(0x0801, basic[2:], "the BASIC file placed")
         if x.mem(MARK, 2) != b"\0\0":
             raise Failed("u46: session/load_prg ran the program: $033C holds %s" % x.mem(MARK, 2).hex())
-        typed(ctl, "run", ready_last, "RUN after session/load_prg")
+        typed(ctl, "run", ready_last, "RUN after session/load_prg", x)
         x.wait_mem(MARK, b"\x42\x43", "RUN typed after session/load_prg")
         say("u46: load_prg: the file placed at $0801, not run ($033C 00 00), RUN typed ran it")
 
@@ -1207,8 +1212,8 @@ def u46_media(port, token, deadline, rest, ctl, stick, cid):
                 {"mountedPath": d, "type": "d64", "slot": 8, "sha256": hashlib.sha256(disk).hexdigest()})
         if b.state("drive.drive_a.path") != d:
             raise Failed("u46: drive A does not hold %s: %r" % (d, b.state("drive.drive_a.path")))
-        typed(ctl, 'load"$",8', lambda s: ready_last(s) and any("LOADING" in l for l in s), 'LOAD"$",8')
-        screen = typed(ctl, "list", ready_last, "LIST")
+        typed(ctl, 'load"$",8', lambda s: ready_last(s) and any("LOADING" in l for l in s), 'LOAD"$",8', x)
+        screen = typed(ctl, "list", ready_last, "LIST", x)
         if not any('"U46 DISK' in l for l in screen) or not any('"HELLO"' in l for l in screen):
             raise Failed("u46: LIST of the mounted D64 lacks its name or its file:\n%s" % "\n".join("  |" + l for l in screen if l.strip()))
         say("u46: the D64 on drive 8: LOAD\"$\",8 and LIST show %s" % " / ".join(l.strip() for l in screen if "U46 DISK" in l or "HELLO" in l))
@@ -1266,7 +1271,7 @@ def u46_machine(port, token, deadline, rest, ctl, log):
             raise Failed("u46: ping's methods lack %s" % missing)
 
         for mode in ("soft", "cold"):
-            typed(ctl, "poke49152,77", ready_last, "POKE before session/reset")
+            typed(ctl, "poke49152,77", ready_last, "POKE before session/reset", x)
             r = x.ok("session/reset", {"mode": mode})
             if not isinstance(r.get("c64Cycles"), int):
                 raise Failed("u46: session/reset %s: no c64Cycles: %s" % (mode, json.dumps(r)))
@@ -1297,14 +1302,14 @@ def u46_machine(port, token, deadline, rest, ctl, log):
         x.where("session/drive_power", x.ok("session/drive_power", {"unit": 8, "on": False}), {"device": 8, "powered": False})
         if x.ok("session/drive_status", {})["powered"] is not False or b.setting("Drive") != "Disabled":
             raise Failed("u46: drive_power off: the status or the setting Drive did not follow")
-        typed(ctl, "?chr$(147)", ready_last, "the screen cleared")
-        typed(ctl, 'load"$",8', lambda sc: ready_last(sc) and any("DEVICE NOT PRESENT" in l for l in sc), 'LOAD"$",8 with drive 8 off')
+        typed(ctl, "?chr$(147)", ready_last, "the screen cleared", x)
+        typed(ctl, 'load"$",8', lambda sc: ready_last(sc) and any("DEVICE NOT PRESENT" in l for l in sc), 'LOAD"$",8 with drive 8 off', x)
         x.where("session/drive_power", x.ok("session/drive_power", {"unit": 8, "on": True}), {"device": 8, "powered": True})
         if b.setting("Drive") != "Enabled":
             raise Failed("u46: drive_power on: the setting Drive is %r" % b.setting("Drive"))
-        typed(ctl, "?chr$(147)", ready_last, "the screen cleared")
-        typed(ctl, 'load"$",8', lambda sc: ready_last(sc) and any("LOADING" in l for l in sc), 'LOAD"$",8 with drive 8 on again')
-        screen = typed(ctl, "list", ready_last, "LIST")
+        typed(ctl, "?chr$(147)", ready_last, "the screen cleared", x)
+        typed(ctl, 'load"$",8', lambda sc: ready_last(sc) and any("LOADING" in l for l in sc), 'LOAD"$",8 with drive 8 on again', x)
+        screen = typed(ctl, "list", ready_last, "LIST", x)
         if not any('"U46 DRIVE' in l for l in screen) or not any('"PROBE"' in l for l in screen):
             raise Failed("u46: after drive_power off and on the disk is not listed:\n%s" % "\n".join("  |" + l for l in screen if l.strip()))
         say("u46: drive_power off: status powered false, setting Disabled, LOAD\"$\",8 DEVICE NOT PRESENT; on: the disk still in, listed")
@@ -1315,8 +1320,8 @@ def u46_machine(port, token, deadline, rest, ctl, log):
         s = x.ok("session/drive_status", {})
         if s["powered"] is not True or (s["disk"] or {}).get("path") != d:
             raise Failed("u46: after the bare press and drive_reset: %s" % json.dumps(s))
-        typed(ctl, "?chr$(147)", ready_last, "the screen cleared")
-        typed(ctl, 'load"$",8', lambda sc: ready_last(sc) and any("LOADING" in l for l in sc), 'LOAD"$",8 after drive_reset')
+        typed(ctl, "?chr$(147)", ready_last, "the screen cleared", x)
+        typed(ctl, 'load"$",8', lambda sc: ready_last(sc) and any("LOADING" in l for l in sc), 'LOAD"$",8 after drive_reset', x)
         x.ok("media/unmount", {"unit": 8})
         say("u46: drive_power bare press: reinitialized, powered; drive_reset: powered, the disk in, LOAD\"$\",8 loads")
 
