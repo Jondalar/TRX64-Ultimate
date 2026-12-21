@@ -306,6 +306,10 @@ Negative controls, one at a time, the other checks left out by `U47S_SKIP`:
   5,005,498. Found by the wider picture compare: the EasyFlash RAM is not in ue2emu's guest DDR, so the scrub cannot put `$DF00` back
   there (§6.7, the check compares an EasyFlash still above line 251). The RETURN check's margin was none (§6.7). `ci/lint.sh tree`: its
   two code_hash checks (keys, code hash self-test) fail on this Mac because `tree-sitter-language-pack` is not installed here; the rest green.
+- **2026-12-21, merge and SDK 0.7.1:** integration (U46) merged in; the app then did not link on 0.7.0 (CI run 50700787203: port_asm.S's
+  jal to `freertos_risc_v_application_interrupt_handler` past 1 MiB, the app's code between port_asm.o and libtrxbase.a). Fixed in the base's
+  linker.x (sdk-foundation#3, merged), released as SDK 0.7.1 (78648da9); pinned. With that linker.x the merged tree linked and passed every
+  emulator check under ue2emu 0.8.2 (U46, u47, u47s, u45, k11, 436 of 436 operations).
 - **Checked, same as trx64g (part 2):** the page opens on the frame the machine was frozen in, its still is the frame drawn last (the one
   before), so the first LEFT shows the same picture. trx64g's bar does the same (`trx_timewarp_ui.cc:79-80`, `back = 0`: the freeze point);
   its one second back (`:85`) is only the text window it opens when the bar is not available. Same behaviour, nothing to change.

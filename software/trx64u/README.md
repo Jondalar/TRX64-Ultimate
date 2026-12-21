@@ -30,7 +30,7 @@ TREX CRT is an asset of the `fw-<branch>-<sha8>` pre-release beside `trx64u.cor`
 
 ## State
 
-Pinned now: MultiCore's SDK 0.7.0 (base 4.5, the release `sdk-0.7.0` in `trx64-mc/sdk-foundation`, U47 part 3: the screen group the
+Pinned now: MultiCore's SDK 0.7.1 (base 4.5, the release `sdk-0.7.1` in `trx64-mc/sdk-foundation`; 0.7.0 brought, for U47 part 3, the screen group the
 Timewarp page draws on; it carries 0.6.8's T333 keys and joystick lines U46 calls); `sdk.pin` names what each pin since 0.6.0 brought.
 The rest of this section is the cut to base 4.0.
 
