@@ -13,6 +13,10 @@ if {$app eq ""} { error "usage: arm.tcl <ultimate.bin> \[build dir\]" }
 connect
 targets -set -nocase -filter {name =~ "APU*"}
 rst -system
+# With the boot jumper on QSPI the board starts from its flash at once: stop that before anything else.
+targets -set -nocase -filter {name =~ "*Cortex-A9*#0"}
+catch {stop}
+targets -set -nocase -filter {name =~ "APU*"}
 after 1500
 targets -set -nocase -filter {name =~ "xc7z020*"}
 fpga -file [file join $build c64_pynq.bit]

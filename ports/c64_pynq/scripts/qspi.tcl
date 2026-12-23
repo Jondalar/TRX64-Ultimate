@@ -20,6 +20,10 @@ switch -- $cmd {
 connect
 targets -set -nocase -filter {name =~ "APU*"}
 rst -system
+# With the boot jumper on QSPI the board starts from its flash at once: stop that before anything else.
+targets -set -nocase -filter {name =~ "*Cortex-A9*#0"}
+catch {stop}
+targets -set -nocase -filter {name =~ "APU*"}
 after 1500
 source [file join $build ps7_init.tcl]
 ps7_init

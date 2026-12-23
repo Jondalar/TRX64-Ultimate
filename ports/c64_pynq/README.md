@@ -23,7 +23,7 @@ running next to it, on a PYNQ-Z2 (XC7Z020) instead of the C64 Ultimate board.
 - **A: the application side.** Gideon's RISC-V with `ultimate_sys.vhd` unchanged at 100 MHz (FCLK0), its
   memory in the PS DDR, the C64 side answered by stubs (`docs/ultimate-app-hw-spec.md` 6.1). Capability
   word `0x25640202` (c64_basic's without USB).
-  Passed on the board: the unmodified U64-II application of Gideon's repository (commit `a01c04e8`)
+  Passed on the board: the unmodified U64-II application of Gideon's repository (commits `a01c04e8`, 3.15, and `a2f09a6a`, 3.16)
   runs through its init functions into the main loop; no error on the memory port.
 - **B: the C64.** `c64_core` (icepi), the serial bus to drive A, DMA and ROM load, cartridge and REU
   ports of `mig_arb`, picture and sound on HDMI.
@@ -175,6 +175,8 @@ are there again after a restart.
 From the flash (23-Dec-2026): with `BOOT.BIN` written by `scripts/qspi.tcl` and the boot jumper on QSPI the
 board starts by itself after power-on and after a reset; the card is read, the picture and the drive sound
 are there, and without a network cable the module brings the board into the WiFi network on its own.
+`scripts/arm.tcl` and `scripts/qspi.tcl` work with the jumper on QSPI as well: they stop the processor right
+after the reset, before the boot loader from the flash gets in their way.
 
 ## The bitstream as a release
 
