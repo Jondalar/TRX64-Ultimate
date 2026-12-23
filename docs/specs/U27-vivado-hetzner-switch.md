@@ -110,7 +110,8 @@ normal runner, a systemd service; the job-started hook fails every job that is n
 `pipeline.yml`, before its first step; cloud-init's copies of the user data are removed after the registration (Hetzner's metadata service
 answers with it until the registration token expires). No Hetzner token on the server.
 
-**The keeper** (`pipeline.yml` job `vivado_server`, GitHub-hosted, 350 min, `always()`, every run but a fork's; `vivado_server.py keep`): it
+**The keeper** (`pipeline.yml` job `vivado_server`, GitHub-hosted, 350 min, `always()`, every run but a
+fork's pull request, where the variable `EPH_APP_ID` is set; `vivado_server.py keep`): it
 waits for its run's `hz_start` (when its run builds on Hetzner), holds the servers whose lease is its run and adopts those whose holder run
 is over (lease = its run), sleeps to their next minute 55 and decides there: idle → runner registration removed, server deleted (the summary
 gives the started hours and the cost); busy → kept to the next minute 55. It leaves a server a live run holds to that run's keeper. It ends
@@ -124,7 +125,7 @@ compare-and-swap (PUT replaces all), so taking and closing keep apart in time: a
 closing server is left); a close writes `state=closing` at most 3 s after its read, waits 10 s, reads again and deletes only when nothing
 changed and the server is still idle.
 
-**The net.** `vivado-sweep.yml` (hourly, from `main`; by hand too): deletes every idle server of this repository that no live run holds, and
+**The net.** `vivado-sweep.yml` (hourly, from `main`; by hand too; where `EPH_APP_ID` is set): deletes every idle server of this repository that no live run holds, and
 runner registrations named `gh-vr-*` whose server is gone. Last: the server's power-off cap (an off server is still billed until deleted).
 
 **Workflow rules.** `tools/check_workflows.py` rule 6 lists `matrix.yml` `hz_vivado` with its exact label expression; an exception in a
@@ -236,3 +237,6 @@ limit of the project is 8: two CCX23 (TRX64-Ultimate and Kawari) fit; F-b's serv
   none. `hz_publish` made `fw-bit-c64u-3db636b51bf15e4f` (pre-release, body and assets in the builder's form), `bits` fetched it, Result
   green. The keeper deleted the server at 18:06:16, 55 min after its creation: 1 started hour, EUR 0.1378; no runner left. Hetzner on
   2026-12-01 in all: two servers, three started hours, EUR 0.4134 net.
+- 2026-12-23: issue #64 (enver-haase): a push in a fork ran the keeper, which failed for want of `HCLOUD_TOKEN` and turned the run red. The
+  keeper and the sweep now ask `vars.EPH_APP_ID != ''` (Alex: the variable, not the repository's name): `hz_start` makes no server without
+  it (`apptoken.sh`), so no server lacks a keeper for it, and a fork with its own Hetzner server gets both.
