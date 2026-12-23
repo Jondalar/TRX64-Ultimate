@@ -44,6 +44,8 @@ releases go into the registry. No pre-release stuff." The registry refuses pre-r
 
 ## 4. History
 
+- **2026-12-22:** the publish of v0.4.4 started run 51023957230 (success), which opened registry PR #63 "trx64u 0.4.4 (v0.4.4)" for the
+  release's `trx64u.cor`, SHA-256 80481432…, size 3974261; its checks passed and the registry merged it.
 - **2026-12-20:** the publish of v0.4.3 started run 50623912116 (success), the first run on `publish-entry.yml@2a65fdb2`: jobs `check` and
   `send` passed, registry PR #48 "trx64u 0.4.3 (v0.4.3)" (url the release's `trx64u.cor`, SHA-256 18c1b2f3…, size 3935153), whose checks
   `check`, `decide` and `merge` passed and which the registry merged.

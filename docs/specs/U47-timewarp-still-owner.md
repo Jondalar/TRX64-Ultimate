@@ -303,6 +303,7 @@ Negative controls, one at a time, the other checks left out by `U47S_SKIP`:
 - **2026-12-21, board test passed** (Alex, `trx64u-u47d`, 8a174bc1, U46 + U47 on SDK 0.7.1; CI run 50760314269 green): the steps sent
   (Steel Ranger 2: the page without white, the stills whole, silent steps, the menu key / RETURN / RUN/STOP; the TREX CRT write without
   the clatter): "Passt alles". Done.
+- **2026-12-22:** in release v0.4.4 (`main` 5e9909e4, PR #61).
 - **Checked, same as trx64g (part 2):** the page opens on the frame the machine was frozen in, its still is the frame drawn last (the one
   before), so the first LEFT shows the same picture. trx64g's bar does the same (`trx_timewarp_ui.cc:79-80`, `back = 0`: the freeze point);
   its one second back (`:85`) is only the text window it opens when the bar is not available. Same behaviour, nothing to change.

@@ -600,3 +600,4 @@ Found on the way (no code changed here):
   two typed lines with drive 8 off took more than 50 s of the machine's time without a call, the monitor dropped the silent holder
   (`KEEPALIVE_DEAD_MS`) and `session/drive_power` found the socket closed. `typed()` in `emu_ops.py` now takes the holder's Rpc and sends a
   `ping` every 5 s of the machine's time, as a client that holds the board does. The device was right; only the check changed.
+- **2026-12-22:** in release v0.4.4 (`main` 5e9909e4, PR #61).
