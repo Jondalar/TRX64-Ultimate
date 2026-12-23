@@ -40,7 +40,8 @@ running next to it, on a PYNQ-Z2 (XC7Z020) instead of the C64 Ultimate board.
   (`pynq_drive_audio.v`), heard while a game loaded.
   Drive A on the serial bus (23-Dec-2026): a D64 mounted through the REST interface, its directory loaded
   and listed on the C64. The drive needs its ROM as `/Flash/roms/1541.rom`.
-  Not yet checked: REU.
+  REU (23-Dec-2026, set to 16 MB): a BASIC program stashes one byte each into banks $00, $01, $1F, $7F and
+  $FF and fetches all five back unchanged, and a block of 256 bytes comes back from bank $02 as written.
 - **C: the outside world.** Storage for disk images, network, keyboard.
 
 ## Build and start
