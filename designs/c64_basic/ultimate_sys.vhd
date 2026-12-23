@@ -314,6 +314,8 @@ port (
     sock_en         : out std_logic_vector(1 downto 0);
     stereo_sel      : out std_logic_vector(2 downto 0);
     sock_gains      : out std_logic_vector(31 downto 0);
+    -- G12: U64_AUDIO_MIXER bytes 0x0D, 0x0C (Drive 1 left, right) for drive_audio's mixer in top.v (drv_audio.v)
+    drv_gains       : out std_logic_vector(15 downto 0);
 
     -- USB: ULPI in the PHY's clock (pins in usb_phy.v), PHY and hub resets
     ulpi_clock      : in  std_logic;
@@ -493,6 +495,7 @@ architecture rtl of ultimate_sys is
     signal sock_en_i    : std_logic_vector(1 downto 0) := "00";
     signal stereo_sel_i : std_logic_vector(2 downto 0) := "000";
     signal sock_gains_i : std_logic_vector(31 downto 0) := X"00000000";
+    signal drv_gains_i  : std_logic_vector(15 downto 0) := X"0000";
     signal smp_en_i     : std_logic := '0';
     signal hpd_s        : std_logic_vector(1 downto 0) := "00";
     signal hpd_waslow   : std_logic := '1';
@@ -1280,6 +1283,8 @@ begin
                               sock_gains_i(15 downto 8) <= io_req.data;
                 when X"06" => sock_gains_i(23 downto 16) <= io_req.data;
                 when X"07" => sock_gains_i(31 downto 24) <= io_req.data;
+                when X"0C" => drv_gains_i(7 downto 0) <= io_req.data;
+                when X"0D" => drv_gains_i(15 downto 8) <= io_req.data;
                 when X"40" => spk_gain(0)  <= unsigned(io_req.data);
                 when X"41" => spk_gain(1)  <= unsigned(io_req.data);
                 when X"44" => spk_gain(2)  <= unsigned(io_req.data);
@@ -1308,6 +1313,7 @@ begin
                 sock_mask_i <= X"FEFE";
                 stereo_sel_i <= "000";
                 sock_gains_i <= (others => '0');
+                drv_gains_i <= (others => '0');
                 reu_size_i <= "111";
                 dma_memonly <= '0';
                 bus_int_i <= X"F";
@@ -1562,6 +1568,7 @@ begin
     sock_en     <= sock_en_i;
     stereo_sel  <= stereo_sel_i;
     sock_gains  <= sock_gains_i;
+    drv_gains   <= drv_gains_i;
     smp_en      <= smp_en_i;
     mix_r   <= std_logic_vector(main_gain(0)) when main_gain(0) > main_gain(2) else std_logic_vector(main_gain(2));
     mix_l   <= std_logic_vector(main_gain(1)) when main_gain(1) > main_gain(3) else std_logic_vector(main_gain(3));

@@ -461,6 +461,8 @@ module top #(
     wire  [1:0] sock_en;
     wire  [2:0] stereo_sel;
     wire [31:0] sock_gains;
+    wire signed [12:0] drive_audio;        // G12: drive A's sound (drive_unit's audio_sample, cpu_clk)
+    wire [15:0] drv_gains;                  // G12: U64_AUDIO_MIXER bytes 0x0D, 0x0C (Drive 1 left, right)
     wire  [2:0] sid_split;
     wire  [1:0] sid_waves, sid_res;
     wire  [3:0] sid_digi;
@@ -670,7 +672,7 @@ module top #(
         .mix_l(mix_l), .mix_r(mix_r), .mix_spk(mix_spk),
         .sid_base(sid_base), .sid_mask(sid_mask), .sid_split(sid_split), .sid_waves(sid_waves),
         .sock_base(sock_base), .sock_mask(sock_mask), .sock_en(sock_en), .stereo_sel(stereo_sel),
-        .sock_gains(sock_gains),
+        .sock_gains(sock_gains), .drv_gains(drv_gains),
         .sid_res(sid_res), .sid_digi(sid_digi), .sidcv_we(sidcv_we), .sidcv_addr(sidcv_addr),
         .sidcv_wdata(sidcv_wdata), .sid_lv_addr(sid_lv_addr), .sid_lv_data(sid_lv_data),
         .sid_gains(sid_gains), .sid_gains2(sid_gains2), .smp_en(smp_en),
@@ -697,7 +699,7 @@ module top #(
         .ulpi_data_i(ulpi_data_i), .ulpi_data_o(ulpi_data_o), .ulpi_data_t(ulpi_data_t),
         .ulpi_reset_req(ulpi_reset_req), .hub_reset_n(hub_reset_n),
         .iec_atn_i(drv_atn_i), .iec_clk_i(drv_clk_i), .iec_data_i(drv_data_i),
-        .iec_clk_o(drv_clk_o), .iec_data_o(drv_data_o), .drive_leds_n(drive_leds_n), .drive_audio(),
+        .iec_clk_o(drv_clk_o), .iec_data_o(drv_data_o), .drive_leds_n(drive_leds_n), .drive_audio(drive_audio),
         .drive_dbg(drive_dbg), .drive_halt(drv_dbg_halt),
         .drive_trace(drv_trace), .drive_trace_valid(drv_trace_valid),
         .rv_tap(rv_tap),
@@ -984,12 +986,19 @@ module top #(
         .mclk(mclk), .cnt(i2s_cnt), .sdo(AUDIO_SDO), .gains(sock_gains), .en(sock_en),
         .out_l(sk_l), .out_r(sk_r)
     );
-    wire signed [24:0] sum_l = (pause_mclk[1] ? 25'sd0 : {audio_l[23], audio_l}) + {sk_l[23], sk_l};
-    wire signed [24:0] sum_r = (pause_mclk[1] ? 25'sd0 : {audio_r[23], audio_r}) + {sk_r[23], sk_r};
+    // G12: drive A's motor and stepper sound, mixed by the app's Drive 1 gains, joins at the same place (the drive
+    // runs on while the C64 is stopped, so it stays outside the pause gate as the sockets do)
+    wire signed [23:0] dr_l, dr_r;
+    drv_audio drvaud (
+        .mclk(mclk), .frame_en(audio_sample_en), .sample(drive_audio), .gains(drv_gains),
+        .out_l(dr_l), .out_r(dr_r)
+    );
+    wire signed [25:0] sum_l = (pause_mclk[1] ? 26'sd0 : {{2{audio_l[23]}}, audio_l}) + {{2{sk_l[23]}}, sk_l} + {{2{dr_l[23]}}, dr_l};
+    wire signed [25:0] sum_r = (pause_mclk[1] ? 26'sd0 : {{2{audio_r[23]}}, audio_r}) + {{2{sk_r[23]}}, sk_r} + {{2{dr_r[23]}}, dr_r};
     reg signed [23:0] snd_l, snd_r;
     always @(posedge mclk) begin
-        snd_l <= (sum_l[24] == sum_l[23]) ? sum_l[23:0] : sum_l[24] ? 24'sh800000 : 24'sh7FFFFF;
-        snd_r <= (sum_r[24] == sum_r[23]) ? sum_r[23:0] : sum_r[24] ? 24'sh800000 : 24'sh7FFFFF;
+        snd_l <= (sum_l[25:23] == 3'b000 || sum_l[25:23] == 3'b111) ? sum_l[23:0] : sum_l[25] ? 24'sh800000 : 24'sh7FFFFF;
+        snd_r <= (sum_r[25:23] == 3'b000 || sum_r[25:23] == 3'b111) ? sum_r[23:0] : sum_r[25] ? 24'sh800000 : 24'sh7FFFFF;
     end
     wire        mclk_rst;
     wire [3:0] pix_color;

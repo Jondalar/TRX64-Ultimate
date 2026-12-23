@@ -53,6 +53,8 @@
 # text_geom runs three simulations itself: 1661 s four-up, then over 1800 s (run 46520344448); alone from now (2400 s, ci/sims.sh SOLO_TIMEOUT)
 1|text_geom|2400|JOBS=3 sh designs/c64_basic/sim/text/run.sh
 1|sock_audio|600|ci/sim_iv.sh tb_sock_audio.v
+# G12: drive A's sound through the Drive 1 gains, bit-exact up to saturation
+1|drv_audio|120|ci/sim_iv.sh tb_drv_audio.v
 2|steal|1800|cd designs/c64_basic/sim/steal && JOBS=3 sh build.sh && cd build/run && ../tb_steal run
 2|reu|1800|cd designs/c64_basic/sim/reu && JOBS=3 sh build.sh && cd build/run && ../tb_reu run
 2|turbo|3600|cd designs/c64_basic/sim/turbo && JOBS=3 sh build.sh && python3 run.py

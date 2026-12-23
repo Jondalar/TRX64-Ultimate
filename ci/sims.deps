@@ -69,6 +69,7 @@ text_geom: designs/c64_basic/sim/text/run.sh designs/c64_basic/sim/tb_text_geom.
 hdmi_iec: designs/c64_basic/sim/hdmi_iec designs/c64_basic/hdmi_enc cores/icepi/hdmi/audio_sample_packet.sv cores/icepi/hdmi/audio_info_frame.sv
   cores/icepi/hdmi/source_product_description_info_frame.sv
 sock_audio: ci/sim_iv.sh designs/c64_basic/sim/tb_sock_audio.v designs/c64_basic/i2s_out.v designs/c64_basic/sock_audio.v
+drv_audio: ci/sim_iv.sh designs/c64_basic/sim/tb_drv_audio.v designs/c64_basic/drv_audio.v
 
 pixlayer: designs/c64_basic/sim/pixlayer/run.sh designs/c64_basic/sim/pixlayer/tb_pixlayer.v designs/c64_basic/sim/pixlayer/tgl_client.v designs/c64_basic/pix_layer.v designs/c64_basic/trx_io.v @mig
 still60: designs/c64_basic/sim/pixlayer/run_still.sh designs/c64_basic/sim/pixlayer/tb_still.v designs/c64_basic/sim/pixlayer/tgl_client.v designs/c64_basic/pix_layer.v @mig

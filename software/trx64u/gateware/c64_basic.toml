@@ -1555,18 +1555,19 @@ size = 0x3
 
 # 0x10100500: the mixer's gains (ultimate_sys.vhd:1257-1274, a write decode of its own at address bits 23:8 = 0x1005 outside the regions; writes only,
 # no read). A right and a left byte per source: 0x00-0x03 the two UltiSIDs (sid_gains to the SID mixer, top.v:1426), 0x04-0x07 the two SID sockets
-# (sock_gains, top.v:984), 0x08-0x0B the sampler's two channels (sid_gains2, top.v:1427). Nothing decodes a byte from 0x0C up.
+# (sock_gains), 0x08-0x0B the sampler's two channels (sid_gains2), 0x0C-0x0D drive A's sound (drv_gains to drv_audio.v, gap G12).
+# Nothing decodes a byte from 0x0E up (drive B, tape).
 [[block]]
 name = "audio_mixer"
 module = "ultimate_sys"
 owner = "core"
 address = 0x10100500
-size = 0xC
+size = 0xE
   [[block.property]]
   name = "gain"
   offset = 0x0
   width = 8
-  count = 12
+  count = 14
   dir = "w"
 
 # 0x10100540 and 0x10100544: the speaker's four gains spk_gain(0..3) (ultimate_sys.vhd:1275-1278, the same write decode; writes only), of which the
