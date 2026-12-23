@@ -1,5 +1,28 @@
 # Gap audit: Gideon's Ultimate app against our bitstream (M1 drop-in)
 
+> [!CAUTION]
+> # ⛔ DISCLAIMER: THIS IS NOT A TO-DO LIST
+>
+> **The features this audit lists as missing are left out of TRX64U on purpose. They will NOT be built into TRX64U.
+> Please do not open pull requests that add them here.**
+>
+> **Why the list exists.** It was made to decide what to leave out, so that the bitstream fits into the chip. A gap in it is a
+> decision, not an oversight.
+>
+> **What TRX64U is.** It is an enhanced C64 runtime: the baseline for debugging and reverse engineering. It is not meant to compete with
+> Gideon's original firmware or to match it feature by feature. For other needs there is
+> [TRX64U-MultiCore](https://github.com/Jondalar/TRX64U-MultiCore), which runs other cores beside this one.
+>
+> **Where such features are welcome:**
+>
+> - **The sister core [TRX64-Ultimate-Kawari](https://github.com/Jondalar/TRX64-Ultimate-Kawari)** (TRX64UK, with the Kawari VIC-II): you are
+>   invited to work on it with us.
+> - **Your own fork of TRX64U**, with or without Kawari, for example a version that aims for compatibility with Gideon's original bitstream
+>   and application. We can add its maintainer to the trusted repositories later, and the core to the MultiCore registry.
+>
+> **How to read the tables.** They are the state of 2026-10-04. Some gaps have been closed since, because TRX64U needed them; they stay.
+> Everything still open, "not in M1", "later" and "on request" included, falls under this disclaimer. (Alex, 2026-12-23)
+
 Date 2026-10-04. Scope: every hardware address, pin and capability bit that the app
 (`software/ultimate-app`, branch trx64/main, `U64 == 2`) drives, against what
 `designs/c64_basic` and `cores/*` do with it. Method: the register headers
