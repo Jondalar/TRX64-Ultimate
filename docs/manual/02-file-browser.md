@@ -39,7 +39,7 @@ Entries added by installed apps follow at the end ([8. Apps](08-apps.md)).
 
 ## Per file type
 
-**Disk images (.d64, .g64)**
+**Disk images (.d64, .g64, .d71, .g71, .d81)**
 
 ![Context menu of a D64](img/context-d64.png)
 
@@ -55,8 +55,10 @@ The Commodore look shows Run Disk first. Disk images open like folders (cursor r
 their files; a program inside offers **Mount & Run** (mount, then load over DMA and run) and
 **Real Run** (mount, then a real `LOAD` over the serial bus and run).
 
-`.d71`, `.d81` and `.dnp` cannot be mounted: the drive is a 1541 only. `.g71` mounts as a 1541
-disk.
+Drive A is a 1541, a 1571 or a 1581 (Drive model, [4.](04-settings.md)): under Auto a `.d71` or
+`.g71` makes it a 1571, a `.d81` a 1581. Each needs its drive ROM. `.g64` and `.g71` offer no
+read-only mount and do not open like a folder; a `.d81` has no unlinked mount. A `.dnp` is for the
+GEOS RAM drives only (Load into MP3 Drv).
 
 **Programs (.prg, .p00)**
 
@@ -89,7 +91,7 @@ program can bring its own settings.
 | .mod | Play MOD (through Ultimate Audio); Preload on Startup |
 | .reu | Load into REU (refused while a cartridge image occupies the REU memory); Preload on Startup |
 | .t64 | Opens like a folder |
-| .bin, .rom, .64c | Set as Char ROM (4 KB); Set as Kernal ROM, Set as Basic ROM, Load Kernal (8 KB); Load Drive ROM, Set as 1541 ROM (16/32 KB) |
+| .bin, .rom, .64c | Set as Char ROM (4 KB); Set as Kernal ROM, Set as Basic ROM, Load Kernal (8 KB); Load Drive ROM, Set as 1541 ROM (16/32 KB); Set as 1571 ROM, Set as 1581 ROM (32 KB, .rom) |
 | .cfg | Load Settings |
 | .vpl | Apply Palette, Set as Default |
 | .c64re, .c64rering | Load State: puts the machine back at that moment, with its medium ([7.](07-timewarp.md)) |

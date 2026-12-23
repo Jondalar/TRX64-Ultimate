@@ -34,7 +34,7 @@ are his.
   keyboard and LED drivers, UDP video and audio streams, JTAG debug access.
 
 **Left out** (deliberately): analog video out, UltiSID, Copper, the LED strip and lighting
-effects, drive B, 1571 and 1581, the tape port. Gideon's unmodified application does not run on
+effects, drive B, the tape port. Gideon's unmodified application does not run on
 this bitstream; it runs with its own.
 
 ## Paths through the chip

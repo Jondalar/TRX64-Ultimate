@@ -12,7 +12,7 @@ State of `main`. "Untested" means built, but not yet confirmed on the board.
 | Real SID chips in the sockets | Built, untested |
 | REU | Up to 16 MB, as in Gideon's core |
 | UCI | Ultimate Command Interface at $DF1C-$DF1F |
-| 1541 | Drive A on the IEC bus, D64 from SD card or USB stick |
+| Drive | Drive A on the IEC bus as a 1541, 1571 or 1581; D64, G64, D71, G71 and D81 from SD card or USB stick |
 
 ## Cartridges
 
@@ -27,7 +27,7 @@ State of `main`. "Untested" means built, but not yet confirmed on the board.
 
 | Function | State |
 |---|---|
-| Monitor (`trxmon`) | VICE monitor command set plus extensions: breakpoints, observers with conditions, raster breakpoints, single step, cycle step, step over, reverse step, side-effect-free memory reads, assembler, disassembler, the 1541 CPU as a second target |
+| Monitor (`trxmon`) | VICE monitor command set plus extensions: breakpoints, observers with conditions, raster breakpoints, single step, cycle step, step over, reverse step, side-effect-free memory reads, assembler, disassembler, the drive CPU as a second target |
 | C64RE interface | JSON-RPC 2.0 over WebSocket, TCP port 4312, TRX64 method names |
 | Freeze | Stops the whole machine; the Freeze menu shows the monitor with 80 columns |
 | Timewarp | Delta ring in DDR2: rewind and scrub on the Timewarp bar, run forward from any frame; instruction trace of the last second (history per cycle, last writers of an address, causal chain to a wild PC) |
@@ -49,7 +49,7 @@ State of `main`. "Untested" means built, but not yet confirmed on the board.
 - Machines with the XC7A100T (the new C64C Ultimate, the C77), for now; we are working on it
 - Analog video out; HDMI resolutions other than 1080p
 - UltiSID, Copper, LED strip and lighting effects
-- Drive B, 1571, 1581
+- Drive B
 - Tape port (Datasette, tapecart), user port
 - Paddles, mouse, keyboard-to-joystick mapping, joystick port swap
 - `.c64re` snapshot save and load; Timewarp ring save and load; trace export
@@ -58,5 +58,5 @@ State of `main`. "Untested" means built, but not yet confirmed on the board.
 
 ## Planned
 
-Snapshots (`.c64re`) saved and loaded by the firmware, tape port, drives beyond one 1541,
+Snapshots (`.c64re`) saved and loaded by the firmware, tape port, a second drive,
 Timewarp UI extras, a leaner ring engine, Erase Cartridge in `trex_crt`.

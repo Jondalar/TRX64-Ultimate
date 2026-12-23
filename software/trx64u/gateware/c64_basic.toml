@@ -1175,15 +1175,18 @@ size = 0x100
     name = "on"
     value = 1
 
-# 0x10020000-0x10023FFF: drive A (ultimate_sys.vhd:879-880, drive_unit.vhd, Gideon's c1541_drive). The drive library's map cbm1541 without what
-# this drive does not decode: the WD177x registers from +0x1800 (no write reaches them), `side` (it reads a constant 0) and `drivetype`
-# (drive_registers.vhd:89-92, :121-124 only with g_multi_mode).
+# 0x10020000-0x10023FFF: drive A (ultimate_sys.vhd region r_drive, drive_unit.vhd, Gideon's mm_drive in MultiCore's form, designs/c64_basic/mm_drive: a
+# 1541, a 1571 or a 1581, T56). mm_drive.vhd's io_bus_splitter (address bits 12:11) puts drive_registers.vhd at +0x000, the dirty flags at +0x800, the
+# parameter RAM at +0x1000 and the WD177x at +0x1800 (the block drive_wd below). The drive library's map cbm1541 without man_write (+0x7) and sound
+# (+0xE), which the library does not write. drivetype (mm_drive/drive_registers.vhd, g_multi_mode): 0 the 1541, 1 the 1571, 2 the 1581; the library's
+# attach writes a 2 and a 1 and takes what reads back as what the drive can be. side: the side select of the 1571 (VIA 1 port A bit 2) and the 1581 (the
+# CIA's port A bit 0), 0 on the 1541.
 [[block]]
 name = "drive_a"
 module = "drive_unit"
 owner = "base"
 address = 0x10020000
-size = 0x4000
+size = 0x1800
   [[block.property]]
   name = "power"
   offset = 0x0
@@ -1227,6 +1230,11 @@ size = 0x4000
   width = 8
   dir = "w"
   [[block.property]]
+  name = "side"
+  offset = 0x6
+  width = 8
+  dir = "r"
+  [[block.property]]
   name = "track"
   offset = 0x8
   width = 8
@@ -1253,6 +1261,11 @@ size = 0x4000
   offset = 0xC
   width = 8
   dir = "w"
+  [[block.property]]
+  name = "drivetype"
+  offset = 0xD
+  width = 8
+  dir = "rw"
   [[block.property]]
   name = "dirty"
   offset = 0x800
@@ -1289,6 +1302,17 @@ size = 0x4000
     name = "bit_time"
     shift = 16
     bits = 16
+
+# 0x10021800-0x1002180F: the 1581's WD177x (mm_drive/wd177x.vhd behind mm_drive_cpu.vhd's io_req, port 3 of the splitter), the SDK's map wd177x. The drive
+# library's WD part (d1541_wd.cc) links only where this block is (DRV_HAS_drive_wd): it serves the 1581's commands by polling irq_ack bit 7; the
+# interrupt line is open (drive_unit.vhd).
+[[block]]
+name = "drive_wd"
+module = "drive_unit"
+owner = "base"
+address = 0x10021800
+size = 0x10
+map = "wd177x"
 
 # 0x10044000: the UCI (ultimate_sys.vhd:885-886 region r_uci, 8 KB; uci_unit.vhd:124 instantiates Gideon's command_interface, whose splitter
 # :47-59 puts the registers below +0x800 and the 2 KB of buffers from +0x800). The core's (Alex, U18 §5 2026-11-24). Its driver is the UCI library

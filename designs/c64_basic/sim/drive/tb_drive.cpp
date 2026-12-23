@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Drive A (drive_unit: Gideon's c1541_drive + drive_mem) and the C64 core on
+// Drive A (drive_unit: Gideon's mm_drive as a 1541 + drive_mem) and the C64 core on
 // one serial bus under Verilator (T05).
 //
 //   tb_drive boot <state> <rom> <gcr|->  power both up as the app does (with

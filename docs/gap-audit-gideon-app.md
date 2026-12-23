@@ -41,7 +41,7 @@ from the code on 2026-12-23.
 | G19 | Some board pins | No S/PDIF, no `WIFI_BOOT` / `WIFI_DIS`, SRQ of the serial bus not read, no `RMII_IRQn`, `RMII_RX_ER`, `BOARD_REVn` |
 | G21 | IEC processor | No SoftIEC drive, no printer emulation, no UltiCopy, no SoftIEC target of the UCI |
 | T47 | Joystick extras | No WASD as a joystick, no port swap |
-| T56 | Drive B | One drive only. Drive A as a 1571 or 1581 is **not** a left-out feature: it is planned (TODO T56) |
+| T56 | Drive B | One drive only. Drive A is a 1541, a 1571 or a 1581 (T56) |
 | T58 | Tape port | No Datasette, no tapecart |
 
 A G number that is not in the table (G01, G02, G04, G05, G06, G09, G11, G14, G17) is built, or was a summary (G20). The full audit of

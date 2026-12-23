@@ -131,10 +131,15 @@ read_verilog bling_io.v case_leds.v reu_ddr_map.v ui_buttons.v
 # U29: pot_pins (PADDLE_DIS / PADDLE_ADJ) lives in the file whose pot_port the core reads ($trxsid/rtl, core_read)
 read_verilog $trxsid/rtl/pot_port.v
 # Gideon's RISC-V and the blocks around it (vendor/gideon), our boot ROM package
-# for his bootrom_8k, his 1541 drive (drive_unit.vhd, drive_mem.vhd), his
+# for his bootrom_8k, his multi-mode drive (mm_drive/: MultiCore's cbm_drive, a
+# 1541, 1571 or 1581, T56; drive_unit.vhd, drive_mem.vhd), his
 # command interface (the UCI, uci_unit.vhd), and ultimate_sys.vhd that puts
 # them together.
 set g ../../vendor/gideon/fpga
+# mm_drive/cia_registers.vhd uses his tl_string_util_pkg (hstr in its reports). A line of its own: the benches that take the
+# list below (dma_bus, input, eth, ultsys) analyse VHDL-2008 and bring their subset (sim/usb/tl_string_util_pkg.vhd); his file
+# is VHDL-93 ("default" is a name there).
+read_vhdl -library work $g/../target/simulation/packages/vhdl_source/tl_string_util_pkg.vhd
 read_vhdl -library work [list \
   $g/ip/busses/vhdl_source/io_bus_pkg.vhd $g/ip/busses/vhdl_source/mem_bus_pkg.vhd \
   $g/ip/busses/vhdl_source/io_bus_splitter.vhd $g/ip/busses/vhdl_source/mem_bus_arbiter_pri_32.vhd \
@@ -190,11 +195,12 @@ read_vhdl -library work [list \
   $g/6502n/vhdl_source/proc_core.vhd $g/6502n/vhdl_source/cpu6502.vhd \
   $g/ip/memory/vhdl_source/pseudo_dpram_8x32.vhd pseudo_dpram_8x32_x7.vhd \
   $g/io/sigma_delta_dac/vhdl_source/noise_generator.vhd \
-  $g/1541/vhdl_source/c1541_pkg.vhd $g/1541/vhdl_source/via6522.vhd $g/1541/vhdl_source/cpu_part_1541.vhd \
+  $g/1541/vhdl_source/c1541_pkg.vhd $g/1541/vhdl_source/via6522.vhd \
   $g/1541/vhdl_source/c1541_timing.vhd $g/1541/vhdl_source/floppy_param_mem.vhd \
   $g/1541/vhdl_source/floppy_mem.vhd $g/1541/vhdl_source/floppy_stream.vhd $g/1541/vhdl_source/floppy.vhd \
-  $g/1541/vhdl_source/floppy_sound.vhd $g/1541/vhdl_source/drive_registers.vhd \
-  $g/1541/vhdl_source/c1541_drive.vhd drive_mem.vhd drive_unit.vhd \
+  $g/1541/vhdl_source/floppy_sound.vhd mm_drive/cia_pkg.vhd mm_drive/cia_timer.vhd mm_drive/cia_registers.vhd \
+  mm_drive/stepper.vhd mm_drive/wd177x.vhd mm_drive/drive_registers.vhd mm_drive/mm_drive_cpu.vhd mm_drive/mm_drive.vhd \
+  drive_mem.vhd drive_unit.vhd \
   $g/1541/vhdl_source/bin2gcr.vhd $g/1541/vhdl_source/gcr2bin.vhd $g/1541/vhdl_source/gcr_codec.vhd \
   $g/ip/busses/vhdl_source/mem_bus_arbiter_pri.vhd $g/ip/busses/vhdl_source/mem_to_mem32.vhd \
   $g/ip/busses/vhdl_source/slot_bus_pkg.vhd $g/ip/synchroniser/vhdl_source/synchronizer_gzw.vhd \

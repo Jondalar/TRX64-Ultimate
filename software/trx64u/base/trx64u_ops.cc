@@ -313,9 +313,9 @@ static bool rom_dir(char *dir, int len)
     return c && c->core_folder("roms", dir, len);
 }
 
-// The path of a ROM row's value `name` (not empty): a path as it is; a bare name (a .cfg from before U45 step 2: a name of the row's old list, or the
-// old default "1541.rom") is a file of the roms folder. false: a bare name and no roms folder, which is no file; why says so (the row's role then runs its
-// built-in ROM, or none for a JiffyDOS row).
+// The path of a ROM row's value `name` (not empty): a path as it is; a bare name (a .cfg from before U45 step 2: a name of the row's old list, or the old
+// default "1541.rom" / "1581.rom") is a file of the roms folder. false: a bare name and no roms folder, which is no file; why says so (the row's role then
+// runs its built-in ROM, or none for a JiffyDOS row).
 static bool rom_path(const char *key, const char *name, char *path, int len, char *why, int whylen)
 {
     if (name[0] == '/') {
@@ -375,20 +375,21 @@ static int cold_reset(char *msg, int msglen)
     return op_call("machine.cold_reset", 0, 0, msg, msglen) != OPE_OK;
 }
 
-// ---- U42: JiffyDOS (Kawari's K11, 1:1 but for the 1581: drive A of this core is a 1541) -------------------------------------------------------------
-// The ROM set "JiffyDOS" (row "ROM Set", MultiCore T185's form): the KERNAL is the file of "JiffyDOS Kernal" and drive A's ROM the file of
-// "JiffyDOS 1541 ROM", each when it is selected and passes rom_ok; a role without one runs what the Standard set's rows say. The files are the person's
-// own, selected in these rows or with F3: nothing is searched and nothing shipped. Standard is the default (T185 D4).
+// ---- U42: JiffyDOS (Kawari's K11; all three types of drive A since T56) ------------------------------------------------------------------------------
+// The ROM set "JiffyDOS" (row "ROM Set", MultiCore T185's form): the KERNAL is the file of "JiffyDOS Kernal" and drive A's ROM of each type the file of
+// "JiffyDOS 1541 ROM" / "JiffyDOS 1571 ROM" / "JiffyDOS 1581 ROM", each when it is selected and passes rom_ok; a role without one runs what the Standard
+// set's rows say. The files are the person's own, selected in these rows or with F3: nothing is searched and nothing shipped. Standard is the default (T185 D4).
 // The rows take effect at the next reset (Alex 2026-12-16, T185 D3's form: `when = "reset"` in menu.toml, the base's ring on "ROM set"): the base runs
 // "ROM Set"'s apply (c64.fx_romset) at the start and at each reset with the machine held (boot.cc boot_cold_reset, boot_apply_settings), which takes the
-// set and the two file rows into jiffy_set / jiffy_file (U45 D3: the file rows' own operation, rom_row, checks a file and keeps its path, nothing more).
+// set and the four file rows into jiffy_set / jiffy_file (U45 D3: the file rows' own operation, rom_row, checks a file and keeps its path, nothing more).
 // Everything here reads those, never the stored rows, so a live apply of another row ("Kernal ROM", the drive rows) in between does not take a new choice
 // in before the reset.
 #define ROM_ROW_TEXT_MAX 127                                       // the longest text a ROM row keeps (svc_settings.h set_text refuses a longer one)
-static const char *const jiffy_keys[2] = { "JiffyDOS Kernal", "JiffyDOS 1541 ROM" };
+#define JIFFY_ROLES 4                                               // the KERNAL and drive A's three types, in drive_roms' order after it
+static const char *const jiffy_keys[JIFFY_ROLES] = { "JiffyDOS Kernal", "JiffyDOS 1541 ROM", "JiffyDOS 1581 ROM", "JiffyDOS 1571 ROM" };
 static int jiffy_set;                                              // the ROM set in force: 0 Standard, 1 JiffyDOS
-static char jiffy_file[2][ROM_ROW_TEXT_MAX + 1];                   // the files in force: KERNAL, 1541 ("" none)
-static char jiffy_note[2][48];                                     // KERNAL, 1541: what the role runs while the set is JiffyDOS (state c64.jiffy)
+static char jiffy_file[JIFFY_ROLES][ROM_ROW_TEXT_MAX + 1];         // the files in force: KERNAL, 1541, 1581, 1571 ("" none)
+static char jiffy_note[JIFFY_ROLES][48];                           // the same roles: what each runs while the set is JiffyDOS (state c64.jiffy)
 static bool jiffy_on(void)
 {
     return jiffy_set == 1;
@@ -426,8 +427,8 @@ static int rom_read_checked(const char *path, uint8_t *buf, uint32_t cap, uint32
     return n;
 }
 
-// A JiffyDOS role's file in force (0 KERNAL, 1 1541) read and checked: its size; 0 when there is none; -1 when it is refused (why says why), a bare
-// name without the roms folder too (U45 D1)
+// A JiffyDOS role's file in force (0 KERNAL, 1 1541, 2 1581, 3 1571) read and checked: its size; 0 when there is none; -1 when it is refused (why says why), a
+// bare name without the roms folder too (U45 D1)
 static int jiffy_read(int role, uint8_t *buf, uint32_t cap, uint32_t size, uint32_t size2, char *why, int whylen)
 {
     const char *name = jiffy_file[role];
@@ -441,7 +442,7 @@ static int jiffy_read(int role, uint8_t *buf, uint32_t cap, uint32_t size, uint3
     return rom_read_checked(path, buf, cap, size, size2, true, why, whylen);
 }
 
-// The bytes into the machine through a put operation (c64.put_kernal, drive.put_rom). 0, or the reason in msg.
+// The bytes into the machine through a put operation (c64.put_kernal, drive.put_rom, drive.put_rom1581, drive.put_rom1571). 0, or the reason in msg.
 static int put_rom_data(const char *put_op, uint8_t *buf, uint32_t n, char *msg, int msglen)
 {
     OpIn in[1] = { in_blob("data", buf, n) };
@@ -545,14 +546,77 @@ int fx_power(CoreCtx *, const OpArgs &, OpOut &o)
 }
 
 // ---- drive A: the settings of Gideon's c1541 store that the library has a place for, and the actions the menu adds -------------------------------------
-#define DRIVE_ROM_BYTES 0x8000u                                      // d1541_drive.h: the largest drive ROM (a 1541 ROM is 16 or 32 KB)
+#define DRIVE_ROM_BYTES 0x8000u                                      // d1541_drive.h: the largest drive ROM (a 1541 ROM is 16 or 32 KB, a 1571 or 1581 ROM 32 KB)
 
-// U42: drive A's JiffyDOS 1541 ROM while the set is JiffyDOS: 1 when the row's file runs (put when it changed or after "Reload ROMs"), else 0: "ROM for
-// 1541 mode" decides, and when a JiffyDOS file ran until now `last` is spoilt so that row's file (or the built-in one) goes back in.
-static int drive_jiffy(char *last, int lastlen, char *msg, int msglen)
+// The ROM types of drive A (c1541.cc:51-53, CFG_C1541_ROMFILE0, 2 and 1): the row, its built-in name and the library's put operation of that type.
+// The put operation, not drive.set_rom: that one puts the file for the type the drive has now, which follows "Drive model" and the disk (T56, T332 D3).
+// U42: jiffy_key is the type's JiffyDOS row (JiffyDOS role 1 + the index), size and size2 the sizes it takes.
+struct DriveRom { const char *key, *builtin, *put_op, *jiffy_key; uint32_t size, size2; };
+#define DRIVE_TYPES 3
+static const DriveRom drive_roms[DRIVE_TYPES] = { { "ROM for 1541 mode", "1541.rom", "drive.put_rom", "JiffyDOS 1541 ROM", 16384, 32768 },
+                                                  { "ROM for 1581 mode", "1581.rom", "drive.put_rom1581", "JiffyDOS 1581 ROM", 32768, 32768 },
+                                                  { "ROM for 1571 mode", "1571.rom", "drive.put_rom1571", "JiffyDOS 1571 ROM", 32768, 32768 } };
+
+// The file at `path` (16 or 32 KB) into drive A as the ROM of `rom`'s type. 0, or the reason in msg.
+static int put_drive_rom_file(const DriveRom &rom, const char *path, char *msg, int msglen)
 {
-    char *note = jiffy_note[1];
-    const char *name = jiffy_on() ? jiffy_file[1] : "";
+    uint8_t *buf = (uint8_t *)g_api->mem->malloc(DRIVE_ROM_BYTES);   // 32 KB while the ROM goes in (the put operation copies it)
+    if (!buf) {
+        snprintf(msg, msglen, "%s: no memory to read %s", rom.key, path);
+        return 1;
+    }
+    int n = g_api->fs->load(path, buf, DRIVE_ROM_BYTES);
+    if (n != 16384 && n != 32768) {
+        g_api->mem->free(buf);
+        snprintf(msg, msglen, "%s: %s is no drive ROM (16 or 32 KB)", rom.key, path);
+        return 1;
+    }
+    OpIn in[1] = { in_blob("data", buf, (uint32_t)n) };
+    OpResult r;
+    int rc = g_api->ops->call(rom.put_op, in, 1, &r);
+    g_api->mem->free(buf);
+    if (rc) {
+        snprintf(msg, msglen, "%s", r.msg);
+        return 1;
+    }
+    return 0;
+}
+
+// One ROM row: a change is applied at once, the other settings leave the ROM alone; the standard ROM goes back in (not at the start: the boot has put it)
+// for an empty row, the built-in name (the row's default until U45 step 2, which a .cfg from before may hold: the name the start finds the type's ROM by
+// first, desc.toml [[rom]] "1541 drive" / "1581 drive" / "1571 drive"), or a bare name while
+// the core has no roms folder (U45 D1: no file; the message says why when the row changed); another value its file (also after "Reload ROMs": op_after_roms).
+static int drive_rom_row(const DriveRom &rom, char *last, int lastlen, char *msg, int msglen)
+{
+    const char *name = setting_text(rom.key);
+    bool changed = strncmp(last, name, lastlen - 1) != 0;
+    snprintf(last, lastlen, "%s", name);
+    static char path[FS_PATH_MAX];
+    char none[160] = "";
+    bool standard = !name[0] || !strcasecmp(name, rom.builtin) || !rom_path(rom.key, name, path, sizeof(path), none, sizeof(none));
+    if (changed && (ctx_state() & CTX_STARTED) && standard) {                                         // back to the standard ROM
+        if (put_builtin_rom(rom.put_op, msg, msglen)) {
+            return 1;
+        }
+    } else if (!standard && (changed || roms_after_reload)) {                                          // another file than the standard one
+        if (put_drive_rom_file(rom, path, msg, msglen)) {
+            return 1;
+        }
+    }
+    if (none[0] && changed) {
+        int l = (int)strlen(msg);
+        snprintf(msg + l, msglen - l, "%s%s, the built-in ROM runs", l ? "; " : "", none);
+    }
+    return 0;
+}
+
+// U42: drive A's JiffyDOS ROM of the type `i` while the set is JiffyDOS: 1 when the row's file runs (put when it changed or after "Reload ROMs"), else 0:
+// the type's Standard row decides, and when a JiffyDOS file ran until now `last` is spoilt so that row's file (or the built-in one) goes back in.
+static int drive_jiffy(int i, char *last, int lastlen, char *msg, int msglen)
+{
+    const DriveRom &rom = drive_roms[i];
+    char *note = jiffy_note[1 + i];
+    const char *name = jiffy_on() ? jiffy_file[1 + i] : "";
     char tag[ROM_ROW_TEXT_MAX + 3];
     snprintf(tag, sizeof(tag), "J:%s", name);                       // what `last` holds while a JiffyDOS file runs (no row's value starts so)
     if (name[0] && !roms_after_reload && !strncmp(last, tag, lastlen - 1)) {
@@ -562,8 +626,8 @@ static int drive_jiffy(char *last, int lastlen, char *msg, int msglen)
     char why[160] = "";
     if (name[0]) {
         uint8_t *buf = (uint8_t *)g_api->mem->malloc(DRIVE_ROM_BYTES);
-        n = buf ? jiffy_read(1, buf, DRIVE_ROM_BYTES, 16384, 32768, why, sizeof(why)) : -1;
-        if (n > 0 && put_rom_data("drive.put_rom", buf, (uint32_t)n, why, sizeof(why))) {
+        n = buf ? jiffy_read(1 + i, buf, DRIVE_ROM_BYTES, rom.size, rom.size2, why, sizeof(why)) : -1;
+        if (n > 0 && put_rom_data(rom.put_op, buf, (uint32_t)n, why, sizeof(why))) {
             n = -1;
         }
         if (buf) {
@@ -577,11 +641,11 @@ static int drive_jiffy(char *last, int lastlen, char *msg, int msglen)
     }
     snprintf(note, sizeof(jiffy_note[0]), "%s", !jiffy_on() ? "" : name[0] ? "stock (refused)" : "stock");
     if (name[0]) {
-        lib_logf("[u42] %s refused: %s", jiffy_keys[1], why[0] ? why : "no memory");
-        snprintf(msg, msglen, "%s refused, the standard ROM runs: %s", jiffy_keys[1], why[0] ? why : "no memory");
+        lib_logf("[u42] %s refused: %s", rom.jiffy_key, why[0] ? why : "no memory");
+        snprintf(msg, msglen, "%s refused, the standard ROM runs: %s", rom.jiffy_key, why[0] ? why : "no memory");
     }
     if (!strncmp(last, "J:", 2)) {
-        snprintf(last, lastlen, "%s", "J:");                        // no row's value: the ROM row below sees a change and puts its ROM back
+        snprintf(last, lastlen, "%s", "J:");                        // no row's value: drive_rom_row sees a change and puts the type's ROM back
     }
     return 0;
 }
@@ -599,34 +663,12 @@ int fx_drive_misc(CoreCtx *, const OpArgs &, OpOut &o)
     if (!d || !d->set_options(&opt)) {
         return OPE_OK;                                              // no drive in this machine: nothing to set
     }
-    static char last_rom[ROM_ROW_TEXT_MAX + 3];                     // the choice the drive has now ("J:<file>": U42's JiffyDOS file); a change is applied at once, the other settings leave the ROM alone
-    if (drive_jiffy(last_rom, sizeof(last_rom), o.msg, o.msglen)) {
-        return OPE_OK;
-    }
-    const char *rom = setting_text("ROM for 1541 mode");
-    bool changed = strncmp(last_rom, rom, sizeof(last_rom) - 1) != 0;
-    snprintf(last_rom, sizeof(last_rom), "%s", rom);
-    // the standard ROM: an empty row, "1541.rom" (the row's default until U45 step 2, which a .cfg from before may hold: the name the start finds the drive's
-    // ROM by first, desc.toml [[rom]] "1541 drive"), or a bare name while the core has no roms folder (U45 D1: no file; the message says why when the row
-    // changed)
-    static char path[FS_PATH_MAX];
-    char none[160] = "";
-    bool standard = !rom[0] || !strcasecmp(rom, "1541.rom") || !rom_path("ROM for 1541 mode", rom, path, sizeof(path), none, sizeof(none));
-    if (changed && (ctx_state() & CTX_STARTED) && standard) {        // back to the standard ROM
-        if (put_builtin_rom("drive.put_rom", o.msg, o.msglen)) {
+    static char last_rom[DRIVE_TYPES][ROM_ROW_TEXT_MAX + 3];                        // the choice of each row the drive has now ("J:<file>": U42's JiffyDOS file)
+    for (int i = 0; i < DRIVE_TYPES; i++) {
+        if (!drive_jiffy(i, last_rom[i], sizeof(last_rom[i]), o.msg, o.msglen) &&
+            drive_rom_row(drive_roms[i], last_rom[i], sizeof(last_rom[i]), o.msg, o.msglen)) {
             return OPE_FAILED;
         }
-    } else if (!standard && (changed || roms_after_reload)) {        // another file than the standard one
-        OpIn in[2] = { in_str("slot", "iec:drive_a"), in_str("path", path) };
-        OpResult r;
-        if (g_api->ops->call("drive.set_rom", in, 2, &r)) {
-            snprintf(o.msg, o.msglen, "%s", r.msg);
-            return OPE_FAILED;
-        }
-    }
-    if (none[0] && changed) {
-        int l = (int)strlen(o.msg);
-        snprintf(o.msg + l, o.msglen - l, "%s%s, the built-in ROM runs", l ? "; " : "", none);
     }
     return OPE_OK;
 }
@@ -690,22 +732,26 @@ int op_after_roms(CoreCtx *c, const OpArgs &, OpOut &o)
     return rc;
 }
 
-// ---- U45 D2, D3, D4 (#49): the six ROM rows are file rows (menu.toml `file = true`, the SDK's setting kind 3) ------------------------------------------
+// ---- U45 D2, D3, D4 (#49): the ten ROM rows are file rows (menu.toml `file = true`, the SDK's setting kind 3; the 1571's and 1581's four since T56) ----
 // Each row has its own operation with the one text argument "path" that desc_check.cc asks of a file row's operation: the file the selector took ("" for
 // "No file", menuctl.cc pick_take), the value of REST settings.set (settings_ops.cc op_set) or of a staged .cfg's line (settings_stage). F3 "Set as ..."
 // binds the same operation (D4). A start or a reset never calls it (regset.cc regset_apply_setting). The file is checked: its size, a KERNAL and a drive
 // ROM also the reset vector (rom_ok); a wrong one is refused with the reason and the row stays as it was. A file that passes, or "", is kept as the row's
 // text with settings.set_text (base 4.3, T323), which runs no apply and refuses more than ROM_ROW_TEXT_MAX characters. A bare name (a .cfg from before)
-// is checked in the core's own roms folder and kept as it is (D1). Then the role takes it: Kernal, Basic, Char and the 1541 at once (fx_roms,
+// is checked in the core's own roms folder and kept as it is (D1). Then the role takes it: Kernal, Basic, Char and the drive's three at once (fx_roms,
 // fx_drive_misc), the JiffyDOS rows at the next reset (fx_romset, U42 Q2).
-enum { RR_KERNAL, RR_BASIC, RR_CHAR, RR_1541, RR_JIFFY_KERNAL, RR_JIFFY_1541 };
+enum { RR_KERNAL, RR_BASIC, RR_CHAR, RR_1541, RR_1581, RR_1571, RR_JIFFY_KERNAL, RR_JIFFY_1541, RR_JIFFY_1581, RR_JIFFY_1571 };
 static const struct { const char *key; uint32_t size, size2; bool vec; } rom_rows[] = {
     { "Kernal ROM", DRV_c64_roms_kernal_COUNT, DRV_c64_roms_kernal_COUNT, true },
     { "Basic ROM", DRV_c64_roms_basic_COUNT, DRV_c64_roms_basic_COUNT, false },
     { "Char ROM", DRV_c64_roms_char_COUNT, DRV_c64_roms_char_COUNT, false },
     { "ROM for 1541 mode", 16384, 32768, true },
+    { "ROM for 1581 mode", 32768, 32768, true },
+    { "ROM for 1571 mode", 32768, 32768, true },
     { "JiffyDOS Kernal", DRV_c64_roms_kernal_COUNT, DRV_c64_roms_kernal_COUNT, true },
-    { "JiffyDOS 1541 ROM", 16384, 32768, true } };
+    { "JiffyDOS 1541 ROM", 16384, 32768, true },
+    { "JiffyDOS 1581 ROM", 32768, 32768, true },
+    { "JiffyDOS 1571 ROM", 32768, 32768, true } };
 
 static int rom_row(CoreCtx *c, int row, const OpArgs &a, OpOut &o)
 {
@@ -762,7 +808,7 @@ static int rom_row(CoreCtx *c, int row, const OpArgs &a, OpOut &o)
     OpArgs none;
     memset(&none, 0, sizeof(none));
     o.msg[0] = 0;
-    int rc = row == RR_1541 ? fx_drive_misc(c, none, o) : fx_roms(c, none, o);
+    int rc = row >= RR_1541 ? fx_drive_misc(c, none, o) : fx_roms(c, none, o);
     static char said[OP_MSG_MAX];
     snprintf(said, sizeof(said), "%s", o.msg);
     if (val[0]) {
@@ -772,19 +818,23 @@ static int rom_row(CoreCtx *c, int row, const OpArgs &a, OpOut &o)
     }
     return rc;
 }
-int op_set_kernal_rom(CoreCtx *c, const OpArgs &a, OpOut &o)   { return rom_row(c, RR_KERNAL, a, o); }
-int op_set_basic_rom(CoreCtx *c, const OpArgs &a, OpOut &o)    { return rom_row(c, RR_BASIC, a, o); }
-int op_set_char_rom(CoreCtx *c, const OpArgs &a, OpOut &o)     { return rom_row(c, RR_CHAR, a, o); }
-int op_set_1541_rom(CoreCtx *c, const OpArgs &a, OpOut &o)     { return rom_row(c, RR_1541, a, o); }
-int op_set_jiffy_kernal(CoreCtx *c, const OpArgs &a, OpOut &o) { return rom_row(c, RR_JIFFY_KERNAL, a, o); }
-int op_set_jiffy_rom(CoreCtx *c, const OpArgs &a, OpOut &o)    { return rom_row(c, RR_JIFFY_1541, a, o); }
+int op_set_kernal_rom(CoreCtx *c, const OpArgs &a, OpOut &o)    { return rom_row(c, RR_KERNAL, a, o); }
+int op_set_basic_rom(CoreCtx *c, const OpArgs &a, OpOut &o)     { return rom_row(c, RR_BASIC, a, o); }
+int op_set_char_rom(CoreCtx *c, const OpArgs &a, OpOut &o)      { return rom_row(c, RR_CHAR, a, o); }
+int op_set_1541_rom(CoreCtx *c, const OpArgs &a, OpOut &o)      { return rom_row(c, RR_1541, a, o); }
+int op_set_1581_rom(CoreCtx *c, const OpArgs &a, OpOut &o)      { return rom_row(c, RR_1581, a, o); }
+int op_set_1571_rom(CoreCtx *c, const OpArgs &a, OpOut &o)      { return rom_row(c, RR_1571, a, o); }
+int op_set_jiffy_kernal(CoreCtx *c, const OpArgs &a, OpOut &o)  { return rom_row(c, RR_JIFFY_KERNAL, a, o); }
+int op_set_jiffy_rom(CoreCtx *c, const OpArgs &a, OpOut &o)     { return rom_row(c, RR_JIFFY_1541, a, o); }
+int op_set_jiffy_rom1581(CoreCtx *c, const OpArgs &a, OpOut &o) { return rom_row(c, RR_JIFFY_1581, a, o); }
+int op_set_jiffy_rom1571(CoreCtx *c, const OpArgs &a, OpOut &o) { return rom_row(c, RR_JIFFY_1571, a, o); }
 
-// U42: the apply of "ROM Set" (`when = "reset"`: the base runs it at the start and at each reset, the machine held): the stored set and the two
-// JiffyDOS rows' files come into force, then the KERNAL and drive A's ROM of that set go in and the message says what runs.
+// U42: the apply of "ROM Set" (`when = "reset"`: the base runs it at the start and at each reset, the machine held): the stored set and the four
+// JiffyDOS rows' files come into force, then the KERNAL and drive A's ROMs of that set go in and the message says what runs.
 int fx_romset(CoreCtx *c, const OpArgs &, OpOut &o)
 {
     jiffy_set = setting_ix("ROM Set", 0) == 1 ? 1 : 0;
-    for (int i = 0; i < 2; i++) {
+    for (int i = 0; i < JIFFY_ROLES; i++) {
         snprintf(jiffy_file[i], sizeof(jiffy_file[i]), "%s", setting_text(jiffy_keys[i]));
     }
     int rc = roms_and_drive(c, o);
@@ -798,16 +848,17 @@ int fx_romset(CoreCtx *c, const OpArgs &, OpOut &o)
 // a text while Standard is in force and stays so (the row's `hide`: no hint while the set is Standard, T185 D5).
 const char *state_jiffy(CoreCtx *)
 {
-    static char t[160];
+    static char t[192];
     bool next = setting_ix("ROM Set", 0) == 1;
     if (!jiffy_on()) {
         return next ? "JiffyDOS at the next reset" : "";
     }
     bool files = false;
-    for (int i = 0; i < 2; i++) {
+    for (int i = 0; i < JIFFY_ROLES; i++) {
         files |= strcmp(jiffy_file[i], setting_text(jiffy_keys[i])) != 0;
     }
-    snprintf(t, sizeof(t), "Kernal %s, 1541 %s%s", jiffy_note[0][0] ? jiffy_note[0] : "-", jiffy_note[1][0] ? jiffy_note[1] : "-",
+    snprintf(t, sizeof(t), "Kernal %s, 1541 %s, 1571 %s, 1581 %s%s", jiffy_note[0][0] ? jiffy_note[0] : "-", jiffy_note[1][0] ? jiffy_note[1] : "-",
+             jiffy_note[3][0] ? jiffy_note[3] : "-", jiffy_note[2][0] ? jiffy_note[2] : "-",
              !next ? "; Standard at the next reset" : files ? "; new files at the next reset" : "");
     return t;
 }
@@ -1036,7 +1087,9 @@ static bool target_path(const char *name, const char *ext, char *out, int n)
     return c && c->target_path(name, ext, out, n);
 }
 
-static int write_ddr(const char *path, uint32_t off, uint32_t len, bool ram, char *msg, int msglen)
+// `len` bytes from the DDR2 window (or with `ram` the C64's RAM) at `off` into the file at `path`. With `split`, the file's bytes from `split` on come from
+// off + side1_at instead (a 1571 RAM drive's second side, T56).
+static int write_ddr_any(const char *path, uint32_t off, uint32_t len, bool ram, uint32_t split, uint32_t side1_at, char *msg, int msglen)
 {
     if (ram && !c64_window()) {
         snprintf(msg, msglen, "The C64's memory window is not there");
@@ -1065,12 +1118,18 @@ static int write_ddr(const char *path, uint32_t off, uint32_t len, bool ram, cha
     bool ok = true;
     for (uint32_t done = 0; ok && done < len;) {
         uint32_t n = len - done < cap ? len - done : cap;
+        uint32_t src = off + done;
+        if (split && done < split && done + n > split) {
+            n = split - done;                                           // no piece crosses the end of side 0
+        } else if (split && done >= split) {
+            src = off + side1_at + (done - split);
+        }
         if (ram) {
             c64_ram_memonly(true);
-            ram_read(off + done, buf, n);
+            ram_read(src, buf, n);
             c64_ram_memonly(false);
         } else {
-            ddr_read(off + done, buf, n);
+            ddr_read(src, buf, n);
         }
         ok = g_api->fs->write(f, done, buf, n);
         done += n;
@@ -1085,6 +1144,14 @@ static int write_ddr(const char *path, uint32_t off, uint32_t len, bool ram, cha
     }
     snprintf(msg, msglen, "Saved %s (%u KB)", path, (unsigned)((len + 1023) >> 10));
     return 0;
+}
+static int write_ddr(const char *path, uint32_t off, uint32_t len, bool ram, char *msg, int msglen)
+{
+    return write_ddr_any(path, off, len, ram, 0, 0, msg, msglen);
+}
+static int write_ddr_split(const char *path, uint32_t off, uint32_t len, uint32_t split, uint32_t side1_at, char *msg, int msglen)
+{
+    return write_ddr_any(path, off, len, false, split, side1_at, msg, msglen);
 }
 
 int op_save_ram(CoreCtx *, const OpArgs &a, OpOut &o)
@@ -1123,7 +1190,7 @@ static uint8_t reu_byte(uint32_t at)
     return b;
 }
 
-// The type of the four drives (0 none, 1541, 1581, MP3_DNP) from at most three reads of four bytes: the type bytes at $BB0E (which are also the GEOS 64
+// The type of the four drives (0 none, 1541, 1571, 1581, MP3_DNP) from at most three reads of four bytes: the type bytes at $BB0E (which are also the GEOS 64
 // mark), GEOS 64's at $798E, the first banks at $7DC7.
 static void mp3_types_now(int t[4])
 {
@@ -1142,7 +1209,7 @@ static void mp3_types_now(int t[4])
         uint8_t r = geos64 && real[n] > 0x83 ? 0 : real[n];
         int k = 0;
         k = r == 0x81 ? 1541 : k;
-        // 0x82, a 1571 RAM drive, counts as none: .d71 is out of trx64u (Alex 2026-11-18: ".d71 goes out completely")
+        k = r == 0x82 ? 1571 : k;                                   // T56: the 1571 RAM drive (Gideon's c64.cc isMP3RamDrive)
         k = r == 0x83 ? 1581 : k;
         k = r == 0x84 || r == 0xA4 ? MP3_DNP : k;
         t[n] = bank[n] > 0x40 ? 0 : k;
@@ -1183,10 +1250,17 @@ static int mp3_seen(int n)
     return g_mp3.t[n & 3];
 }
 
+// A 1571 RAM drive holds its two sides apart: side 1 starts 700 blocks after side 0 (Gideon's filetype_d64.cc loadMP3_st and c64_subsys.cc: the file's
+// second half at 700 * 256), so its .d71 is two pieces of 174848 bytes.
+#define MP3_D64_BYTES 174848u
+#define MP3_SIDE1_AT  (700u * 256u)
 static uint32_t mp3_size(int n, int type)
 {
     if (type == 1541) {
-        return 174848;
+        return MP3_D64_BYTES;
+    }
+    if (type == 1571) {
+        return 2u * MP3_D64_BYTES;
     }
     if (type == 1581) {
         return 819200;
@@ -1207,6 +1281,7 @@ static const char *mp3_name(int n)
 {
     switch (mp3_seen(n)) {
     case 1541: return "1541";
+    case 1571: return "1571";
     case 1581: return "1581";
     case MP3_DNP: return "DNP";
     default: return 0;
@@ -1230,21 +1305,23 @@ int op_save_mp3(CoreCtx *, const OpArgs &a, OpOut &o)
         snprintf(o.msg, o.msglen, "No GEOS RAM drive %c in the REU", 'A' + n);
         return OPE_FAILED;
     }
-    if (!target_path(a.s(1), type == 1541 ? ".d64" : type == 1581 ? ".d81" : ".dnp", p, sizeof(p))) {
+    if (!target_path(a.s(1), type == 1541 ? ".d64" : type == 1571 ? ".d71" : type == 1581 ? ".d81" : ".dnp", p, sizeof(p))) {
         snprintf(o.msg, o.msglen, "No medium to save to");
         return OPE_FAILED;
     }
     uint32_t len = mp3_size(n, type), at = (uint32_t)reu_byte(0x7DC7 + (uint32_t)n) << 16;
-    return write_ddr(p, at, len, false, o.msg, o.msglen) ? OPE_FAILED : OPE_OK;
+    return write_ddr_split(p, at, len, type == 1571 ? MP3_D64_BYTES : 0, MP3_SIDE1_AT, o.msg, o.msglen) ? OPE_FAILED : OPE_OK;
 }
 
-// "Load into MP3 Drv A..D" on a .d64 / .d81 / .dnp: the drive must be of the file's type (a native one: of the file's size, at most 12 MB)
+// "Load into MP3 Drv A..D" on a .d64 / .d71 / .d81 / .dnp: the drive must be of the file's type (a native one: of the file's size, at most 12 MB); a .d71's
+// second half goes to side 1's place (MP3_SIDE1_AT)
 int op_load_mp3(CoreCtx *, const OpArgs &a, OpOut &o)
 {
     const char *path = a.s(0);
     int n = a.i(1), type = mp3_type(n);
     const char *dot = strrchr(path, '.');
-    int want = !dot ? 0 : !strcasecmp(dot, ".d64") ? 1541 : !strcasecmp(dot, ".d81") ? 1581 : !strcasecmp(dot, ".dnp") ? MP3_DNP : 0;
+    int want = !dot ? 0 : !strcasecmp(dot, ".d64") ? 1541 : !strcasecmp(dot, ".d71") ? 1571 : !strcasecmp(dot, ".d81") ? 1581 :
+               !strcasecmp(dot, ".dnp") ? MP3_DNP : 0;
     if (!type || type != want) {
         snprintf(o.msg, o.msglen, "Invalid operation: RAM drive %c is not of this type", 'A' + n);
         return OPE_FAILED;
@@ -1278,11 +1355,11 @@ int op_load_mp3(CoreCtx *, const OpArgs &a, OpOut &o)
         snprintf(o.msg, o.msglen, "Cannot open %s", path);
         return OPE_FAILED;
     }
-    uint32_t half = len, total = 0;
+    uint32_t half = type == 1571 ? MP3_D64_BYTES : len, total = 0;
     bool ok = true;
     mp3_forget();
-    {
-        uint32_t from = 0, dst = at;
+    for (int side = 0; side < (type == 1571 ? 2 : 1); side++) {
+        uint32_t from = side * half, dst = at + (side ? MP3_SIDE1_AT : 0);
         for (uint32_t done = 0; ok && done < half && from + done < sz;) {
             uint32_t k = half - done < cap ? half - done : cap;
             if ((uint64_t)from + done + k > sz) {

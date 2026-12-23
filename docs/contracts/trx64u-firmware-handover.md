@@ -212,7 +212,7 @@ code; the generic coreapp's use of each is MultiCore T104.2.
 - **Application load:** the boot ROM copies the flash record at `0x220000` (`{dest, length, run}`, little endian)
   and refuses a length above `MAX_APPL_SIZE` = `0x1E0000 - 12` (`software/bootrom/bootrom.c`). Gideon's
   application links to `ORIGIN 0x00030000, LENGTH 0xE60000` (`target/u64ii/riscv/ultimate/linker.x`).
-- **ITU capability word:** `0x25E40202` on the C64U (50T) build (`top.v`: `{2'b00, FPGA_TYPE, 28'h5E40202}`; bits
+- **ITU capability word:** `0x25E40A02` on the C64U (50T) build since T56 (`top.v`: `{2'b00, FPGA_TYPE, 28'h5E40A02}`; bit 11 is the drive as a 1571/1581; before it `0x25E40202`; bits
   29:28 are the FPGA type).
 - **TRX register block** at `TRX_IO_BASE`, ID "TRX2": `CAPS` (+0x004) `0xFF`, `CAPS2` (+0x005) `0xF7`, `CAPS3`
   (+0x006) (`trx_io.v`).

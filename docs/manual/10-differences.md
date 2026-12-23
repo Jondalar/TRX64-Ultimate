@@ -14,7 +14,7 @@ These parts of the stock firmware are not here.
 
 | Function | What you see |
 |---|---|
-| Drive B, 1571, 1581 | No drive B entries; `.d71`/`.d81`/`.dnp` cannot be mounted; BUILT-IN DRIVE B opens nothing |
+| Drive B | One drive only (a 1541, 1571 or 1581); BUILT-IN DRIVE B opens nothing; a `.dnp` cannot be mounted |
 | Tape port (Datasette, tapecart) | No tape entries; `.tap` has no menu |
 | Software IEC drive, printer emulation, UltiCopy | No such pages or entries; PRINTERS opens nothing |
 | Modem (SwiftLink/ACIA) | MODEMS opens nothing |

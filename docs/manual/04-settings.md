@@ -97,7 +97,7 @@ not per source: the larger of the two sets one volume for the whole speaker. The
 | Size | 128 KB ... 16 MB | 2 MB | REU size |
 | Command Interface | Disabled, Enabled | Disabled | The Ultimate Command Interface at $DF1C |
 | Ultimate Audio | Disabled, Enabled | Disabled | The sampler at $DF20-$DFFF |
-| Drive A: ROM for 1541 mode | a file | 1541.rom | The drive ROM. The 1571 and 1581 entries are greyed: the drive is a 1541 only |
+| Drive A: ROM for 1541 mode, ROM for 1571 mode, ROM for 1581 mode | a file (16 or 32 KB for the 1541, 32 KB for the others); empty = the built-in ROM | empty | The drive ROM of each type, at once; each runs while the drive is that type (Drive model) |
 
 ### Cartridge and ROM Settings
 
@@ -215,9 +215,9 @@ the list). Each item exists for engine 1 and engine 2.
 | Item | Values | Default | Effect |
 |---|---|---|---|
 | Drive | Disabled, Enabled | Enabled | Drive power |
-| Drive Type | 1541 | 1541 | 1571 and 1581 are not available |
+| Drive model | Auto, 1541, 1571, 1581 | Auto | Auto: the 1541 until a disk needs another drive (`.d71`, `.g71`: the 1571; `.d81`: the 1581), the 1541 again when it is ejected; a fixed model stays. A model without its ROM is not run, the message names the file |
 | Drive Bus ID | 8 ... 11 | 8 | Device number |
-| ROM for 1541 mode | a file | 1541.rom | Drive ROM |
+| ROM for 1541 mode, ROM for 1571 mode, ROM for 1581 mode | a file (see above); empty = the built-in ROM | empty | Drive ROM of each type |
 | Extra RAM | Disabled, Enabled | Disabled | Extra RAM in the drive |
 | Disk swap delay | 100 ... 1000 ms | 100 ms | Pause when swapping disks |
 | Resets when C64 resets | No, Yes | Yes | |

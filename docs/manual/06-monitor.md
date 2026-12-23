@@ -152,7 +152,7 @@ back; they stay set after `x` and `/quit`.
 | Command | Effect |
 |---|---|
 | `status`, `model` | State and the machine model |
-| `device [c64\|drive8]` | Look at the C64 or the 1541's CPU |
+| `device [c64\|drive8]` | Look at the C64 or drive A's CPU (1541, 1571 or 1581) |
 | `pwd`, `cd`, `ls`, `mkdir`, `rmdir` | Folders on the Ultimate's drives |
 | `load "f" [a]`, `save "f" a b` | PRG files |
 | `bload "f" a`, `bsave "f" a b` | Raw files |

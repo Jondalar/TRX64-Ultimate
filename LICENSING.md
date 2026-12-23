@@ -15,6 +15,7 @@ same license").
 | hdl-util HDMI | `cores/icepi/hdmi` | MIT or Apache-2.0 | |
 | usb_hid_host | `cores/icepi/usb_hid_host` | Apache-2.0 | |
 | Gideon's 1541 Ultimate FPGA sources, with the few files of his tree our benches read | `vendor/gideon` (our own copy, in git; upstream commit and our patches in `vendor/gideon/VENDOR.md`, origin in `PROVENANCE.md`) | GPL-3.0 | our patches (`tools/patches/gideon`) are changes to GPL-3 files, own work |
+| Gideon's drive as a 1541, 1571 or 1581 (`mm_drive`), in MultiCore's form | `designs/c64_basic/mm_drive` (T56; his `fpga/1541/vhdl_source`, `fpga/io/cia` and `wd177x` at aa2ef5dc through `cores/common/cbm_drive` of `trx64-mc/c264`) | GPL-3.0 | our change: the opcode-fetch bit of the debug stream in `mm_drive_cpu.vhd` and the status word in `mm_drive.vhd` |
 | Files of Gideon's firmware (1541ultimate) that trx64u's libraries copy or port | `software/trx64u` (each names its origin in a `PROVENANCE` line, e.g. `uci/rtc.h`, `base/u64cfg.cc`, `monitor/monsrv.cc`) | GPL-3.0 | the firmware itself (`ultimate.app`) is no longer in this tree: the Gitea branch `gideon-app` builds it (U20 D13) |
 
 Whoever passes on a bitstream or the app passes on the corresponding sources of every part with it

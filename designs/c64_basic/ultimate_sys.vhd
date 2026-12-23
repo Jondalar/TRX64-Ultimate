@@ -59,7 +59,7 @@
 --     uci_unit.vhd at 0x10044000-0x10045FFF, in the C64's clock (c64_clock)
 --     with its slot side on the C64 bus (uci_*, c64_core.v); its interrupt is
 --     ITU irq_in(4) as in ultimate_logic_32.
---   - Drive A (drive_unit: Gideon's c1541_drive) at 0x10020000, its memory
+--   - Drive A (drive_unit: Gideon's mm_drive, a 1541, 1571 or 1581) at 0x10020000, its memory
 --     on a DDR2 port of its own (drv_mem_*, mig_arb client 2 in top.v); its
 --     serial bus pins go to iec_bus.v in top.v. Drive B and the IEC processor
 --     (0x10028000) are not there.
@@ -74,7 +74,7 @@ use work.io_bus_pkg.all;
 
 entity ultimate_sys is
 generic (
-    -- spec 5: ULTIMATE64, type 2 (XC7A50T), CARTRIDGE, HARDWARE_IEC, DRIVE_1541_1,
+    -- spec 5: ULTIMATE64, type 2 (XC7A50T), CARTRIDGE, HARDWARE_IEC, DRIVE_1541_1, MM_DRIVE,
     -- ETH_RMII, USB_HOST2, EEPROM (GMod2, trx_io.v), COMMAND_INTF (the UCI)
     g_capabilities  : std_logic_vector(31 downto 0) := X"25C40222" );
 port (

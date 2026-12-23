@@ -218,8 +218,12 @@ static const LibOpDecl ops[] = {
     { "c64.set_basic_rom", rom_file_arg, 1, op_set_basic_rom },
     { "c64.set_char_rom", rom_file_arg, 1, op_set_char_rom },
     { "drive.set_1541_rom", rom_file_arg, 1, op_set_1541_rom },
+    { "drive.set_1571_rom", rom_file_arg, 1, op_set_1571_rom },
+    { "drive.set_1581_rom", rom_file_arg, 1, op_set_1581_rom },
     { "c64.set_jiffy_kernal", rom_file_arg, 1, op_set_jiffy_kernal },
     { "drive.set_jiffy_rom", rom_file_arg, 1, op_set_jiffy_rom },
+    { "drive.set_jiffy_rom1571", rom_file_arg, 1, op_set_jiffy_rom1571 },
+    { "drive.set_jiffy_rom1581", rom_file_arg, 1, op_set_jiffy_rom1581 },
     { "c64.fx_romset", value_arg, 1, fx_romset },                     // U42
     { "drive.unlink", 0, 0, op_unlink },
     { "c64.load_kernal", path_arg, 1, op_load_kernal },

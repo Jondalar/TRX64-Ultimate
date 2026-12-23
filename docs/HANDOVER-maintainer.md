@@ -26,7 +26,7 @@ aufs Board." (Compile locally, test with the emulator until a complete app is th
   `container build --arch amd64 --tag u64-build-env <1541ultimate>/build/` (amd64, it runs under Rosetta; an arm64 build gives a toolchain
   that does not run). Builds only in containers, never on the NAS file system.
 - Test in ue2emu (release 0.6.0, S43: `brew upgrade ue2emu`, or `~/Development/u64-emulator/target/release/ue2emu`):
-  `ue2emu run --board c64u --caps 25E40202 --firmware <elf or .ue2> --roms <dir> --flash <flash.bin> --c64-roms <dir>
+  `ue2emu run --board c64u --caps 25E40A02 --firmware <elf or .ue2> --roms <dir> --flash <flash.bin> --c64-roms <dir>
   --cart-slot <crt>[,rw|,save=OUT] --usb-dir <dir> --net user --web-port ... --control 127.0.0.1:<port>`. trx-io is on by itself.
   S43 models CAPS3 = 0x01 (RS8 filter bypass only), drive A as 1541 only, the slot block (page 7). The MCP `emu_button` fails with
   trx-io; drive the control port with your own client (the old one: `emu.py`, commands `button`, `key NAME MS`, `type`, `screen`,
@@ -36,7 +36,7 @@ aufs Board." (Compile locally, test with the emulator until a complete app is th
 
 ## 3. State of the repository
 
-- `main` carries the T135 installer since 2026-10-30. Release in use: b151154b (app 234a0abb, capability word 0x25E40202, `top.v:601`).
+- `main` carries the T135 installer since 2026-10-30. Release in use: b151154b (app 234a0abb, capability word 0x25E40202, `top.v:601`; since T56 0x25E40A02).
 - The app submodule is pinned at 558a8ed5 on `trx64/main` (2026-10-30, [ADR-0059](adr/0059-t135-installer-and-our-own-application-version.md)):
   the T135/T132 installer from MultiCore's `t135-installer` (32e5fd5f, fast-forwarded onto `trx64/main`) plus
   `APPL_VERSION_NUMBER "0.2.0"` in place of Gideon's `3.15`. Before that it was 234a0abb; commit 00f370c (U3, 2026-10-25) had moved the

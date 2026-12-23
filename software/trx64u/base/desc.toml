@@ -145,3 +145,22 @@ names = ["1541.rom", "1541.bin", "1541-ii.bin", "1541-ii.rom", "1541ii.rom", "15
 sizes = [16384, 32768]
 shared = true
 put_op = "drive.put_rom"
+
+# drive A's 1581 ROM (MultiCore cbm1541_desc.h CBM1581_ROM; their c64scpu and c128 have it too): the drive library's operation, which keeps it for
+# the 1581 (d1541_drive.cc put_rom). Under "Drive model" Auto the drive becomes a 1581 when a .d81 is mounted and a 1541 again when it is gone (T332
+# D3, SDK 0.7.5); without this ROM a .d81 is refused. 32 KB as Gideon's 1581 ROM. Shared as the 1541's: a device ROM, also in <root>/roms.
+[[rom]]
+role = "1581 drive"
+names = ["1581.rom", "1581.bin", "dos1581.rom"]
+sizes = [32768]
+shared = true
+put_op = "drive.put_rom1581"
+
+# T56: drive A's 1571 ROM (SDK 0.7.5 cbm1541_desc.h CBM1571_ROM, MultiCore's c64scpu desc.toml): the drive library's operation, kept for the 1571;
+# under Auto a .d71 or .g71 brings the 1571. 32 KB. Shared as the 1541's.
+[[rom]]
+role = "1571 drive"
+names = ["1571.rom", "1571.bin", "dos1571.rom", "dos1571", "dos1571-318047-02.bin", "dos1571-310654-05.bin", "1571.310654-05.bin", "dos1571-310654-03.bin"]
+sizes = [32768]
+shared = true
+put_op = "drive.put_rom1571"

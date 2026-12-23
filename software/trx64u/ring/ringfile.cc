@@ -1005,7 +1005,7 @@ static const char *open_out(const char *path, RFile *f)
 #define STUB_NEED      (STUB_SIZE + 4)
 
 // Drive A's memory image (64 KB in DDR2) through the export "cbm1541", slot 0: image_read, image_write (a write is complete when the call returns).
-// The RAM is $0000-$07FF, mirrored up to $1800. dread / dwrite take a range inside the RAM; without the export a read gives zeros and a write is dropped.
+// A 1541's RAM is $0000-$07FF, mirrored up to $1800, a 1571's $0000-$07FF (mm_drive_cpu.vhd: 2 KB for both; T56). dread / dwrite take a range inside the RAM; without the export a read gives zeros and a write is dropped.
 static uint32_t dimg(uint16_t a) { return a < 0x1800 ? (a & 0x07FFu) : a; }
 static void dread(uint16_t a, uint8_t *dst, uint32_t n)
 {
@@ -1162,6 +1162,25 @@ static uint16_t find_patch(uint16_t *at_dpc, uint8_t *dpc_len)
     return 0;
 }
 
+// What drive A is now, from the drive library (T56): a mount may have made it another type since the source was built.
+static const char *drive_type_now(void)
+{
+    const Cbm1541Api *d = R_TABLE(Cbm1541Api, RX_CBM1541, drive_info);
+    Cbm1541Info info;
+    memset(&info, 0, sizeof(info));
+    info.size = sizeof(info);
+    if (!d || !d->drive_info(0, &info)) {
+        return "";
+    }
+    return info.type == CBM1541_TYPE_1581 ? "1581" : info.type == CBM1541_TYPE_1571 ? "1571" : "1541";
+}
+
+// The stubs and the 2 KB are the 1541's and the 1571's: both have their 6522s at $1800 and $1C00. A 1581 has 8 KB, a CIA and a WD177x instead (T56).
+static const char *drive_type_refused(void)
+{
+    return strcmp(drive_type_now(), "1581") ? NULL : "Drive A is a 1581: its memory and chips are not kept in the file";
+}
+
 // Drive A is powered as the source says (the firmware asks its drive object; the library has no other way to know).
 static bool drive_powered(void)
 {
@@ -1181,6 +1200,9 @@ const char *trx_drive_read(TrxDriveState *st, bool with_regs)
     }
     if (!drive_powered()) {
         return "Drive A is not powered";
+    }
+    if (const char *no = drive_type_refused()) {
+        return no;
     }
     dread(0, st->ram, TRX_DRIVE_RAM);
     st->cycles = HW_RD(trx_debug_drv_cycles);
@@ -1273,6 +1295,9 @@ const char *trx_drive_write(const TrxDriveState *st)
     }
     if (!drive_powered()) {
         return "Drive A is not powered";
+    }
+    if (const char *no = drive_type_refused()) {
+        return no;
     }
     if (!drv_hold()) {
         return "Drive A did not stop";
@@ -1377,7 +1402,7 @@ const char *trx_drive_write(const TrxDriveState *st)
 #define SEC_SLOTS       9
 #define SEC_ENTRY       8
 #define TRX_EEPROM_BYTES 2048
-#define HDR_JSON_MAX    768
+#define HDR_JSON_MAX    1024
 #define RAW_CHUNK       16384
 #define BLOCK_SEC_BYTES (TRX_BLOCK_WORDS * 4 + 8)
 
@@ -1529,6 +1554,9 @@ static int header_json(char *dst, int cap, const TrxFrame &f, uint32_t rom_len)
                         (unsigned)CART_RD(type), (unsigned)rom_len, (unsigned)g_src.cart_require, (unsigned)g_src.cart_prohibit);
         n += json_str(dst + n, cap - n, g_src.cart_src);
         n += r_snprintf(dst + n, cap - n, "\"},");
+    }
+    if (g_src_on && g_src.drive_type) {                                 // T56: the type the drive section below is of
+        n += r_snprintf(dst + n, cap - n, "\"driveType\":\"%s\",", g_src.drive_type);
     }
     if (g_src_on && g_src.drive_type && g_src.disk_path && g_src.disk_path[0]) {
         n += r_snprintf(dst + n, cap - n, "\"drive\":{\"image\":\"");
@@ -2383,6 +2411,7 @@ struct TrxMachineWant {
     uint16_t cart_prohibit;         // no load step reads them
     char     cart_src[144];         // the .crt it came from, "" when unknown
     char     drive_img[144];        // what was in drive A, "" for nothing
+    char     drive_type[8];         // "1541", "1571", "1581"; "" in a file from before T56, whose drive was a 1541
     uint8_t  drive_mode;            // 0 read/write, 1 read-only, 2 unlinked
     bool     has_settings;
     bool     uci, sampler;
@@ -3726,6 +3755,7 @@ static const char *stage_v2(RFile *file, const uint8_t *head, uint32_t size, con
                     mw.cart_prohibit = uint16_t(tok_int_or(hdr, t, json_key(hdr, t, n, ct, "prohibit"), 0));
                     tok_copy(hdr, t, json_key(hdr, t, n, ct, "source"), mw.cart_src, sizeof(mw.cart_src));
                 }
+                tok_copy(hdr, t, json_key(hdr, t, n, ms, "driveType"), mw.drive_type, sizeof(mw.drive_type));
                 int dr = json_key(hdr, t, n, ms, "drive");
                 if (dr >= 0) {
                     tok_copy(hdr, t, json_key(hdr, t, n, dr, "image"), mw.drive_img, sizeof(mw.drive_img));
@@ -4466,11 +4496,17 @@ const char *trx_c64re_apply(TrxC64reStaged *st)
         // drive A after the machine, and after the mount above: the stub runs on
         // the drive's own CPU and is stepped, so the C64's state does not matter
         // (T66 part 8), but a mount would overwrite what the stub just wrote
-        const char *derr = trx_drive_write(st->drive);
-        if (derr) {
+        // T56: only into a drive of the type the file's drive was (a file from before T56 names none: a 1541)
+        const char *was = st->want.drive_type[0] ? st->want.drive_type : "1541", *now = drive_type_now();
+        if (strcmp(was, now)) {
+            r_log("[C64RE] drive A was not put back: the file's drive is a %s, drive A now a %s\n", was, now[0] ? now : "drive of no type");
+            note(missed, sizeof(missed), "drive A (another type)");
+        } else if (const char *derr = trx_drive_write(st->drive)) {
             r_log("[C64RE] drive A was not put back: %s\n", derr);
             note(missed, sizeof(missed), "drive A");
         }
+    } else if (!e && !strcmp(st->want.drive_type, "1581")) {
+        note(missed, sizeof(missed), "the 1581's own memory");      // T56: the file has its disk only (drive_type_refused)
     }
     if (!e && missed[0]) {
         r_log("[C64RE] the state is in, but not: %s\n", missed);

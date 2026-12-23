@@ -637,7 +637,7 @@ module top #(
                                         icap_data[8*icap_g+6], icap_data[8*icap_g+7]};
     end endgenerate
     ICAPE2 #(.ICAP_WIDTH("X32")) icap_i0 (.CLK(cpu_clk), .CSIB(~icap_we), .RDWRB(1'b0), .I(icap_i), .O());
-    ultimate_sys #(.g_capabilities({2'b00, FPGA_TYPE, 28'h5E40202})) ult (
+    ultimate_sys #(.g_capabilities({2'b00, FPGA_TYPE, 28'h5E40A02})) ult (   // b11 CAPAB_MM_DRIVE: drive A is mm_drive (1541, 1571 or 1581)
         .clock(cpu_clk), .reset(cpu_rst),
         .mem_request(m_request), .mem_tag(m_tag), .mem_read_writen(m_rwn),
         .mem_address(m_address), .mem_byte_en(m_byte_en), .mem_wdata(m_wdata),
