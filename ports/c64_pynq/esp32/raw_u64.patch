@@ -1,0 +1,47 @@
+--- a/software/wifi/raw_u64/main/my_uart.h
++++ b/software/wifi/raw_u64/main/my_uart.h
+@@ -11,7 +11,7 @@
+ #include "esp_err.h"
+ #include "cmd_buffer.h"
+ 
+-#define UART_BAUDRATE_INIT     6666667
++#define UART_BAUDRATE_INIT     5000000
+ #define UART_HW_FLOWCTRL_INIT  UART_HW_FLOWCTRL_CTS_RTS // UART_HW_FLOWCTRL_DISABLE
+ #define UART_DEBUG_TX 0
+ #define UART_DEBUG_RX 0
+--- a/software/wifi/raw_u64/main/rpc_dispatch.c
++++ b/software/wifi/raw_u64/main/rpc_dispatch.c
+@@ -227,6 +227,23 @@
+     my_uart_transmit_packet(UART_CHAN, buf);
+ }
+ 
++// This board has no voltage sensing. The U64-II application asks for the board voltages once the
++// module is identified and warns below 8.5 V input, so the nominal values are reported.
++void cmd_get_voltages(command_buf_t *buf)
++{
++    rpc_get_voltages_resp *resp = (rpc_get_voltages_resp *)buf->data;
++    resp->esp_err = ESP_OK;
++    resp->vbus = 12000;
++    resp->vaux = 3300;
++    resp->v50 = 5000;
++    resp->v33 = 3300;
++    resp->v18 = 1800;
++    resp->v10 = 1000;
++    resp->vusb = 5000;
++    buf->size = sizeof(rpc_get_voltages_resp);
++    my_uart_transmit_packet(UART_CHAN, buf);
++}
++
+ void cmd_not_implemented(command_buf_t *buf)
+ {
+     rpc_espcmd_resp *resp = (rpc_espcmd_resp *)buf->data;
+@@ -319,6 +336,9 @@
+         case CMD_GET_TIME:
+             cmd_get_time(pbuffer);
+             break;
++        case CMD_GET_VOLTAGES:
++            cmd_get_voltages(pbuffer);
++            break;
+         case CMD_CLEAR_APS:
+             cmd_clear_aps(pbuffer);
+             break;

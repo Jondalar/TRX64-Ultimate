@@ -1,0 +1,60 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# The PYNQ-Z2 port (ports/c64_pynq): what can be checked without Vivado, and
+# that the builder has published this tree's bitstream with its timing met.
+# The bitstream is built on the builder's machine and published by
+# ports/c64_pynq/ci/publish.sh as the pre-release pynq-<key> of this
+# repository; nothing here runs on that machine.
+name: PYNQ-Z2
+
+on:
+  push:
+    branches: ['pynq-z2', 'pynq-z2/**']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Top level, syntax, bitstream entry
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683   # v4.2.2
+      - name: Top level from c64_basic's top.v
+        run: |
+          python3 ports/c64_pynq/make_top.py designs/c64_basic/top.v "$RUNNER_TEMP/pynq_top.v"
+          python3 ports/c64_pynq/make_sys.py designs/c64_basic/ultimate_sys.vhd "$RUNNER_TEMP/ultimate_sys.vhd"
+          python3 tools/gen_cart_descriptors.py --verilog "$RUNNER_TEMP/cart_desc_app.vh"
+      - name: Verilog syntax
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq yosys
+          for f in ports/c64_pynq/*.v "$RUNNER_TEMP/pynq_top.v"; do
+            echo "== $f"
+            yosys -q -p "read_verilog -sv -defer -I designs/c64_basic -I $RUNNER_TEMP $f"
+          done
+      - name: Scripts
+        run: bash -n ports/c64_pynq/ci/key.sh && bash -n ports/c64_pynq/ci/publish.sh
+      - name: Bitstream entry of this tree
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          entry="$(ports/c64_pynq/ci/key.sh)"
+          echo "entry: $entry"
+          mkdir "$RUNNER_TEMP/entry"
+          if ! gh release download "$entry" -R "$GITHUB_REPOSITORY" -D "$RUNNER_TEMP/entry"; then
+            echo "::error::no release $entry in $GITHUB_REPOSITORY: the builder has not published this tree's bitstream"
+            exit 1
+          fi
+          cd "$RUNNER_TEMP/entry"
+          sha256sum -c SHA256SUMS
+          [ "pynq-$(cat key)" = "$entry" ]
+          [ -s c64_pynq.bit ]
+          wns="$(cat wns.txt)"
+          awk -v w="$wns" 'BEGIN { exit !(w ~ /^-?[0-9.]+$/ && w >= 0) }' || { echo "::error::timing not met (WNS $wns ns)"; exit 1; }
+          {
+            echo "| entry | built from | worst setup slack |"
+            echo "|---|---|---|"
+            echo "| $entry | $(cut -c1-8 from) | $wns ns |"
+            [ ! -f board.txt ] || { echo; echo '```'; cat board.txt; echo '```'; }
+          } >> "$GITHUB_STEP_SUMMARY"
