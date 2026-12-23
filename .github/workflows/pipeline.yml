@@ -99,11 +99,13 @@ jobs:
   # U27 D2 (docs/specs/U27-vivado-hetzner-switch.md): the keeper of the repository's Vivado server on Hetzner. It holds the server this run took
   # (and any whose holder run is over) until minute 55 of its paid hour, then deletes it when it is idle; a busy one stays until the next minute
   # 55. Beside the matrix, not in it, so Result and the pre-release never wait for it; it ends early when a newer run of the same ref waits in the
-  # concurrency queue and this run's Result is done (the newer run's keeper adopts the server). Every run but a fork's (no secrets there) has
-  # one, so a server is never without a keeper while runs come; the hourly sweep (vivado-sweep.yml) and the server's power-off cap are the net.
+  # concurrency queue and this run's Result is done (the newer run's keeper adopts the server). Every run but a fork's pull request has
+  # one where the App's id is set (vars.EPH_APP_ID: hz_start makes no server without it), so a server is never without a keeper while runs come.
+  # A push in a fork has neither the variable nor a server (issue #64); a fork that sets up its own Hetzner server gets its keeper with it. The
+  # hourly sweep (vivado-sweep.yml, the same condition) and the server's power-off cap are the net.
   vivado_server:
     name: "Vivado server (Hetzner): kept to minute 55 of its paid hour, then deleted"
-    if: ${{ always() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
+    if: ${{ always() && vars.EPH_APP_ID != '' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
     runs-on: ubuntu-latest
     timeout-minutes: 350
     permissions:

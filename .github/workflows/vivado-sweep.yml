@@ -20,6 +20,7 @@ concurrency:
 jobs:
   sweep:
     name: Sweep this repository's idle Vivado servers
+    if: ${{ vars.EPH_APP_ID != '' }}   # without the App's id no server is made (a fork: issue #64)
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
