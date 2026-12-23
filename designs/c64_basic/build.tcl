@@ -242,6 +242,24 @@ if {[llength $rdy_nets] == 1} {
 } else {
   puts "=== T29: WARNING cpu_rdy net not found ([llength $rdy_nets]), no multicycle path"
 }
+# T56 (docs/specs/T56-drive-1571-1581.md 5.1): the drive's CPU steps on cpu_clk_en, at most every second tick_4MHz
+# (c1541_timing), 50 cpu_clk periods apart. Its registers change only there, and the registers of the CPU, the VIAs, the
+# CIA and the WD177x take what follows from them only at the next step (or, a chip's data_out, take it again on every
+# clock until then): two clocks. NOT the memory state machine of mm_drive_cpu: it takes the address one clock after the step.
+# The WD177x's transfer_addr is still for at least one clock before mem_request rises, and nothing takes it without the
+# request: two clocks.
+set drv ult/i_drive/i_drive/i_cpu
+set drv_cpu [get_cells -quiet -hier -filter "NAME =~ $drv/cpu/* && IS_SEQUENTIAL"]
+set drv_to  [get_cells -quiet -hier -filter "IS_SEQUENTIAL && (NAME =~ $drv/cpu/* || NAME =~ $drv/via1/* || NAME =~ $drv/via2/* || NAME =~ $drv/i_cia1/* || NAME =~ $drv/i_wd177x/*)"]
+set drv_wda [get_cells -quiet -hier -filter "NAME =~ $drv/i_wd177x/transfer_addr_reg* && IS_SEQUENTIAL"]
+if {[llength $drv_cpu] == 0 || [llength $drv_to] == 0 || [llength $drv_wda] == 0} {
+  error "T56: the drive's registers were not found (cpu [llength $drv_cpu], to [llength $drv_to], wd [llength $drv_wda])"
+}
+set_multicycle_path 2 -setup -from $drv_cpu -to $drv_to
+set_multicycle_path 1 -hold  -from $drv_cpu -to $drv_to
+set_multicycle_path 2 -setup -from $drv_wda
+set_multicycle_path 1 -hold  -from $drv_wda
+puts "=== T56: drive CPU paths ([llength $drv_cpu] to [llength $drv_to] cells) and WD177x address ([llength $drv_wda] cells) timed with two clocks"
 # The C64's RAM/ROM block RAMs carry three clocks (gclk on port A, clk and clk2x on port B and
 # the staging). With 70 block RAMs of 75 in use the placer put some of them into clock region
 # X1Y0, which already holds the DDR2, GTP, USB and Ethernet clocks, and failed with "13 clocks in a
