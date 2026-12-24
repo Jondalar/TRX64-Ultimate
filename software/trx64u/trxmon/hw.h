@@ -139,7 +139,10 @@ uint32_t hw_hits(void); /* {unit 1, unit 0} */
 uint32_t hw_drv_stat(void);
 /* Drive A (drv_dbg.v; its 64 K image in DDR2 at 0x0EE0000, drive_unit.vhd
  * g_ram_base, written through by the drive's CPU): a byte as the drive's
- * CPU reads it, -1 for the VIAs ($1800-$1FFF, not on the state bus) */
+ * CPU reads it, -1 for its chips (VIAs, CIA, WD177x: not on the state bus)
+ * and for what is open. hw_drive_type: "1541", "1571" or "1581", the drive
+ * type register (mm_drive/drive_registers.vhd, T56) */
+const char *hw_drive_type(void);
 int hw_drive_peek(uint16_t a);
 uint32_t hw_drv_cycles(void);
 /* the drive comparator: exec at an IB (0 off) */

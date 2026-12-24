@@ -923,7 +923,8 @@ static int verb_io(toks_t *k, sbuf_t *out)
         /* drive A: what drv_dbg tells (the fetch address, the cycle count, the hold). The VIAs are not on the state
          * bus (ARCH 0004), so there are no register values here. */
         uint32_t st = hw_drv_stat();
-        sb_put(out, "1541 (drive A):\n  last opcode fetch $");
+        sb_put(out, hw_drive_type());
+        sb_put(out, " (drive A):\n  last opcode fetch $");
         sb_hex(out, st >> 16, 4);
         sb_put(out, "  drive cycles ");
         sb_dec(out, hw_drv_cycles());
@@ -941,7 +942,10 @@ static int verb_io(toks_t *k, sbuf_t *out)
         } else {
             sb_put(out, "off");
         }
-        sb_put(out, "\n  VIA 1 ($1800) and VIA 2 ($1C00): not on the state bus - no register values (ARCH 0004)");
+        sb_put(out, m_streq(hw_drive_type(), "1581") ? "\n  CIA ($4000) and WD177x ($6000)" :
+                    m_streq(hw_drive_type(), "1571") ? "\n  VIA 1 ($1800), VIA 2 ($1C00), WD177x ($2000) and CIA ($4000)" :
+                                                       "\n  VIA 1 ($1800) and VIA 2 ($1C00)");
+        sb_put(out, ": not on the state bus - no register values (ARCH 0004)");
         return MON_OK;
     }
     int details = (arg != 0);
@@ -2219,13 +2223,14 @@ static int verb_device(toks_t *k, sbuf_t *out)
     return MON_ERR;
 }
 
-/* r under device drive8: TRX64's 1541 layout; this host has the drive's PC
+/* r under device drive8: TRX64's layout of a drive; this host has the drive's PC
  * (the address of its last opcode fetch) and cycle count, not its registers */
 static int verb_r_drive(sbuf_t *out)
 {
     uint32_t st = hw_drv_stat();
     uint16_t pc = (uint16_t)(st >> 16);
-    sb_put(out, "1541 (drive 8)\n  ADDR AC XR YR SP NV-BDIZC  clk\n.;");
+    sb_put(out, hw_drive_type());
+    sb_put(out, " (drive 8)\n  ADDR AC XR YR SP NV-BDIZC  clk\n.;");
     char t[6];
     sbuf_t s;
     sb_init(&s, t, sizeof(t));
@@ -2238,7 +2243,7 @@ static int verb_r_drive(sbuf_t *out)
     if (st & 2) {
         sb_put(out, " (held by the debugger)");
     }
-    sb_put(out, "\n  (this host reads the drive's PC and cycle count; its registers, VIAs and head are not on the state bus)");
+    sb_put(out, "\n  (this host reads the drive's PC and cycle count; its registers, chips and head are not on the state bus)");
     return MON_OK;
 }
 

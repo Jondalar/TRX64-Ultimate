@@ -20,7 +20,6 @@ fpga/io/command_interface: the UCI (T28, designs/c64_basic/uci_unit.vhd), with d
 designs/c64_basic/sim/eth/run.sh orig makes Gideon's unpatched eth_transmit.vhd from this copy by reversing 0003 at bench time.
 
 Patches applied from tools/patches/gideon:
-- 0001-c1541-drive-debug-status.patch
 - 0002-floppy-head-on-track-18.patch
 - 0003-eth-transmit-store-and-forward.patch
 - 0004-drive-cpu-sync.patch

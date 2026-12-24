@@ -208,6 +208,18 @@ refusal per method.
 | U24-MON | Monitor-Verbindung mit Token: Checkpoint setzen und zurueckspringen; dann ohne Token verbinden und dasselbe. | Mit Token geht es; ohne Token Absage mit `t=<token>` im Text. | C+A | 10 min |
 | U24-WASTELAND | Wasteland-CRT: im Intro SPACE, auf dem Titel S und R, alles per C64RE. | Ein neuer Spielstand wird angelegt. | C+A | 10 min |
 
+## 1e. T56: Laufwerk A als 1541, 1571 oder 1581 (CI-Build des Branch `t56-drive-1571-1581`)
+
+Core: `/SD/cores/trx64u-t56.cor` (Lauf 51478849670, 6e47474d), ROMs samt `1571.bin` und `1581.bin` (je 32 KB) in `/SD/cores/trx64u-t56/roms/`; per FTP hochgeladen 2026-12-24. Spec: [T56](specs/T56-drive-1571-1581.md) §2.
+
+| ID | Was | Erwartet | Wer | Dauer |
+|---|---|---|---|---|
+| T56-S1 | Drive model Auto, eine `.d71` mounten, `LOAD"$",8`, ein Programm von Seite 2 laden. | Das Laufwerk ist eine 1571, das Programm laeuft. | A | 5 min |
+| T56-S2 | Eine `.d81` mounten, ein Programm laden, auswerfen. | 1581; nach dem Auswerfen wieder 1541. | A | 5 min |
+| T56-S3 | Drive model der Reihe nach 1541, 1571, 1581; je `OPEN15,8,15,"UI"` und den Kanal lesen. | Die DOS-Zeile des gewaehlten Laufwerks; die Wahl bleibt beim Diskwechsel. | A | 5 min |
+| T56-S4 | Ein Spiel mit 1541-Schnelllader. | Laedt wie mit 0.4.4. | A | 5 min |
+| T56-S5 | `.c64re` speichern und laden, einmal mit `.d71`, einmal mit `.d81` im Laufwerk. | `.d71`: weiter wie vorher. `.d81`: Disk ist drin, die Meldung nennt "the 1581's own memory". | A | 5 min |
+
 ## 1d. U46: C64RE drives trx64u over the RPC (CI build of branch `u46-c64re-rpc`, C64RE after its change)
 
 **PASSED 2026-12-20** (build 118e3958); the immediate re-select is C64RE's (spec 923, Alex: U46 done). Results in [U46](specs/U46-c64re-native-rpc.md) §9.

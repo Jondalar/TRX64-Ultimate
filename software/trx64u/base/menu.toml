@@ -605,6 +605,22 @@ bind = [ { arg = "slot", str = "iec:drive_a" }, { arg = "path", text = true }, {
 ask = "Name of the G64"
 ask_state = "drive.suggest.save_g64"
 
+[[task]]                           # T56: the 1571's two-sided disks (MultiCore cbm1541_desc.h CBM1571_TASKS)
+group = "c64"
+label = "Save disk as D71"
+op = "drive.save"
+bind = [ { arg = "slot", str = "iec:drive_a" }, { arg = "path", text = true }, { arg = "format", str = "d71" } ]
+ask = "Name of the D71"
+ask_state = "drive.suggest.save_d71"
+
+[[task]]
+group = "c64"
+label = "Save disk as G71"
+op = "drive.save"
+bind = [ { arg = "slot", str = "iec:drive_a" }, { arg = "path", text = true }, { arg = "format", str = "g71" } ]
+ask = "Name of the G71"
+ask_state = "drive.suggest.save_g71"
+
 [[task]]
 group = "files"
 label = "Create blank D64"
@@ -623,6 +639,33 @@ ask = "Name of the new G64"
 ask_state = "drive.suggest.g64"
 pick_dir = true
 
+[[task]]                           # T56: the 1571's blank disks
+group = "files"
+label = "Create blank D71"
+op = "drive.create"
+bind = [ { arg = "path", text = true }, { arg = "format", str = "d71" }, { arg = "name", str = "" } ]
+ask = "Name of the new D71"
+ask_state = "drive.suggest.d71"
+pick_dir = true
+
+[[task]]
+group = "files"
+label = "Create blank G71"
+op = "drive.create"
+bind = [ { arg = "path", text = true }, { arg = "format", str = "g71" }, { arg = "name", str = "" } ]
+ask = "Name of the new G71"
+ask_state = "drive.suggest.g71"
+pick_dir = true
+
+[[task]]                           # the 1581's blank disk (MultiCore cbm1541_desc.h CBM1581_TASKS: header and BAM on track 40, an empty directory)
+group = "files"
+label = "Create blank D81"
+op = "drive.create"
+bind = [ { arg = "path", text = true }, { arg = "format", str = "d81" }, { arg = "name", str = "" } ]
+ask = "Name of the new D81"
+ask_state = "drive.suggest.d81"
+pick_dir = true
+
 [[task]]                           # T228 R10: a row of F5 > Input (T226: its group is a settings tab's); the dialog opens without a pad and waits for one (T225 D3)
 group = "input"
 label = "Map buttons, port 2"         # MultiCore T273 D4 (SDK 0.6.1): every core's Input tab names this task alike; descrec.py refuses another label
@@ -633,10 +676,10 @@ name = "Drive A:"
 state = "drive.drive_a.image"
 eject_op = "drive.eject"
 eject_bind = [ { arg = "slot", str = "iec:drive_a" } ]
-exts = ".d64,.g64"
+exts = ".d64,.g64,.d71,.g71,.d81"
 mount = "Mount disk"
-empty_tasks = "Insert blank disk,Create blank D64,Create blank G64"
-mounted_tasks = "Swap disk,Reset drive,Unlink disk,Save disk as D64,Save disk as G64"
+empty_tasks = "Insert blank disk,Create blank D64,Create blank G64,Create blank D71,Create blank G71,Create blank D81"
+mounted_tasks = "Swap disk,Reset drive,Unlink disk,Save disk as D64,Save disk as G64,Save disk as D71,Save disk as G71"
 
 [[media]]
 name = "Cartridge port"
@@ -799,9 +842,135 @@ ext = ".g64"
   bind = [ { arg = "slot", str = "iec:drive_a" }, { arg = "path", file = true } ]
   closes_menu = true
 
-# T228 R21: a disk image the GEOS RAM drives of the REU can take (TRX-Ultimate filetype_d64.cc:121-124): each action is offered while that drive is of the file's type
+# T56: the 1571's disks (MultiCore cbm1541_desc.h CBM1571_FILETYPES): both sides, mounted and browsed as the .d64 and .g64 are; under Drive model Auto the
+# drive becomes a 1571 when one is mounted (the drive library's mount, T332 D3). A .d71 also fits a GEOS 1571 RAM drive of the REU (Gideon's
+# filetype_d64.cc test_type, c64.cc isMP3RamDrive: type 0x82).
+[[filetype]]
+ext = ".d71"
+inner_ext = ".prg"
+  [[filetype.action]]
+  label = "Mount disk"
+  key = "M"
+  op = "drive.mount"
+  bind = [ { arg = "slot", str = "iec:drive_a" }, { arg = "path", file = true }, { arg = "mode", str = "rw" } ]
+  closes_menu = true
+  [[filetype.action]]
+  label = "Mount disk read only"
+  key = "O"
+  op = "drive.mount"
+  bind = [ { arg = "slot", str = "iec:drive_a" }, { arg = "path", file = true }, { arg = "mode", str = "ro" } ]
+  closes_menu = true
+  [[filetype.action]]
+  label = "Mount disk unlinked"
+  key = "U"
+  op = "drive.mount"
+  bind = [ { arg = "slot", str = "iec:drive_a" }, { arg = "path", file = true }, { arg = "mode", str = "unlinked" } ]
+  closes_menu = true
+  [[filetype.action]]
+  label = "Run disk"
+  key = "R"
+  op = "drive.run_disk"
+  bind = [ { arg = "slot", str = "iec:drive_a" }, { arg = "path", file = true } ]
+  closes_menu = true
+  [[filetype.action]]
+  label = "Browse disk"
+  key = "B"
+  op = "menu.browse"
+  bind = [ { arg = "path", file = true } ]
+  [[filetype.action]]
+  label = "Load into MP3 drv A"
+  key = "1"
+  op = "reu.load_mp3"
+  bind = [ { arg = "path", file = true }, { arg = "drive", int = 0 } ]
+  show_state = "reu.mp3.a == 1571"
+  [[filetype.action]]
+  label = "Load into MP3 drv B"
+  key = "2"
+  op = "reu.load_mp3"
+  bind = [ { arg = "path", file = true }, { arg = "drive", int = 1 } ]
+  show_state = "reu.mp3.b == 1571"
+  [[filetype.action]]
+  label = "Load into MP3 drv C"
+  key = "3"
+  op = "reu.load_mp3"
+  bind = [ { arg = "path", file = true }, { arg = "drive", int = 2 } ]
+  show_state = "reu.mp3.c == 1571"
+  [[filetype.action]]
+  label = "Load into MP3 drv D"
+  key = "4"
+  op = "reu.load_mp3"
+  bind = [ { arg = "path", file = true }, { arg = "drive", int = 3 } ]
+  show_state = "reu.mp3.d == 1571"
+  [[filetype.inner]]
+  label = "Mount & run"
+  key = "R"
+  op = "drive.mount_run_file"
+  bind = [ { arg = "slot", str = "iec:drive_a" }, { arg = "path", file = true }, { arg = "how", str = "dma" } ]
+  closes_menu = true
+  [[filetype.inner]]
+  label = "Real run"
+  key = "L"
+  op = "drive.mount_run_file"
+  bind = [ { arg = "slot", str = "iec:drive_a" }, { arg = "path", file = true }, { arg = "how", str = "load" } ]
+  closes_menu = true
+
+
+[[filetype]]
+ext = ".g71"
+  [[filetype.action]]
+  label = "Mount disk"
+  key = "M"
+  op = "drive.mount"
+  bind = [ { arg = "slot", str = "iec:drive_a" }, { arg = "path", file = true }, { arg = "mode", str = "rw" } ]
+  closes_menu = true
+  [[filetype.action]]
+  label = "Mount disk read only"
+  key = "O"
+  op = "drive.mount"
+  bind = [ { arg = "slot", str = "iec:drive_a" }, { arg = "path", file = true }, { arg = "mode", str = "ro" } ]
+  closes_menu = true
+  [[filetype.action]]
+  label = "Mount disk unlinked"
+  key = "U"
+  op = "drive.mount"
+  bind = [ { arg = "slot", str = "iec:drive_a" }, { arg = "path", file = true }, { arg = "mode", str = "unlinked" } ]
+  closes_menu = true
+  [[filetype.action]]
+  label = "Run disk"
+  key = "R"
+  op = "drive.run_disk"
+  bind = [ { arg = "slot", str = "iec:drive_a" }, { arg = "path", file = true } ]
+  closes_menu = true
+
+# The 1581's disk (MultiCore cbm1541_desc.h CBM1581_FILETYPE): drive A becomes a 1581 when it is mounted (the drive library's mount picks the type by
+# the image); read-write or read only, no unlinked mount (the 1581 reads its sectors from the file). T228 R21: also a disk image the GEOS RAM drives of
+# the REU can take (TRX-Ultimate filetype_d64.cc:121-124): each of those actions is offered while that drive is of the file's type.
 [[filetype]]
 ext = ".d81"
+inner_ext = ".prg"
+  [[filetype.action]]
+  label = "Mount disk"
+  key = "M"
+  op = "drive.mount"
+  bind = [ { arg = "slot", str = "iec:drive_a" }, { arg = "path", file = true }, { arg = "mode", str = "rw" } ]
+  closes_menu = true
+  [[filetype.action]]
+  label = "Mount disk read only"
+  key = "O"
+  op = "drive.mount"
+  bind = [ { arg = "slot", str = "iec:drive_a" }, { arg = "path", file = true }, { arg = "mode", str = "ro" } ]
+  closes_menu = true
+  [[filetype.action]]
+  label = "Run disk"
+  key = "R"
+  op = "drive.run_disk"
+  bind = [ { arg = "slot", str = "iec:drive_a" }, { arg = "path", file = true } ]
+  closes_menu = true
+  [[filetype.action]]
+  label = "Browse disk"
+  key = "B"
+  op = "menu.browse"
+  bind = [ { arg = "path", file = true } ]
   [[filetype.action]]
   label = "Load into MP3 drv A"
   key = "1"
@@ -826,6 +995,18 @@ ext = ".d81"
   op = "reu.load_mp3"
   bind = [ { arg = "path", file = true }, { arg = "drive", int = 3 } ]
   show_state = "reu.mp3.d == 1581"
+  [[filetype.inner]]
+  label = "Mount & run"
+  key = "R"
+  op = "drive.mount_run_file"
+  bind = [ { arg = "slot", str = "iec:drive_a" }, { arg = "path", file = true }, { arg = "how", str = "dma" } ]
+  closes_menu = true
+  [[filetype.inner]]
+  label = "Real run"
+  key = "L"
+  op = "drive.mount_run_file"
+  bind = [ { arg = "slot", str = "iec:drive_a" }, { arg = "path", file = true }, { arg = "how", str = "load" } ]
+  closes_menu = true
 
 [[filetype]]
 ext = ".dnp"
@@ -854,9 +1035,9 @@ ext = ".dnp"
   bind = [ { arg = "path", file = true }, { arg = "drive", int = 3 } ]
   show_state = "reu.mp3.d == DNP"
 
-# a ROM file picked in the browser: "Set as 1541 ROM" and "Set as JiffyDOS 1541 ROM" (U42) are the operations of the rows "ROM for 1541 mode" and "JiffyDOS
-# 1541 ROM" with the file's path (U45 D4: the row's check, its path kept, nothing copied): the drive takes the first at once, the second from the next reset
-# while the ROM set is JiffyDOS
+# a ROM file picked in the browser: "Set as 1541 ROM" / "Set as 1571 ROM" / "Set as 1581 ROM" (T56) and the "Set as JiffyDOS ..." actions (U42) are the
+# operations of their ROM rows with the file's path (U45 D4: the row's check, its path kept, nothing copied): the drive takes the first three at once, the
+# JiffyDOS ones from the next reset while the ROM set is JiffyDOS; "Load drive ROM" is for the type the drive has now, this session only
 [[filetype]]
 ext = ".rom"
   [[filetype.action]]
@@ -864,6 +1045,17 @@ ext = ".rom"
   key = "S"
   op = "drive.set_1541_rom"
   bind = [ { arg = "path", file = true } ]
+  [[filetype.action]]
+  label = "Set as 1581 ROM"
+  key = "8"
+  op = "drive.set_1581_rom"
+  bind = [ { arg = "path", file = true } ]
+  size_in = [32768]
+  [[filetype.action]]
+  label = "Set as 1571 ROM"
+  key = "7"
+  op = "drive.set_1571_rom"
+  bind = [ { arg = "path", file = true } ]                     # T56; no size_in (the record's 16 sizes): the operation checks the 32 KB
   [[filetype.action]]
   label = "Load drive ROM"
   key = "L"
@@ -876,6 +1068,16 @@ ext = ".rom"
   op = "drive.set_jiffy_rom"
   bind = [ { arg = "path", file = true } ]
   size_in = [16384, 32768]
+  [[filetype.action]]
+  label = "Set as JiffyDOS 1581 ROM"
+  key = "Z"
+  op = "drive.set_jiffy_rom1581"
+  bind = [ { arg = "path", file = true } ]                     # no size_in: the record takes 16 sizes in all; the operation checks the 32 KB
+  [[filetype.action]]
+  label = "Set as JiffyDOS 1571 ROM"
+  key = "X"
+  op = "drive.set_jiffy_rom1571"
+  bind = [ { arg = "path", file = true } ]                     # T56; no size_in, as the 1581's
 
 # A cartridge stays in the port until "Remove Cartridge": the Reset task starts it again (c64_cart.cc)
 [[filetype]]
@@ -989,6 +1191,16 @@ ext = ".bin"
   op = "drive.set_jiffy_rom"
   bind = [ { arg = "path", file = true } ]
   size_in = [16384, 32768]
+  [[filetype.action]]
+  label = "Set as JiffyDOS 1581 ROM"
+  key = "Z"
+  op = "drive.set_jiffy_rom1581"
+  bind = [ { arg = "path", file = true } ]                     # no size_in: the record takes 16 sizes in all; the operation checks the 32 KB
+  [[filetype.action]]
+  label = "Set as JiffyDOS 1571 ROM"
+  key = "X"
+  op = "drive.set_jiffy_rom1571"
+  bind = [ { arg = "path", file = true } ]                     # T56; no size_in, as the 1581's
 
 [[filetype]]
 ext = ".64c"
@@ -1139,6 +1351,14 @@ label = "Drive bus ID"
 values = ["8", "9", "10", "11"]
 default = 0
 apply = "drive.set_bus_id"
+
+[[core_setting]]                   # T56 (MultiCore T332 D3, SDK 0.7.5 cbm1541_desc.h CBM_MODEL_SETTING): Auto is the 1541 until a disk needs another drive
+group = "Drive_A"                  # (.d71, .g71: the 1571; .d81: the 1581), and the 1541 again when it is gone; a fixed model stays. A model without its ROM
+key = "Drive model"                # is not run, the row says which file is missing.
+values = ["Auto", "1541", "1571", "1581"]
+default = 0
+when = "live"
+apply = "drive.set_model"
 
 [[core_setting]]
 group = "Drive_A"
@@ -2453,7 +2673,7 @@ apply = "c64.fx_io"
 
 [[core_setting]]                   # U45 D2 (#49): the six ROM rows are file rows (the SDK's kind 3): RETURN opens the file selector, "No file" clears the row.
 group = "Machine"                  # Each row's operation checks the file (size; a KERNAL and a drive ROM also the reset vector), refuses a wrong one and keeps
-key = "Kernal ROM"                 # a right one's path (trx64u_ops.cc rom_row, D3); this row, Basic, Char and the 1541 take it at once. Empty: the built-in ROM.
+key = "Kernal ROM"                 # a right one's path (trx64u_ops.cc rom_row, D3); this row, Basic, Char and the drive's three take it at once. Empty: the built-in ROM.
 file = true
 apply = "c64.set_kernal_rom"
 
@@ -2471,7 +2691,7 @@ apply = "c64.set_char_rom"
 
 [[core_setting]]                   # U42 (Kawari's K11, MultiCore T185's form): the ROM set; Standard is the default and stays it until the person changes it
 group = "JiffyDOS"                 # (T185 D4). The rows take effect at the next reset (Alex 2026-12-16, T185 D3): the base marks this row with its ring
-key = "ROM Set"                    # and runs its apply at the start and at each reset, which takes the two file rows in too. Those are file rows (U45
+key = "ROM Set"                    # and runs its apply at the start and at each reset, which takes the four file rows in too. Those are file rows (U45
                                    # D2): their operation checks the file and keeps its path, nothing comes in before the reset; the base draws its ring
                                    # on a choice row only (menuctl.cc), so they have none.
 label = "ROM set"
@@ -2493,6 +2713,20 @@ key = "JiffyDOS 1541 ROM"
 file = true
 when = "reset"
 apply = "drive.set_jiffy_rom"
+
+[[core_setting]]                   # T56: drive A's JiffyDOS ROM while it is a 1571 (32 KB), or F3 "Set as JiffyDOS 1571 ROM"
+group = "JiffyDOS"
+key = "JiffyDOS 1571 ROM"
+file = true
+when = "reset"
+apply = "drive.set_jiffy_rom1571"
+
+[[core_setting]]                   # U42: drive A's JiffyDOS ROM while it is a 1581 (32 KB), or F3 "Set as JiffyDOS 1581 ROM"
+group = "JiffyDOS"
+key = "JiffyDOS 1581 ROM"
+file = true
+when = "reset"
+apply = "drive.set_jiffy_rom1581"
 
 [[core_setting]]
 group = "Hardware"
@@ -2570,6 +2804,18 @@ group = "Drive_extras"
 key = "ROM for 1541 mode"
 file = true
 apply = "drive.set_1541_rom"
+
+[[core_setting]]                   # T56: Gideon's c1541.cc CFG_C1541_ROMFILE1; the drive runs it while it is a 1571 (Drive model 1571, or Auto with a .d71 or
+group = "Drive_extras"             # .g71). A file row as the 1541's (32 KB). Empty: the built-in ROM ([[rom]] "1571 drive")
+key = "ROM for 1571 mode"
+file = true
+apply = "drive.set_1571_rom"
+
+[[core_setting]]                   # Gideon's c1541.cc:53 (CFG_C1541_ROMFILE2); the drive runs it while it is a 1581 (Drive model 1581, or Auto with a .d81). A
+group = "Drive_extras"             # file row as the 1541's (U45 step 2). Empty: the built-in ROM (until T56 the default "1581.rom")
+key = "ROM for 1581 mode"
+file = true
+apply = "drive.set_1581_rom"
 
 [[core_setting]]
 group = "Cartridge"

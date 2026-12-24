@@ -103,7 +103,7 @@ ring, Timewarp, monitor and SID sockets, with Gideon's app until the generic cor
 | T41 | ⏸ | Faster app CPU memory path (line buffer) | Re-measure the latency first (MIG is gone) | [T41](docs/todo/T41.md) |
 | T54 | ⏸ | Timewarp UI extras (from T20) | Not built | [T54](docs/todo/T54.md) |
 | T55 | ✅ | Monitor extras (from T21) | Done 2026-10-09 (script + Alex at the keyboard); counters still decimal (question); full 1541 VIAs out (budget) | [T55](docs/todo/T55.md) |
-| T56 | 📋 | Drives as in Gideon's core: 1571/1581 for drive A (mm_drive) | Comes, one drive (Alex 2026-12-23); from MultiCore's T332, about +460 LUT; next: spec | [T56](docs/todo/T56.md) |
+| T56 | 🔨 | Drive A as a 1541, 1571 or 1581 (mm_drive), one drive | Built 2026-12-23; Vivado green 2026-12-24 (88.01 % LUT, WNS 0.133 ns); open: board test | [T56](docs/specs/T56-drive-1571-1581.md) |
 | T58 | ⏸ | Tape port in our core (Datasette and tapecart) | Not built; spec first | [T58](docs/todo/T58.md) |
 | T66 | 🔨 | Timewarp ring and .c64re snapshot save/load, done properly | all nine parts built and compiling (app CI 244); the board test is Alex's, in docs/board-tests-pending.md | [T20-delta-ring](docs/specs/T20-delta-ring.md#t66) |
 | T73 | 📅 | Internal IO devices and cartridge IO usage: spec ([ADR-0053](docs/adr/0053-no-internal-io-devices-while-a-cart-is-active.md)) | Spec first | [T73](docs/todo/T73.md) |

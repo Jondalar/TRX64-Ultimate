@@ -98,9 +98,16 @@ module udp_stream #(
     end
 
     // ---- template (cpu_clk write, eth_clk read; changed only while disabled) ----
-    reg [7:0] tpl [0:63];
+    // One read port, so that it is LUT RAM: the two checksum bytes, read at fixed places, are kept beside it (a second fixed
+    // read made the 64 bytes 512 flip-flops and a 64:1 multiplexer).
+    (* ram_style = "distributed" *) reg [7:0] tpl [0:63];
+    reg [15:0] tpl_cs = 16'd0;              // bytes 24 and 25
     always @(posedge cpu_clk)
-        if (tpl_we) tpl[tpl_addr] <= tpl_wdata;
+        if (tpl_we) begin
+            tpl[tpl_addr] <= tpl_wdata;
+            if (tpl_addr == 6'd24) tpl_cs[15:8] <= tpl_wdata;
+            if (tpl_addr == 6'd25) tpl_cs[7:0]  <= tpl_wdata;
+        end
 
     // ---- sender (eth_clk) --------------------------------------------------------
     (* ASYNC_REG = "TRUE" *) reg [2:0] tgl_s = 3'b000;
@@ -113,7 +120,7 @@ module udp_stream #(
     reg [15:0] csum;                    // IP checksum with the real length
 
     // one's complement: the app's checksum was made with length 28
-    wire [15:0] c0  = ~{tpl[24], tpl[25]};
+    wire [15:0] c0  = ~tpl_cs;
     wire [16:0] c1  = {1'b0, c0} + {1'b0, IP_LEN - 16'd28};
     wire [15:0] c2  = c1[15:0] + {15'd0, c1[16]};
 
@@ -126,7 +133,11 @@ module udp_stream #(
         odd_q  <= odd[{slot, pl, pb}];
     end
 
-    function [7:0] hdr_byte(input [9:0] k);
+    // the template byte to offer next: 0 before the frame, n + 1 in it
+    wire [9:0] n1    = n + 10'd1;
+    wire [7:0] tpl_q = tpl[tx_valid ? n1[5:0] : 6'd0];
+
+    function [7:0] hdr_byte(input [9:0] k, input [7:0] t);
         case (k)
             10'd16: hdr_byte = IP_LEN[15:8];
             10'd17: hdr_byte = IP_LEN[7:0];
@@ -146,7 +157,7 @@ module udp_stream #(
             10'd51: hdr_byte = 8'd4;        // bits per pixel
             10'd52: hdr_byte = 8'd0;        // encoding
             10'd53: hdr_byte = 8'd0;
-            default: hdr_byte = tpl[k[5:0]];
+            default: hdr_byte = t;
         endcase
     endfunction
 
@@ -170,7 +181,7 @@ module udp_stream #(
                 pb     <= 8'd0;
             end
             if (busy && tx_grant && !tx_valid && n == 10'd0) begin
-                tx_data  <= tpl[0];
+                tx_data  <= tpl_q;
                 tx_valid <= 1'b1;
                 tx_eof   <= 1'b0;
             end else if (tx_valid && tx_ready) begin
@@ -188,7 +199,7 @@ module udp_stream #(
                     n <= n + 10'd1;
                     tx_eof <= (n + 10'd1 == LAST);
                     if (n + 10'd1 < HDR + SHDR)
-                        tx_data <= hdr_byte(n + 10'd1);
+                        tx_data <= hdr_byte(n1, tpl_q);
                     else
                         tx_data <= {odd_q, even_q};
                     // advance the payload read address once the byte at it is taken

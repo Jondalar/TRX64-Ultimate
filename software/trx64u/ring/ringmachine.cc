@@ -121,7 +121,7 @@ void ring_machine_build(RingMachine *m, bool load)
     memset(&info, 0, sizeof(info));
     info.size = sizeof(info);
     if (drv && drv->drive_info(0, &info)) {
-        s->drive_type = info.type == CBM1541_TYPE_1581 ? "1581" : "1541";
+        s->drive_type = info.type == CBM1541_TYPE_1581 ? "1581" : info.type == CBM1541_TYPE_1571 ? "1571" : "1541";
         s->drive_power = info.powered != 0;
         s->drive_unit = info.unit;
         slot_path(RING_SLOT_DRIVE_A, m->disk_path, sizeof(m->disk_path), &s->disk_mode);

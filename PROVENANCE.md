@@ -94,7 +94,7 @@ listed in the patch table below (MultiCore's `vendor/gideon` has the same form).
 | SPI (flash) | `io/spi/vhdl_source/spi.vhd`, `spi_peripheral_io.vhd` | Unmodified |
 | Ethernet RMII MAC | `io/rmii/vhdl_source/crc32.vhd`, `rmii_transceiver.vhd`, `eth_filter.vhd`, `eth_transmit.vhd`, `ethernet_interface.vhd`; `ip/free_queue/vhdl_source/*.vhd` | `eth_transmit.vhd` patched (0003). `ethernet_rmii.vhd` is vendored but not read by the build |
 | USB 2 host with nano CPU | `io/usb2/vhdl_source/*.vhd` (20 files), `ip/nano_cpu/vhdl_source/*.vhd`, `altera/distributed_stack.vhd`, `altera/align_read_to_bram.vhd`, `ip/memory/vhdl_source/dpram_8x16.vhd`, `dpram_8x32.vhd` (entities) | Unmodified; the RAM architectures are ours (`usb_dpram.vhd`) |
-| 1541 drive | `1541/vhdl_source/*.vhd` (16 files, incl. `via6522.vhd`); `6502n/vhdl_source/*.vhd` as the drive CPU | `c1541_drive.vhd` patched (0001), `floppy_stream.vhd` patched (0002), `cpu_part_1541.vhd` and `6502n/vhdl_source/cpu6502.vhd` patched (0004); the 6502n entities are renamed `drv_*` by `tools/vendor_gideon.sh` (mechanical) |
+| Drive A (1541, 1571, 1581) | `1541/vhdl_source/*.vhd` (incl. `via6522.vhd`); `6502n/vhdl_source/*.vhd` as the drive CPU; the drive itself in `designs/c64_basic/mm_drive/` (T56: his `mm_drive`, CIA, WD177x and stepper at aa2ef5dc, through MultiCore's `cores/common/cbm_drive`) | `floppy_stream.vhd` patched (0002), `6502n/vhdl_source/cpu6502.vhd` patched (0004); ours in `mm_drive/`: `dbg_status` (`mm_drive.vhd`), the opcode fetch on bit 31 (`mm_drive_cpu.vhd`); the 6502n entities are renamed `drv_*` by `tools/vendor_gideon.sh` (mechanical) |
 | Infrastructure | `ip/clock/vhdl_source/fractional_div.vhd`, `ip/srl_fifo/vhdl_source/srl_fifo-xilinx.vhd` (uses Xilinx `unisim` SRL16E), `ip/sync_fifo/...`, `ip/async_fifo/...`, `ip/synchroniser/...`, `ip/memory/vhdl_source/spram.vhd`, `pseudo_dpram_8x32.vhd` (entity), `io/sigma_delta_dac/vhdl_source/noise_generator.vhd` (floppy sound) | Unmodified; the pseudo_dpram architecture is ours |
 | Command interface (UCI) | `io/command_interface/vhdl_source/command_if_pkg.vhd`, `command_protocol.vhd`, `command_interface.vhd`; `ip/memory/vhdl_source/dpram.vhd`, `ip/busses/vhdl_source/slot_bus_pkg.vhd`, `io_bus_bridge2.vhd`, `ip/synchroniser/vhdl_source/synchronizer_gzw.vhd` | Unmodified; wrapped by our `designs/c64_basic/uci_unit.vhd` (T28) |
 | Vendored, not synthesized | `ip/video/vhdl_source/char_generator_*.vhd`, `ip/video/vhdl_gen/font_pkg.vhd`, `ethernet_rmii.vhd`, `target/simulation/.../tl_string_util_pkg.vhd`, `software/io/usb/nano_minimal.nan`, `tools/parse_nano.py`, `software/portable/riscv/bootloader_u64ii.c`, `software/io/audio/sid_coeff.c` (the app's SID filter curve arrays, read by `designs/c64_basic/sim/sid/run_m1.sh`) | References and simulation only; the fonts become BRAM content (below) |
@@ -103,10 +103,9 @@ listed in the patch table below (MultiCore's `vendor/gideon` has the same form).
 
 | Patch | File patched | Change | Licence |
 |---|---|---|---|
-| 0001-c1541-drive-debug-status.patch | `fpga/1541/vhdl_source/c1541_drive.vhd` | `dbg_status` output | Changes to GPL-3 files; own work |
 | 0002-floppy-head-on-track-18.patch | `fpga/1541/vhdl_source/floppy_stream.vhd` | head starts on track 18 after reset | as above |
 | 0003-eth-transmit-store-and-forward.patch | `fpga/io/rmii/vhdl_source/eth_transmit.vhd` | 2048-byte FIFO, start at 1536 bytes | as above |
-| 0004-drive-cpu-sync.patch | `fpga/1541/vhdl_source/cpu_part_1541.vhd`, `fpga/6502n/vhdl_source/cpu6502.vhd` | drive CPU sync and fetch flag for the drive trace (`drv_dbg.v`) | as above |
+| 0004-drive-cpu-sync.patch | `fpga/6502n/vhdl_source/cpu6502.vhd` | drive CPU sync and fetch flag for the drive trace (`drv_dbg.v`) | as above |
 | 0005-rvlite-dbg-pc.patch | `fpga/cpu_unit/rvlite/vhdl_source/core.vhd`, `rvlite_wrapper.vhd` | PC out for the RISC-V debug (`rv_dbg.v`) | as above |
 | 0006-rvlite-mul-pipeline.patch | `fpga/cpu_unit/rvlite/vhdl_source/execute.vhd`, `multiply.vhd` | pipelined multiply | as above |
 
