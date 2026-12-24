@@ -210,7 +210,7 @@ refusal per method.
 
 ## 1e. T56: Laufwerk A als 1541, 1571 oder 1581 (CI-Build des Branch `t56-drive-1571-1581`)
 
-Vorher: `1571.rom` und `1581.rom` (je 32 KB) liegen im `roms`-Ordner des Cores. Spec: [T56](specs/T56-drive-1571-1581.md) §2.
+Core: `/SD/cores/trx64u-t56.cor` (Lauf 51478849670, 6e47474d), ROMs samt `1571.bin` und `1581.bin` (je 32 KB) in `/SD/cores/trx64u-t56/roms/`; per FTP hochgeladen 2026-12-24. Spec: [T56](specs/T56-drive-1571-1581.md) §2.
 
 | ID | Was | Erwartet | Wer | Dauer |
 |---|---|---|---|---|
