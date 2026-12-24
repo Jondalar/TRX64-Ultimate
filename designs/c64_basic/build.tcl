@@ -273,7 +273,8 @@ resize_pblock pb_c64mem -add {CLOCKREGION_X0Y0:CLOCKREGION_X0Y2 CLOCKREGION_X1Y1
 write_checkpoint -force $bdir/opt.dcp
 
 # One implementation pass: place, phys_opt, route, phys_opt. Returns the worst setup slack,
-# or -1000.0 when the placer gives up ([Place 30-99] "failed to commit all instances": the
+# or -1000.0 when the pass is given up: placed, but worse than -1.0 ns before the router (T56: such a pass routed for
+# 2.2 hours, its WNS worse in each iteration, until CI's limit), or the placer gives up ([Place 30-99] "failed to commit all instances": the
 # 60 Hz sync change of av_out.v tipped ExtraTimingOpt into it, U23 2026-12-01).
 proc impl_pass {place_dir} {
   if {[catch {place_design -directive $place_dir} e]} {
@@ -281,6 +282,12 @@ proc impl_pass {place_dir} {
     return -1000.0
   }
   phys_opt_design -directive AggressiveExplore
+  set p [get_timing_paths -setup -max_paths 1]
+  if {[llength $p] != 0 && [get_property SLACK $p] < -1.0} {
+    puts "=== impl pass ($place_dir): not routed, WNS [get_property SLACK $p] ns after the placement; the worst paths:"
+    report_timing -delay_type max -max_paths 10 -nworst 1 -sort_by slack -path_type summary
+    return -1000.0
+  }
   route_design -directive Explore
   phys_opt_design -directive AggressiveExplore
   set p [get_timing_paths -setup -max_paths 1]
@@ -312,7 +319,7 @@ if {$wns < 0} {
     }
     if {$w >= 0} { break }
   }
-  if {$best_dcp eq ""} { error "no implementation pass placed the design" }
+  if {$best_dcp eq ""} { error "no implementation pass placed the design well enough to route it" }
   open_checkpoint $best_dcp
   puts "=== kept: $best_dcp (WNS $best ns)"
 }
