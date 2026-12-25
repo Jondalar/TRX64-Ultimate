@@ -258,6 +258,16 @@ a directory, a BASIC PRG, a machine-code PRG, an 8 KiB CRT, an EasyFlash CRT, th
 | U46-WASTELAND | Wasteland as U24-WASTELAND: upload the CRT, start it; in the intro SPACE, on the title S and R, all by C64RE. | A new save game is made. The running CRT stays in the folder over the next `upload/begin`. | C+A | 10 min |
 | U46-POWER | Last: `session/power` `op` "on", then `op` "off". | "on": -32013 `the board cannot switch itself on`. "off": the answer arrives, the board switches off about 200 ms later. Alex switches it on again. | C+A | 5 min |
 
+## 1f. U48: C64MegaCart mit trex_crt 1.2 (Issue #75, Mike)
+
+`trex_crt.u2a` in `<Core-Ordner>/apps/` ersetzen, z. B. `/SD/cores/trx64u/apps/`, dann den Core neu starten. Details: [U48](todo/U48.md).
+
+| ID | Was | Erwartet | Wer | Dauer |
+|---|---|---|---|---|
+| U48-S1 | Karte mit laufendem Programm, Dump Cartridge. | Keine Meldung "No cartridge"; "C64MegaCart", 256 Baenke. | Mike | 2 min |
+| U48-S2 | F3, als Typ 88 dumpen, die `.crt` starten. | 256 Baenke gelesen; das Programm laeuft wie von der Karte. | Mike | 10 min |
+| U48-S3 | Erst nach S2: die gedumpte `.crt` zurueckschreiben, F5. | "Write complete", "All banks verified OK"; die Karte startet. **Loescht die Karte**, der Dump muss vorher gesichert sein. | Mike | 30 min |
+
 ## 2. Echte Carts am Port (T16 Abschlusssession, T57 B1-B10)
 
 Skript: `tests/cart/t16_session.sh plan | all --write | run --cart X --stages full --write`, Doku T16-board-session.md ("Final session").

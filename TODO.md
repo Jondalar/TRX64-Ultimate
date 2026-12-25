@@ -157,6 +157,7 @@ ring, Timewarp, monitor and SID sockets, with Gideon's app until the generic cor
 | U45 | ✅ | trx64u's ROM rows: the core's own roms folder, not `/flash/roms` (#48), and the file selector, not a typed path (#49) (Alex) | Done 2026-12-18: step 1 (#48, PR #50) and step 2 (#49, PR #51) on `integration`, SDK 0.6.7; board S4 passed; in v0.4.3 (`main` 70db4608, PR #54) | [U45](docs/specs/U45-rom-rows-own-folder.md) |
 | U46 | ✅ | C64RE drives trx64u over the runtime RPC natively: token handshake on 4312, one client, input/media/drives/machine/streams/upload as RPC methods; no REST, no bridge (issue #57, Alex) | Done 2026-12-20: board passed with C64RE; in v0.4.4 (`main` 5e9909e4) | [U46](docs/specs/U46-c64re-native-rpc.md) |
 | U47 | ✅ | trx64u Timewarp: the still and its bar come back; the scrub as trx64g: silent, right stills, the ways out (issue #58, Alex) | Done 2026-12-21: board passed (u47d, SDK 0.7.1); in v0.4.4 (`main` 5e9909e4) | [U47](docs/specs/U47-timewarp-still-owner.md) |
+| U48 | 🔨 | trex_crt finds a C64MegaCart, also one its program switched off, and dumps and writes all 256 banks (issue #75) | Built 2026-12-25 (trex_crt 1.2), host test against models passes; open: dump, then write, on the real cartridge | [U48](docs/todo/U48.md) |
 | T69 | ❌ | SID filter profiles for reSID8 | – (won't do) | [T69](docs/todo/T69.md) |
 
 ## Parked: platform, other cores, the old U64
