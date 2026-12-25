@@ -427,6 +427,9 @@ def wait_ready(ctl, proc, log, name, t0, deadline):
             say("           |" + l)
 
 
+POST_TIMEOUT = 120                                                          # s; a slow CI machine takes more than 20 for some
+
+
 # ---- REST -----------------------------------------------------------------------------------------------------------------------------
 class Rest:
     """The application's REST service on the forwarded TCP 80. No connection yet and 503 "starting" (rest.cc's start gate) are
@@ -444,10 +447,14 @@ class Rest:
         url = self.base + path + ((("&" if "?" in path else "?") + "t=" + self.token) if self.token else "")
         req = urllib.request.Request(url, data=b"" if method in ("POST", "PUT") else None, method=method)
         try:
-            with self.opener.open(req, timeout=20) as r:
+            with self.opener.open(req, timeout=20 if method == "GET" else POST_TIMEOUT) as r:
                 return r.status, r.read()
         except urllib.error.HTTPError as e:
             return e.code, e.read()
+        except socket.timeout as e:                                 # sent, no answer: the application may still run it, so it is not sent again
+            if method != "GET":
+                raise Failed("%s %s: no answer in %d s" % (method, path, POST_TIMEOUT))
+            return None, str(e).encode()
         except (OSError, http.client.HTTPException) as e:
             return None, str(e).encode()
 
@@ -1609,7 +1616,15 @@ def u50_files(port, token, deadline, ctl):
                                          ("ringbuffer/dump", {"seconds": 1, "stride": 25}, "ringbuffer/restore", "u50.c64rering")):
             r.ok("monitor/exec", {"command": "wr ram c000 55 35 30"})
             ctl.cmd("wait 2000")                                              # frames with the mark in the ring
-            w = r.ok(write, dict(extra, path=folder + "/" + name))
+            for left in range(20, -1, -1):                                    # the reset before emptied the ring: it has no frame for a moment
+                try:
+                    w = r.ok(write, dict(extra, path=folder + "/" + name))
+                    break
+                except Failed as e:
+                    if left == 0 or not re.search("No such frame|holds no frame", str(e)):
+                        raise
+                    say("u50: %s: the ring has no frame yet" % write)
+                    ctl.cmd("wait 500")
             r.ok("monitor/exec", {"command": "wr ram c000 00 00 00"})
             ctl.cmd("wait 200")
             r.ok(read, {"path": folder + "/" + name})
