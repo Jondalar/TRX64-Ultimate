@@ -169,7 +169,7 @@ This section describes the core `trx64u` as it is built now (U46), not release 0
 
 `trxmon` serves JSON-RPC 2.0 over WebSocket on **TCP port 4312**, with the TRX64 emulator's method
 names and result shapes. C64RE drives the board through this one socket: the debugger, and also the
-streams, uploads, media, programs, drives, the machine and the input. It uses no REST, no bridge
+streams, uploads, media, programs, drives, the machine and the input. It uses no REST routes, no bridge
 daemon, nothing on port 80 and no ident on UDP port 64. It is given the board's address.
 
 ### The token
@@ -237,7 +237,7 @@ The holder goes when it closes, when it is dropped (keep-alive, a stalled send, 
 `trxmon/quit` or `/quit` on the monitor's screen. Then the device:
 
 - lets go of the keys when the connection pressed a key or queued a tap: every key, every tap that
-  waits and RESTORE, also those of the base's REST (the two share the sources);
+  waits and RESTORE;
 - lets go of both joystick ports when the connection set a line;
 - stops the streams it started and did not stop;
 - removes an upload it did not end.
@@ -391,8 +391,7 @@ folder, the name and an extension of 4 characters would be longer.
   breakpoint, the menu) is not seen by the C64.
 - `session/joystick_set`: the port's five lines become exactly these and stay until changed.
 - `at_cycle` is refused: the device has no cycle-timed input.
-- The keys and lines are the sources the base's REST `machine:input` uses too: a release there lets go
-  of what this connection pressed, and the other way round.
+- A reset by any way, the menu's too, lets go of every key and line this connection holds.
 - A base without key input (before base 4.4) or a host without the sources: -32013.
 
 #### Not served

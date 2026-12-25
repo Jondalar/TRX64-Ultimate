@@ -3081,7 +3081,7 @@ int mon_exec(const char *cmd, sbuf_t *out, mon_pending_t *p)
     if (is_one_of(op, na)) {
         err(out, k.t[0], ": not available on this host");
         if (m_streq(op, "reset") || m_streq(op, "power") || m_streq(op, "mount") || m_streq(op, "eject")) {
-            sb_put(out, " (trxmon; the Ultimate's REST API does media and machine: /v1/machine, /v1/drives, /v1/runners)");
+            sb_put(out, " (trxmon; the menu or the RPC does media and machine: session/reset, session/power, media/mount, media/unmount)");
         }
         return MON_ERR;
     }

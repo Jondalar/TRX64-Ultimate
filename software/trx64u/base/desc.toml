@@ -32,6 +32,7 @@ caps = ["iec", "drive_a", "cartridge", "reu", "ring", "uci", "sid_sockets"]
 board_caps = true                      # the board strikes the names its probes deny (T104.2 D3)
 own_volume = true                      # the TRX64U mixer ("Vol Master"), no generic Volume (T160 P4)
 no_tone = true                         # the TRX64-Ultimate bitstream has no host/trx_tone.v
+no_ultimate_rest = true                # issue #69: none of the Ultimate's REST routes (/v1/machine:, runners:, drives, streams, configs, apps, version)
 
 # the C64's picture goes through Gideon's video path, not through the pixel layer: no buffers, no registers
 [video]

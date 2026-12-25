@@ -272,6 +272,16 @@ Karte beschreibt den Flash aus dem C64. Nicht einzeln gemeldet: Start der gedump
 | U48-S4 | **Neuer Bitstream** (Port-Fix), ohne Tool: das Programm auf der Karte in ihren Flash schreiben lassen, dann aus- und einschalten. | Schreiben laeuft durch, die Daten sind nach dem Einschalten noch da. | Mike | 5 min |
 | U48-S3 | **Neuer Bitstream**, erst nach S2 und S4: die gedumpte `.crt` zurueckschreiben, F5. | "Write complete", "All banks verified OK"; die Karte startet. **Loescht die Karte**, der Dump muss vorher gesichert sein. | Mike | 30 min |
 
+## 1g. U49: trx64u ohne Gideons REST-Routen (Issue #69, SDK 0.8.1)
+
+Den Core des CI-Laufs starten. Details: [U49](todo/U49.md).
+
+| ID | Was | Erwartet | Wer | Dauer |
+|---|---|---|---|---|
+| U49-S1 | Core starten, Menue oeffnen, ein Programm oder eine CRT starten, Reset aus dem Menue. | Alles wie vorher (neues SDK 0.8.1). | Alex | 3 min |
+| U49-S2 | C64RE verbinden, ein Programm laden, Bild und Ton ansehen. | Alles wie vorher. | Alex | 3 min |
+| U49-S3 | Im Browser `http://<board>/v1/version?t=<token>` oeffnen. | 404 "No such route". | Alex | 1 min |
+
 ## 2. Echte Carts am Port (T16 Abschlusssession, T57 B1-B10)
 
 Skript: `tests/cart/t16_session.sh plan | all --write | run --cart X --stages full --write`, Doku T16-board-session.md ("Final session").

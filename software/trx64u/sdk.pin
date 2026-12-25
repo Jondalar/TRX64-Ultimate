@@ -1,6 +1,10 @@
 # The TRX64 SDK that software/trx64u builds against (U18). fetch_sdk.sh checks the tarball against this file and
 # unpacks it into software/trx64u/.sdk/ (not in git).
-# RELEASE: 0.7.5 (base 4.5, ABI major 4, commit ee5c8b1c), the GitHub release sdk_release of the repository sdk_repository. For trx64u (T56): the drive
+# RELEASE: 0.8.1 (base 4.6, ABI major 4, commit 92c722f5), the GitHub release sdk_release of the repository sdk_repository. For trx64u (issue #69):
+# `no_ultimate_rest` in [core] of desc.toml leaves the Ultimate's REST routes out of the app (MultiCore's issue 505, 0.8.0). The base is a kernel and
+# blocks since 0.8.0, and the build takes what the app uses (build/app/sdkblocks.txt); a reset by any way lets go of the keys, joystick lines and mouse
+# buttons that REST or a library holds; the crash guard's mark is a file in the core's folder. 0.8.1 is a fix of the test harness, the same base.
+# Before it: 0.7.5 (base 4.5, ABI major 4, commit ee5c8b1c), the GitHub release sdk-0.7.5. For trx64u (T56): the drive
 # library's "Drive model" (drive.set_model: Auto, 1541, 1571, 1581; MultiCore T332 D3) and the 1571 where the gateware takes a 1 in the drive type
 # register. Since 0.7.1: 0.7.2 the token file read off the UI task; 0.7.3 the harness packs a core with a hooks library with its TOML B's libraries;
 # 0.7.4 an XInput pad plugged in before the start is claimed. API headers as in 0.7.0.
@@ -47,15 +51,15 @@
 # our Gitea registry (U20: Gitea is the archive; a registry upload is Alex's), so the pin names no sdk_package and --download refuses.
 # build.sh checks the unpacked VERSION against source_commit and the hashes below. The SDK ships no app image (since 0.4.0): the app is linked
 # here from the base archive (pack_cor.sh), and base_archive_sha256 is the hash of its lib/libtrxbase.a as VERSION names it.
-sdk_version=0.7.5
-sdk_tarball=trx64-sdk-0.7.5.tar.gz
-sdk_tarball_sha256=ee41eafcbc6d5050b9a2d755d7726c42a27424831825481349f9685015f62fc4
+sdk_version=0.8.1
+sdk_tarball=trx64-sdk-0.8.1.tar.gz
+sdk_tarball_sha256=09ff85c0be14dd9e28fa8b24c711fdab8380f5cd451c4cdab558064d2a0897d0
 source_branch=main
-source_commit=ee5c8b1c
-base_api=4.5
+source_commit=92c722f5
+base_api=4.6
 abi_major=4
-api_headers_sha256=b06c3e04388750757aded47aac3501f5d76aee67d854bd65317487944b888e7b
-base_archive_sha256=baed017f69961ee576071039add4f85fc4f5a2c707a723107bff89081ab79d19
+api_headers_sha256=5e3f7d6ecf7d5f1c1648e0f2e6058e463d63bfd91afbd6b35562a2353edd5c33
+base_archive_sha256=280b5b3c51157b1f9a62c00bfe867cede835a7be60431db9ff1c8241b2b18b02
 # The online search is no sub-app any more (base 4.0, D58): apps/online is linked into the app from app/toml_b.toml. The release's unzip.u2a is not taken.
 sdk_repository=trx64-mc/sdk-foundation
-sdk_release=sdk-0.7.5
+sdk_release=sdk-0.8.1
