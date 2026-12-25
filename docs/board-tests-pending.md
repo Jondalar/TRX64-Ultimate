@@ -266,7 +266,8 @@ a directory, a BASIC PRG, a machine-code PRG, an 8 KiB CRT, an EasyFlash CRT, th
 |---|---|---|---|---|
 | U48-S1 | Karte mit laufendem Programm, Dump Cartridge. | Keine Meldung "No cartridge"; "C64MegaCart", 256 Baenke. | Mike | 2 min |
 | U48-S2 | F3, als Typ 88 dumpen, die `.crt` starten. | 256 Baenke gelesen; das Programm laeuft wie von der Karte. | Mike | 10 min |
-| U48-S3 | Erst nach S2: die gedumpte `.crt` zurueckschreiben, F5. | "Write complete", "All banks verified OK"; die Karte startet. **Loescht die Karte**, der Dump muss vorher gesichert sein. | Mike | 30 min |
+| U48-S4 | **Neuer Bitstream** (Port-Fix), ohne Tool: das Programm auf der Karte in ihren Flash schreiben lassen, dann aus- und einschalten. | Schreiben laeuft durch, die Daten sind nach dem Einschalten noch da. | Mike | 5 min |
+| U48-S3 | **Neuer Bitstream**, erst nach S2 und S4: die gedumpte `.crt` zurueckschreiben, F5. | "Write complete", "All banks verified OK"; die Karte startet. **Loescht die Karte**, der Dump muss vorher gesichert sein. | Mike | 30 min |
 
 ## 2. Echte Carts am Port (T16 Abschlusssession, T57 B1-B10)
 
