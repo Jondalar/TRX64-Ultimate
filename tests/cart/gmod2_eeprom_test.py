@@ -9,15 +9,11 @@ they are already there, erases the chip with ERAL and expects $FFFF).
 Three loads therefore cover write, sequential read, ERAL and the write-back
 in both directions.
 
-TRX64 Ultimate port: the Ultimate app keeps the EEPROM inside the CRT, as a
-2 KiB CHIP packet at load address $DE00 (io/c64/c64_crt.cc, find_eeprom adds
-a blank one when the file has none), not in a .eep beside it; the bitstream
-reports every EEPROM write to the app, which writes the CRT back like a
-flash change. So the write-back check reads the app's console line and then
-the $DE00 packet of the CRT fetched over FTP (byte 2n is the high half of
-word n, c64_eeprom_93c86.v). The board harness is easyflash_eapi_test.Board.
-
-Usage: `install` puts gmod2_eeprom.crt on the board, `run` drives the board.
+The EEPROM lies inside the CRT, as a 2 KiB CHIP packet at load address $DE00;
+the base adds a blank one when the file has none and writes the CRT back after an
+EEPROM write like after a flash change. The write-back check reads the $DE00
+packet of the CRT fetched over FTP (byte 2n is the high half of word n,
+c64_eeprom_93c86.v). The board harness is easyflash_eapi_test.Board.
 """
 
 from __future__ import annotations
@@ -29,9 +25,8 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-from easyflash_eapi_test import (Board, Failure, add_board_arguments, alternate,  # noqa: E402
-                                 assemble as assemble_source, check, check_writeback, chip,
-                                 crt_packets, whole_chip)
+from easyflash_eapi_test import (Board, Failure, alternate, assemble as assemble_source, check, chip,  # noqa: E402
+                                 crt_packets, trx, whole_chip)
 from flash_amd_test import CARTS, ROUTINE_PAGES, bank0                # noqa: E402
 
 SOURCE = HERE / "gmod2_eeprom_write.asm"
@@ -42,7 +37,6 @@ STATE_DONE = 0x44
 STATUS_WRITTEN = 1
 STATUS_PERSISTED = 2
 DONE_TIMEOUT_SECONDS = 15.0
-COMMIT_TIMEOUT_SECONDS = 15.0
 
 # Shared with gmod2_eeprom_write.asm: words FIRST_WORD.. and their values.
 FIRST_WORD = 5
@@ -70,11 +64,11 @@ def build() -> bytes:
 
 
 def run_once(board: Board, number: int) -> int:
-    print(f"load {number}: run_crt {board.path(CRT_NAME)}")
+    print(f"load {number}: {board.paths[CRT_NAME]}")
     board.start(CRT_NAME, 6)
     end = time.monotonic() + DONE_TIMEOUT_SECONDS
     while True:
-        r = board.ram(RESULT, 6)
+        r = board.read(RESULT, 6)
         if r[0] == STATE_DONE:
             break
         if time.monotonic() > end:
@@ -86,7 +80,7 @@ def run_once(board: Board, number: int) -> int:
                f"{status} (word 5 was ${r[4]:02X}{r[5]:02X})")
     ok &= check("words read back", r[2] == 0, f"mismatches={r[2]}")
     ok &= check("ready after programming", r[3] == 0, f"timeouts={r[3]}")
-    ok &= check_writeback(board, COMMIT_TIMEOUT_SECONDS)
+    board.written_back()
     image = board.download(CRT_NAME)
     if image is not None:
         eeprom = crt_packets(image).get(EEPROM_KEY)
@@ -103,11 +97,9 @@ def run_once(board: Board, number: int) -> int:
 
 def run(board: Board) -> None:
     board.autosave_on()
-    try:
-        alternate([run_once(board, n) for n in (1, 2, 3)])
-        print("PASS: EEPROM write and ERAL both survived the CRT write-back")
-    finally:
-        board.autosave_restore()
+    board.install(CRT_NAME, build())
+    alternate([run_once(board, n) for n in (1, 2, 3)])
+    print("PASS: EEPROM write and ERAL both survived the CRT write-back")
 
 
 def main() -> int:
@@ -115,26 +107,16 @@ def main() -> int:
     sub = parser.add_subparsers(dest="action", required=True)
     p_build = sub.add_parser("build")
     p_build.add_argument("output", type=Path)
-    p_install = sub.add_parser("install")
-    p_run = sub.add_parser("run")
-    for p in (p_install, p_run):
-        add_board_arguments(p)
+    sub.add_parser("run", help="run the test on the board (TRX64_HOST, see tests/board.py)")
     args = parser.parse_args()
     try:
         if args.action == "build":
             args.output.write_bytes(build())
             print(f"wrote {args.output}")
-        elif args.action == "install":
-            board = Board(args.host, args.dir, jtag=False)
-            board.upload(CRT_NAME, build())
-            print(f"wrote {board.path(CRT_NAME)} on {args.host}")
         else:
-            board = Board(args.host, args.dir)
-            try:
+            with Board() as board:
                 run(board)
-            finally:
-                board.close()
-    except Failure as exc:
+    except (Failure, trx.BoardError, trx.TrxmonError) as exc:
         print(f"FAIL: {exc}", file=sys.stderr)
         return 1
     return 0

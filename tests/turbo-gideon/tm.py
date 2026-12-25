@@ -1,57 +1,56 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""REST driver for turbomeas.prg on a real Ultimate (Gideon's core).
+"""Driver for turbomeas.prg on the board (TRX64_HOST, see tests/board.py). data/ holds Gideon's core,
+read with this program over his REST.
 
-    tm.py run                      start turbomeas.prg from USB
-    tm.py cfg <item> <value>       set a "U64 Specific Settings" item (memory only)
+    tm.py run                      start turbomeas.prg
+    tm.py cfg <item> <value>       set a setting (it stays)
     tm.py measure d031|- d011 tenths k
     tm.py irq d031|- d011 line samples
     tm.py speeds d011 tenths       $D031 index 0..15, bit 7 = 0 and 1
 """
-import json, os, sys, time, urllib.parse, urllib.request
+import atexit, json, os, sys, time
 
-IP = os.environ.get("TM_IP", "192.0.2.189")
-BASE = f"http://{IP}/v1"
-PRG = "/USB1/xander/turbomeas.prg"
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.dirname(HERE))
+from board import Board  # noqa: E402
+
+PRG = os.path.join(HERE, "turbomeas.prg")
+_board = None
 CIA_HZ = 985248.0
 
 
-def req(method, path, **q):
-    url = BASE + path + ("?" + urllib.parse.urlencode(q) if q else "")
-    r = urllib.request.Request(url, method=method)
-    with urllib.request.urlopen(r, timeout=20) as f:
-        return f.read()
+def board():
+    """The connection, opened at the first use; at the end the settings go back."""
+    global _board
+    if _board is None:
+        _board = Board()
+        atexit.register(_board.close)
+    return _board
 
 
 def rd(addr, n):
-    return req("GET", "/machine:readmem", address=f"{addr:04X}", length=str(n))
+    return board().read(addr, n)
 
 
 def wr(addr, data):
-    req("PUT", "/machine:writemem", address=f"{addr:04X}", data=bytes(data).hex())
+    board().write(addr, data)
 
 
 def cfg(item, value):
-    p = "/configs/" + urllib.parse.quote("U64 Specific Settings") + "/" + urllib.parse.quote(item)
-    return json.loads(req("PUT", p, value=value))
+    board().set(item, str(value).strip())
+
+
+def reset():
+    board().reset("soft")
 
 
 def run():
     wr(0xC00E, [0])
-    local = os.environ.get("TM_PRG_LOCAL")      # a file from this Mac: sent as the request body
-    if local:
-        r = urllib.request.Request(BASE + "/runners:run_prg", data=open(local, "rb").read(), method="POST",
-                                   headers={"Content-Type": "application/octet-stream"})
-        urllib.request.urlopen(r, timeout=30).read()
-    else:
-        req("PUT", "/runners:run_prg", file=PRG)
-    for _ in range(50):
-        time.sleep(0.2)
-        if rd(0xC00E, 1)[0] == 0xA5:
-            break
-    else:
+    board().run_prg("turbomeas.prg", open(PRG, "rb").read())
+    if not board().wait(0xC00E, 0xA5, 10):
         raise SystemExit("turbomeas did not start")
-    time.sleep(float(os.environ.get("TM_HOLD_WAIT", "2.5")))  # past the post-reset 1 MHz hold (2^22 PHI2 cycles = 4.26 s: TM_HOLD_WAIT=5)
+    time.sleep(float(os.environ.get("TM_HOLD_WAIT", "5")))  # past the post-reset 1 MHz hold (2^22 PHI2 cycles = 4.26 s)
 
 
 def command(cmd, timeout=60, **p):
@@ -108,7 +107,8 @@ def main():
     if a[0] == "run":
         run()
     elif a[0] == "cfg":
-        print(cfg(a[1], a[2]))
+        board().op("settings.set", key=a[1], value=a[2])
+        print(board().setting(a[1]))
     elif a[0] == "measure":
         print(json.dumps(measure(h(a[1]), int(a[2], 16), int(a[3]), int(a[4]))))
     elif a[0] == "irq":

@@ -2,36 +2,28 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """VICE cartridge test programs on the C64U with the TRX64 bitstream.
 
-    tests/run_cart_tests.sh vice_testprogs         (or: <jtag venv>/bin/python tests/cart/vice_testprogs.py)
-    vice_testprogs.py [--only NAME ...] [--group G ...] [--all] [--list]
+    tests/cart/vice_testprogs.py [--only NAME ...] [--group G ...] [--all] [--list]
 
 A baseline of icepi's cartridge model (cores/icepi/c64_cartridge.v, mapped by
 designs/c64_basic/cart_slot.v) against the cartridge tests of the VICE
 testprogs (C64-carts, C64-freezer, C64-bankio, C64-openio). For each test:
 
-- a CRT is started over REST (POST /v1/runners:run_crt with the file as body;
-  it lands in /Temp, so the app never writes it back), or the machine is
-  rebooted (PUT /v1/machine:reboot) for the tests that want no cartridge;
+- a CRT is uploaded and started over the RPC (tests/board.py), or the machine
+  is reset without a cartridge for the tests that want none;
 - a .prg (the tests that run beside a "dummy" cartridge, or without one) is
-  put into C64 RAM over JTAG once BASIC says READY, and RUN is typed through
-  the keyboard buffer, as tests/lorenz.py does;
+  put into C64 RAM once BASIC says READY, and RUN is typed;
 - the verdict is what the test's own source defines. Most VICE tests write
   their result to $D7FF (the VICE debug cartridge, not on this machine) and
-  show it as the border colour; the border is read from the VIC shadow on the
-  state bus (tools/trxdbg.py sb, read while the machine is paused for a few
-  JTAG scans). Tests with their own output on screen are read from screen RAM;
+  show it as the border colour, which session/state gives. Tests with their own output on screen are read from screen RAM;
   the VIC mapping tests are compared with the VICE reference screenshots
-  (C64-carts/ultimax/references) through the Ultimate's video stream
-  (tools/stream_shot.py).
+  (C64-carts/ultimax/references) through the video stream.
 
 Types the model lacks (cart_slot.v's CART_TYPE -> CRT id map refuses them, or
 the CRT id is not one of the model's) are recorded as "unsupported", not run;
 --all runs them anyway. Tests that need the freeze button or a person looking
-are recorded as "manual". At the end the machine is rebooted so no cartridge
-stays loaded.
+are recorded as "manual". At the end no cartridge stays loaded.
 
-Never writes the board's flash: only REST cartridge starts and reboots, JTAG
-reads and writes of C64 RAM, and the machine pause.
+"Save Changed Cartridge" is Off for the run: no file is written back.
 
 Results go to stdout and .cache/vice_testprogs/results.txt (with the screen
 of every test that did not pass); screenshots to .cache/vice_testprogs/.
@@ -39,19 +31,17 @@ of every test that did not pass); screenshots to .cache/vice_testprogs/.
 from __future__ import annotations
 
 import argparse
-import json
 import os
-import subprocess
 import sys
 import time
-import urllib.error
-import urllib.request
 from dataclasses import dataclass, field
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
-HOST = os.environ.get("TRX64_HOST", "192.0.2.189")
+sys.path.insert(0, str(HERE.parent))
+import board as trx  # noqa: E402
+
 VICE = Path(os.environ.get("VICE_TESTPROGS", Path.home() / "Development/C64/Tools/vice/testprogs"))
 CACHE = ROOT / ".cache" / "vice_testprogs"
 
@@ -103,106 +93,33 @@ def inject_eapi(crt: bytes) -> bytes:
 # The board
 # ---------------------------------------------------------------------------
 
-def _trxdbg():
-    sys.path.insert(0, str(ROOT / "tools"))
-    import trxdbg  # noqa: E402  (needs the JTAG venv: tests/run_cart_tests.sh)
-    return trxdbg
-
-
-class Board:
-    def __init__(self, host: str = HOST):
-        self.host = host
-        self.t = _trxdbg()
-        self.d = self.t.Dbg()
-
-    def close(self):
-        self.d.close()
-
-    # REST
-    def http(self, method: str, path: str, body: bytes | None = None) -> bytes:
-        req = urllib.request.Request(f"http://{self.host}{path}", data=body, method=method)
-        if body is not None:
-            req.add_header("Content-Type", "application/octet-stream")
-        with urllib.request.urlopen(req, timeout=30) as r:
-            return r.read()
-
-    def run_crt(self, path: Path, eapi: bool = False) -> None:
+class Board(trx.Board):
+    def start_crt(self, path: Path, eapi: bool = False) -> None:
         data = path.read_bytes()
-        if eapi:
-            data = inject_eapi(data)
-        reply = json.loads(self.http("POST", "/v1/runners:run_crt", data))
-        if reply.get("errors"):
-            raise RuntimeError(f"run_crt {path.name}: {reply['errors']}")
+        self.run_crt(path.name, inject_eapi(data) if eapi else data)
 
-    def reboot(self) -> None:
-        self.http("PUT", "/v1/machine:reboot")
+    def machine(self) -> dict:
+        s = self.call("session/state")
+        return {"border": s["vic"]["border"], "bg": s["vic"]["background"], "pc": s["cpu"]["pc"]}
 
-    # JTAG
-    def ram(self, addr: int, n: int) -> bytes:
-        return bytes(v & 0xFF for v in self.d.read_many(range(addr, addr + n)))
-
-    def screen(self, base: int = 0x0400) -> list[str]:
-        data = self.ram(base, 1000)
-        return ["".join(self.t.screen_char(c) for c in data[r * 40:r * 40 + 40]).rstrip() for r in range(25)]
-
-    def state(self) -> dict:
-        """VIC registers, CPU and cartridge registers from the state bus, read
-        while the machine is paused (the shadows follow it only then)."""
-        d = self.d
-        d.machine_pause(True)
-        try:
-            for _ in range(50):
-                if d.read(self.t.MACHINE) & self.t.MACHINE_PAUSED:
-                    break
-            glue = d.sb_words(0, 1)[0]
-            cpu = d.sb_words(1, 3)
-            vic = b"".join(w.to_bytes(4, "little") for w in d.sb_words(2, 12))
-            cart = d.sb_words(7, 1)[0]
-        finally:
-            d.machine_pause(False)
-        return {"border": vic[0x20] & 15, "bg": vic[0x21] & 15, "d018": vic[0x18], "pc": cpu[1] & 0xFFFF,
-                "cart": glue >> 3 & 1, "game": glue >> 1 & 1, "exrom": glue >> 2 & 1,
-                "reg0": cart & 0xFF, "reg1": cart >> 8 & 0xFF, "p01": cpu[2] >> 8 & 0xFF}
-
-    def wait_ready(self, timeout: float = 8.0) -> bool:
-        end = time.time() + timeout
-        while time.time() < end:
-            if any(l.startswith("READY.") for l in self.screen()[3:10]):
-                return True
-            time.sleep(0.5)
-        return False
-
-    def run_prg(self, prg: bytes) -> None:
+    def poke_prg(self, prg: bytes) -> None:
+        """The program into RAM and RUN typed: no reset, the cartridge stays as it is (runtime/run_prg resets first)."""
         load = prg[0] | prg[1] << 8
-        body = prg[2:]
-        self.d.write_bytes(load, body)
-        end = load + len(body)
-        for zp in (0x2D, 0x2F, 0x31):
-            self.d.write(zp, end & 0xFF)
-            self.d.write(zp + 1, end >> 8)
-        for i, ch in enumerate("RUN\r"):
-            self.d.write(0x0277 + i, ord(ch))
-        self.d.write(0x00C6, 4)
-
-    def type_text(self, text: str) -> None:
-        """Through the KERNAL's keyboard buffer ($0277, ten bytes), ten at a time."""
-        for at in range(0, len(text), 10):
-            end = time.time() + 5
-            while self.d.read(0x00C6) & 0xFF and time.time() < end:
-                time.sleep(0.05)
-            part = text[at:at + 10]
-            for i, ch in enumerate(part):
-                self.d.write(0x0277 + i, 0x0D if ch == "\r" else ord(ch))
-            self.d.write(0x00C6, len(part))
+        end = load + len(prg) - 2
+        self.write(load, prg[2:])
+        self.write(0x2D, [end & 0xFF, end >> 8] * 3)
+        self.type("RUN\r")
 
     def shot(self, out: Path) -> bool:
-        r = subprocess.run(["python3", str(ROOT / "tools" / "stream_shot.py"), self.host, str(out)],
-                           capture_output=True, text=True, timeout=60)
-        return r.returncode == 0 and out.exists()
+        try:
+            trx.save_png(out, self.picture())
+        except trx.BoardError:
+            return False
+        return True
 
 
 # ---------------------------------------------------------------------------
-# Picture comparison (system python3 with PIL, as tools/stream_shot.py)
+# Picture comparison (PIL)
 # ---------------------------------------------------------------------------
 
 PEPTO = [0x000000, 0xFFFFFF, 0x68372B, 0x70A4B2, 0x6F3D86, 0x588D43, 0x352879, 0xB8C76F,
@@ -254,7 +171,7 @@ def compare_pictures(ref: str, shot: str) -> dict:
 class Test:
     name: str
     group: str
-    crt: str | None = None          # relative to VICE, started over REST
+    crt: str | None = None          # relative to VICE
     prg: str | None = None          # relative to VICE, RUN after READY
     type_: str | None = None        # typed after READY instead (a SYS into the cartridge)
     check: str = "border"           # border | tamtest | picture | screen | pc | alive | ocean_io | manual | unsupported
@@ -380,36 +297,41 @@ def type_of(t: Test) -> str:
 
 # ---------------------------------------------------------------------------
 
+def restart(b: Board) -> None:
+    """The machine from power-up, without a cartridge."""
+    b.remove_cart()
+
+
 def run_test(b: Board, t: Test) -> tuple[str, str, list[str]]:
     """(result, detail, screen)"""
-    if t.check == "border" and b.state()["border"] in t.pass_c:
+    if t.check == "border" and b.machine()["border"] in t.pass_c:
         # A reset leaves the VIC registers alone: get the last test's pass
         # colour off the border first (the KERNAL's reset sets 14).
-        b.reboot()
+        restart(b)
         time.sleep(3.0)
     if t.crt:
-        b.run_crt(VICE / t.crt, t.eapi)
+        b.start_crt(VICE / t.crt, t.eapi)
         time.sleep(1.0)
     else:
-        b.reboot()
+        restart(b)
         time.sleep(3.0)
     if t.prg:
         if not b.wait_ready(10):
             return "FAIL", "no READY after start", b.screen()
-        b.run_prg((VICE / t.prg).read_bytes())
+        b.poke_prg((VICE / t.prg).read_bytes())
     elif t.type_:
         if not b.wait_ready(10):
             return "FAIL", "no READY after start", b.screen()
-        b.type_text(t.type_)
+        b.type(t.type_)
     time.sleep(t.settle)
 
     if t.check == "border":
         end = time.time() + t.timeout
         while True:
-            s = b.state()
+            s = b.machine()
             if s["border"] in t.pass_c:
                 time.sleep(1.0)                 # a late mismatch would still turn it
-                s = b.state()
+                s = b.machine()
                 if s["border"] in t.pass_c:
                     return "pass", f"border {s['border']}", b.screen()
             if s["border"] in t.fail_c:
@@ -421,10 +343,10 @@ def run_test(b: Board, t: Test) -> tuple[str, str, list[str]]:
     if t.check == "tamtest":
         end = time.time() + t.timeout
         while time.time() < end:
-            s = b.state()
+            s = b.machine()
             if s["border"] in (RED, WHITE, LRED) or s["bg"] == RED:
                 return "FAIL", f"border {s['border']} background {s['bg']}", b.screen()
-            scr = b.ram(0x0400, 0x58)
+            scr = b.read(0x0400, 0x58)
             # .lscre: broken RAM bits as $FF at $0400-$0407, colour RAM bits at
             # $0428-$042F (bits 7-4 always "broken"); then $0450 blinks
             if scr[0x50] in (0x20, 0xFF) and s["pc"] < 0xD000 and s["pc"] >= 0x0400 or scr[0x50] == 0xFF:
@@ -447,7 +369,7 @@ def run_test(b: Board, t: Test) -> tuple[str, str, list[str]]:
     if t.check == "alive":
         pcs = []
         for _ in range(10):
-            s = b.state()
+            s = b.machine()
             pcs.append(s["pc"])
             time.sleep(0.2)
         # the program, or the KERNAL's IRQ entry ($FF48) and exit ($EA81)
@@ -460,7 +382,7 @@ def run_test(b: Board, t: Test) -> tuple[str, str, list[str]]:
         hits = 0
         pcs = []
         for _ in range(10):
-            s = b.state()
+            s = b.machine()
             pcs.append(s["pc"])
             hits += t.pc[0] <= s["pc"] <= t.pc[1]
             time.sleep(0.2)
@@ -475,20 +397,16 @@ def run_test(b: Board, t: Test) -> tuple[str, str, list[str]]:
             return "FAIL", "no picture from the video stream", b.screen()
         if not t.ref:
             return "judged", f"picture {out.name}", b.screen()
-        r = subprocess.run(["python3", str(Path(__file__)), "_compare", str(VICE / t.ref), str(out)],
-                           capture_output=True, text=True, timeout=300)
-        if r.returncode:
-            return "FAIL", f"compare: {r.stderr.strip()[-200:]}", b.screen()
-        c = json.loads(r.stdout)
+        c = compare_pictures(str(VICE / t.ref), str(out))
         pct = 100.0 * c["bad"] / c["of"]
         res = "pass" if c["bad"] == 0 else "FAIL"
         return res, f"{c['bad']} of {c['of']} pixels differ ({pct:.2f} %) at offset {c['dx']},{c['dy']}", b.screen()
 
     if t.check == "screen":
-        s = b.state()
+        s = b.machine()
         CACHE.mkdir(parents=True, exist_ok=True)
         shot = f", picture {t.name}.png" if b.shot(CACHE / f"{t.name}.png") else ""
-        return "judged", f"border {s['border']}, cart {s['cart']} GAME {s['game']} EXROM {s['exrom']}{shot}", b.screen()
+        return "judged", f"border {s['border']}{shot}", b.screen()
 
     raise ValueError(t.check)
 
@@ -519,11 +437,12 @@ def main(argv=None) -> int:
             else:
                 if b is None:
                     b = Board()
+                    b.set("Save Changed Cartridge", "Off")
                 try:
                     res, detail, screen = run_test(b, t)
                     if res == "FAIL" and t.check != "picture" and b.shot(CACHE / f"{t.name}.png"):
                         detail += f", picture {t.name}.png"
-                except (OSError, urllib.error.URLError, RuntimeError) as exc:
+                except (OSError, trx.BoardError, trx.TrxmonError, RuntimeError) as exc:
                     res, detail, screen = "error", repr(exc), []
                 if t.check == "unsupported":
                     detail = f"{t.why}; ran anyway: {res}, {detail}"
@@ -541,7 +460,7 @@ def main(argv=None) -> int:
     finally:
         if b is not None:
             try:
-                b.reboot()                  # no cartridge stays loaded
+                restart(b)                  # no cartridge stays loaded
             finally:
                 b.close()
     summary = ", ".join(f"{k} {v}" for k, v in sorted(counts.items()))
@@ -551,7 +470,4 @@ def main(argv=None) -> int:
 
 
 if __name__ == "__main__":
-    if len(sys.argv) == 4 and sys.argv[1] == "_compare":
-        print(json.dumps(compare_pictures(sys.argv[2], sys.argv[3])))
-        sys.exit(0)
     sys.exit(main())

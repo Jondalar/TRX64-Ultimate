@@ -1,5 +1,7 @@
 # T53 session at Till's: our core on an Ultimate 64 Elite II (XC7A100T)
 
+**2026-12-25 (U49):** the scripts named here are removed: they drove the firmware with Gideon's application over its REST routes, which trx64u does not have. This text is history.
+
 **Status:** prepared 2026-10-04 for 2026-10-05 17:00 CEST, not run on the board. **Task:** TODO T53 (build is done, CI run 362; this is its
 first board test), T35 (tape port), T38/T50 (keyboard on P7). **Scripts:** `tools/ue2_session.sh` (`ue2_session.py`, `ue2_checks.py`,
 `ue2_trxdbg.py`, fake board `ue2_fake.py`). **Offline test:** `tests/ue2/ue2_selftest.sh` (all pass; no hardware).

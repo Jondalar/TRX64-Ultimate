@@ -1,5 +1,7 @@
 # T16 board session: Alex's real cartridges
 
+**2026-12-25 (U49):** the scripts named here are removed: they drove the firmware with Gideon's application over its REST routes, which trx64u does not have. This text is history.
+
 **Status:** first session 2026-10-04 (results at the end); completion built 2026-10-05 (`T16-cartridge-port.md` §13.11); the
 final session (§Final session below) is open. Script: `tests/cart/t16_session.py` (wrapper `tests/cart/t16_session.sh`,
 simulation `t16_sim.py`). Offline test: `tests/cart/t16_session.sh selftest` (67 cases: 4 carts read-only, write stages, the full

@@ -1,30 +1,27 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Memory lenses on the board (T21 §3.4.1): REST machine:readmem with lens=cpu|cart|io|rom
-on an emulated cartridge, running and with the freeze menu up, against the bytes the
-simulation's test CRTs hold (designs/c64_basic/sim/cart/carts.py: every ROM chip is filled
-with P(bank, half, offset), one value per 256-byte page).
+"""Memory lenses on the board (T21 §3.4.1): session/read_memory with lens cpu, cart and rom on an
+emulated cartridge, running and paused, against the bytes the simulation's test CRTs hold
+(designs/c64_basic/sim/cart/carts.py: every ROM chip is filled with P(bank, half, offset), one value
+per 256-byte page).
 
     carts.py --emit DIR easyflash easyflash_xl     (once, in designs/c64_basic/sim/cart)
     lens_board.py DIR [name ...]                   (default: easyflash easyflash_xl)
 
-Per cartridge: the CRT is started with PUT /v1/runners:run_crt (carts_board.run), then the
-EasyFlash registers are set by REST writemem (mode 16K, a bank), and
-  - lens=cart $8000/$A000/$E000 equal P(bank, half, i)
-  - lens=cpu $8000/$A000 equal the cartridge (16K mode, $01 = $37), $E000 equals lens=rom
-  - lens=cpu equals the default readmem (Gideon's DMA bus read) where the PLA maps the cartridge
-  - the default readmem without lens is unchanged ($8000 shows the cartridge in 16K mode)
-and all of it again with the freeze menu open (PUT /v1/machine:menu_button). TRX64_HOST as in
-carts_board.py. Needs no JTAG.
+Per cartridge: the CRT is started (carts_board.run), then the EasyFlash registers are set (mode 16K, a
+bank), and
+  - lens cart $8000/$A000/$E000 equal P(bank, half, i)
+  - lens cpu $8000/$A000 equal the cartridge (16K mode, $01 = $37), $E000 equals lens rom
+and all of it again with the machine paused. TRX64_HOST as in tests/board.py.
 """
-import os
 import sys
 import time
+from pathlib import Path
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 import carts_board as cb  # noqa: E402
-
-HOST = cb.HOST
+from board import Board  # noqa: E402
 
 
 def P(bank, half, off):
@@ -33,17 +30,6 @@ def P(bank, half, off):
 
 def exp(bank, half, n=0x200):
     return bytes(P(bank, half, o) for o in range(n))
-
-
-def rd(addr, n, lens=None):
-    q = "/v1/machine:readmem?address=%04X&length=%d" % (addr, n)
-    if lens:
-        q += "&lens=" + lens
-    return cb.http("GET", q)
-
-
-def wr(addr, v):
-    cb.http("PUT", "/v1/machine:writemem?address=%04X&data=%02X" % (addr, v))
 
 
 fails = 0
@@ -57,41 +43,32 @@ def check(what, got, want):
     print("  %-46s %s%s" % (what, "ok" if ok else "FAILED", "" if ok else "\n    got  %s\n    want %s" % (got[:24].hex(), want[:24].hex())))
 
 
-def checks(tag, bank):
+def checks(b, tag, bank):
     n = 0x200
-    check(tag + "lens=cart $8000 (ROML)", rd(0x8000, n, "cart"), exp(bank, 0, n))
-    check(tag + "lens=cart $A000 (ROMH)", rd(0xA000, n, "cart"), exp(bank, 1, n))
-    check(tag + "lens=cart $E000 (ROMH)", rd(0xE000, n, "cart"), exp(bank, 1, n))
-    check(tag + "lens=cpu $8000 (16K: ROML)", rd(0x8000, n, "cpu"), exp(bank, 0, n))
-    check(tag + "lens=cpu $A000 (16K: ROMH)", rd(0xA000, n, "cpu"), exp(bank, 1, n))
-    check(tag + "lens=cpu $E000 = lens=rom (KERNAL)", rd(0xE000, n, "cpu"), rd(0xE000, n, "rom"))
-    # the default read is a bus cycle: a cartridge line not cached yet reads stale the first time
-    # (cart_slot.v holds only the CPU), so it is read twice and the second answer is compared
-    rd(0x8000, n)
-    check(tag + "lens=cpu $8000 = default readmem (2nd)", rd(0x8000, n, "cpu"), rd(0x8000, n))
-    rd(0xA000, n)
-    check(tag + "lens=cpu $A000 = default readmem (2nd)", rd(0xA000, n, "cpu"), rd(0xA000, n))
-    check(tag + "default readmem $8000 unchanged", rd(0x8000, n), exp(bank, 0, n))
+    check(tag + "lens cart $8000 (ROML)", b.read(0x8000, n, "cart"), exp(bank, 0, n))
+    check(tag + "lens cart $A000 (ROMH)", b.read(0xA000, n, "cart"), exp(bank, 1, n))
+    check(tag + "lens cart $E000 (ROMH)", b.read(0xE000, n, "cart"), exp(bank, 1, n))
+    check(tag + "lens cpu $8000 (16K: ROML)", b.read(0x8000, n, "cpu"), exp(bank, 0, n))
+    check(tag + "lens cpu $A000 (16K: ROMH)", b.read(0xA000, n, "cpu"), exp(bank, 1, n))
+    check(tag + "lens cpu $E000 = lens rom (KERNAL)", b.read(0xE000, n, "cpu"), b.read(0xE000, n, "rom"))
 
 
-def one(d, name, bank):
+def one(b, d, name, bank):
+    global fails
     print("%s, bank %d" % (name, bank))
-    if not cb.run(d, name):
-        global fails
+    if not cb.run(b, d, name):
         fails += 1
         return
-    wr(0xDE02, 0x07)                    # 16K, $01 is $37 under BASIC
-    wr(0xDE00, bank & 0xFF)
+    b.write(0xDE02, [0x07], "io")       # 16K, $01 is $37 under BASIC
+    b.write(0xDE00, [bank & 0xFF], "io")
     time.sleep(0.2)
-    checks("running: ", bank)
-    cb.http("PUT", "/v1/machine:menu_button")
-    time.sleep(2)
+    checks(b, "running: ", bank)
+    b.call("debug/pause")
     try:
-        checks("frozen:  ", bank)
+        checks(b, "paused:  ", bank)
     finally:
-        cb.http("PUT", "/v1/machine:menu_button")
-        time.sleep(1)
-    wr(0xDE00, 0)
+        b.call("debug/continue")
+    b.write(0xDE00, [0], "io")
 
 
 def main():
@@ -101,8 +78,11 @@ def main():
     d = sys.argv[1]
     names = sys.argv[2:] or ["easyflash", "easyflash_xl"]
     banks = {"easyflash": 2, "easyflash_xl": 100}
-    for n in names:
-        one(d, n, banks.get(n, 1))
+    with Board() as b:
+        b.set("Save Changed Cartridge", "Off")
+        for n in names:
+            one(b, d, n, banks.get(n, 1))
+        b.remove_cart()
     print("all passed" if not fails else "%d failed" % fails)
     return 1 if fails else 0
 
