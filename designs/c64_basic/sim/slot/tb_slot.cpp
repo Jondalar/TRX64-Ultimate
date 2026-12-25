@@ -8,6 +8,8 @@
 //   tb_slot ef      EasyFlash-like, ultimax at reset: IO2 RAM, IO1 read back,
 //                   flash command sequence reaches the cart (ROM_WR_EN 1), VIC
 //                   fetches from ROMH, bank switch, 16K
+//   tb_slot mega    a C64MegaCart whose program saves into its flash (issue #75): GAME comes within the write
+//                   cycle, MEGA_DLY ticks after it (default 1); every byte reaches the flash, none the RAM
 //   tb_slot ef_ro   the same with ROM_WR_EN 0: no flash write reaches the cart
 //   tb_slot pause   ef, then the machine pause: park state, app DMA reads of the
 //                   cart (one PHI2 pulse per byte), resume
@@ -228,6 +230,52 @@ static void test_openbus()
         CHECK(n[0x5C] > 128, "IO%d: only %d reads are the idle fetch", io, n[0x5C]);
     }
     CHECK(top->n_cpu_rd >= 512, "only %u routed reads", top->n_cpu_rd);
+}
+
+// Issue #75: a C64MegaCart's own program saves into its flash. GAME comes within the write cycle; every byte has to reach the flash, and the RAM
+// below $E000 must stay as it was (a C64's PLA takes the RAM's CAS away). One run for each delay of GAME, in ticks of 31.7 ns.
+static void test_mega()
+{
+    int only = getenv("MEGA_DLY") ? atoi(getenv("MEGA_DLY")) : 1;
+    top->game_dly = only;
+    power_on(4, 0x0, 0xF, true, "mega.bin", 0, 0);
+    CHECK(wait_for(0xC302, 0xAA, 150), "MegaCart program did not finish");
+    int bad = 0, ram = 0;
+    for (int i = 0; i < 256; i++) {
+        if (peek(0xC000 + i) != (i ^ 0x5A)) bad++;
+        if (peek(0xC200 + i) != 0x77) ram++;
+    }
+    printf("GAME after %d ticks: flash bytes wrong %d of 256, RAM bytes overwritten %d of 256, $EAAA %02X\n", only, bad, ram, peek(0xC300));
+    printf("ROMH as WE#: %u pulses outside a write (longest %u ticks, last {PHI2,A} %05X), shortest write pulse %u ticks\n",
+           top->n_we_bad, top->we_bad_max, top->we_bad_a, top->we_min);
+    CHECK(top->n_we_bad == 0, "%u ROMH pulses outside a CPU write reach the flash as writes", top->n_we_bad);
+    CHECK(bad == 0, "%d bytes did not reach the flash", bad);
+    CHECK(ram == 0 && peek(0xC300) == 0x77, "%d bytes of the RAM below were overwritten", ram);
+    uint8_t c0 = peek(0xC301);
+    run_us(500);
+    CHECK(peek(0xC301) != c0, "the program does not go on");
+    // the same through the app's DMA while the machine is paused, as trex_crt's FLASH writes
+    top->halt_req = 1;
+    for (int n = 0; n < 100000 && !top->halted; n++) clk_tick();
+    CHECK(top->halted, "no pause");
+    run_us(50);
+    dma(0x8000);
+    dma(0xDE00, true, 3);
+    dma(0xDF00, true, 0xC0);
+    for (int i = 0; i < 256; i++) dma(0xE200 + i, true, i ^ 0xC3);
+    dma(0xDF00, true, 0x00);
+    bad = ram = 0;
+    for (int i = 0; i < 256; i++) {
+        if (dma(0x8200 + i) != (i ^ 0xC3)) bad++;
+        if (peek(0xE200 + i) == (i ^ 0xC3)) ram++;
+    }
+    printf("DMA: flash bytes wrong %d of 256, RAM bytes overwritten %d\n", bad, ram);
+    CHECK(bad == 0, "%d DMA bytes did not reach the flash", bad);
+    CHECK(ram < 8, "%d bytes of the RAM below were overwritten by DMA", ram);
+    top->halt_req = 0;
+    for (int n = 0; n < 2000000 && top->halted; n++) clk_tick();
+    CHECK(!top->halted, "no resume");
+    run_us(500);
 }
 
 static void ef_boot(bool wr_en)
@@ -887,6 +935,7 @@ int main(int argc, char **argv)
     else if (t == "8k") test_cart(false);
     else if (t == "16k") test_cart(true);
     else if (t == "ef") { ef_boot(true); check_flash_log(true); }
+    else if (t == "mega") test_mega();
     else if (t == "ef_ro") { ef_boot(false); check_flash_log(false); }
     else if (t == "pause") test_pause();
     else if (t == "lens") test_lens();

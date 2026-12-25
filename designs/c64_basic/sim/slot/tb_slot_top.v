@@ -10,6 +10,9 @@
 // $DE02 mode (b0 GAME, b1 EXROM, b2 MODE; MODE 0 = jumper = ultimax), 256 B
 // RAM at $DF00, reset to the jumper (ultimax) by the port's RESET; writes with
 // ROML/ROMH low are logged as flash writes (chip, bank, offset, data).
+// 4 a C64MegaCart: 8K, $DE00 bank, $DF00 b7 EXROM released, b7:6 = 11 GAME low
+// while the CPU writes with A15 high (PHI2 high, R/W low), so ROMH writes reach its
+// flash, which this model stores as plain bytes.
 // Its data is valid acc_ticks after its address or strobe last changed;
 // before that it drives garbage, so a sample taken too early gives a wrong
 // byte.
@@ -71,7 +74,8 @@ module tb_slot_top (
     input  wire  [2:0] sid_mode,
     input  wire  [3:0] sid_acc,
     // the cartridge model
-    input  wire  [1:0] cart_mode,
+    input  wire  [2:0] cart_mode,
+    input  wire  [2:0] game_dly,            // mode 4: ticks from the write cycle's lines to GAME at the FPGA's ball
     input  wire  [3:0] acc_ticks,
     input  wire        cart_btn,            // the cart's reset button
     input  wire        rom_we,
@@ -81,6 +85,10 @@ module tb_slot_top (
     output wire [31:0] log_word,            // {chip, bank, offset 13, data}
     output reg   [4:0] log_n = 5'd0,
     output wire  [7:0] ef_bank_o, ef_mode_o,
+    output reg  [31:0] n_we_bad = 0,        // mode 4: ROMH pulses outside a CPU write (the MegaCart's flash takes ROMH as WE#)
+    output reg   [7:0] we_bad_max = 0,      // the longest of them in ticks
+    output reg   [7:0] we_min = 8'hFF,      // the shortest ROMH pulse of a write
+    output reg  [16:0] we_bad_a = 0,        // {PHI2, address} of the last one
     // the SID model
     output reg  [31:0] n_cs1 = 0, n_cs2 = 0, n_cs_both = 0, n_sid_wr = 0, n_sid_rd = 0, n_sid_a1 = 0, n_sid_both = 0,
     output reg  [31:0] e_sid_cs_phi = 0, e_sid_pre = 0, e_sid_hold = 0, e_sid_park = 0, e_sid_late = 0,
@@ -226,22 +234,37 @@ module tb_slot_top (
 
     // ---- the cartridge ---------------------------------------------------------------
     reg  [7:0] rom [0:131071];
-    always @(posedge clk) if (rom_we) rom[rom_addr] <= rom_wdata;
-    reg  [7:0] ef_ram [0:255];
     reg        phi2_q = 1'b0;
+    wire mega = cart_mode == 3'd4;
+    reg        fw_q = 1'b0, fw_chip = 1'b0;
+    reg [12:0] fw_off = 13'd0;
+    reg  [7:0] fw_dat = 8'd0;
+    always @(posedge clk)
+        if (rom_we) rom[rom_addr] <= rom_wdata;
+        else if (mega && fw_q && !(!prw && (roml || romh))) rom[{ef_bank[2:0], 1'b0, fw_off}] <= fw_dat;
+    reg  [7:0] mg_mode = 8'd0;
+    reg  [7:0] mg_g = 8'hFF;                    // GAME, delayed
+    wire mg_game = !(mg_mode[7:6] == 2'b11 && pa[15] && !prw && s_phi2);
+    always @(posedge clk) begin
+        mg_g <= {mg_g[6:0], mg_game};
+        if (!reset_n) mg_mode <= 8'd0;
+        else if (phi2_q && !s_phi2 && !prw && mega && io2) mg_mode <= pd;
+    end
+    wire mg_game_d = game_dly == 3'd0 ? mg_game : mg_g[game_dly - 3'd1];
+    reg  [7:0] ef_ram [0:255];
     reg  [5:0] ef_bank = 6'd0;
     reg  [7:0] ef_mode = 8'd0;
     assign ef_bank_o = {2'b00, ef_bank};
     assign ef_mode_o = ef_mode;
-    wire ef = cart_mode == 2'd3;
+    wire ef = cart_mode == 3'd3;
     wire ef_game_a  = ef_mode[2] ? ef_mode[0] : 1'b1;   // asserted (low)
     wire ef_exrom_a = ef_mode[1];
-    assign c_game  = cart_mode == 2'd2 ? 1'b0 : ef ? !ef_game_a : 1'b1;
-    assign c_exrom = cart_mode == 2'd1 || cart_mode == 2'd2 ? 1'b0 : ef ? !ef_exrom_a : 1'b1;
+    assign c_game  = cart_mode == 3'd2 ? 1'b0 : ef ? !ef_game_a : mega ? mg_game_d : 1'b1;
+    assign c_exrom = cart_mode == 3'd1 || cart_mode == 3'd2 ? 1'b0 : ef ? !ef_exrom_a : mega ? mg_mode[7] : 1'b1;
     wire roml = !s_roml, romh = !s_romh, io1 = !s_io1, io2 = !s_io2;
-    wire [2:0] bank3 = ef ? ef_bank[2:0] : 3'd0;
-    wire       rom_sel = (cart_mode != 2'd0) && (roml || romh);
-    wire [7:0] rom_byte = rom[{bank3, romh, pa[12:0]}];
+    wire [2:0] bank3 = ef || mega ? ef_bank[2:0] : 3'd0;
+    wire       rom_sel = (cart_mode != 3'd0) && (roml || romh);
+    wire [7:0] rom_byte = rom[{bank3, romh && !mega, pa[12:0]}];
     wire [7:0] io_byte  = io2 ? ef_ram[pa[7:0]] : pa[1] ? ef_mode : {2'b00, ef_bank};
     wire       io_sel   = ef && (io1 || io2);
     // age: ticks since the address, R/W or a strobe last changed
@@ -264,9 +287,6 @@ module tb_slot_top (
     // EF registers and RAM: written at PHI2's fall; flash writes at the strobe's rise
     reg [31:0] flog [0:15];
     assign log_word = flog[log_idx];
-    reg        fw_q = 1'b0, fw_chip = 1'b0;
-    reg [12:0] fw_off = 13'd0;
-    reg  [7:0] fw_dat = 8'd0;
     always @(posedge clk) begin
         phi2_q <= s_phi2;
         if (!reset_n) begin
@@ -275,11 +295,11 @@ module tb_slot_top (
         end else if (phi2_q && !s_phi2 && !prw && ef) begin
             if (io1 && !pa[1]) ef_bank <= pd[5:0];
             if (io1 && pa[1])  ef_mode <= pd;
-        end
+        end else if (phi2_q && !s_phi2 && !prw && mega && io1) ef_bank <= pd[5:0];
         // flash write: strobe low with R/W low; the data and address as the
         // strobe rises (CE-controlled write)
-        fw_q <= !prw && (roml || romh) && cart_mode != 2'd0;
-        if (!prw && (roml || romh) && cart_mode != 2'd0) begin
+        fw_q <= !prw && (roml || romh) && cart_mode != 3'd0;
+        if (!prw && (roml || romh) && cart_mode != 3'd0) begin
             fw_chip <= romh;
             fw_off  <= pa[12:0];
             fw_dat  <= pd;
@@ -290,6 +310,24 @@ module tb_slot_top (
         end
     end
 
+
+    // the MegaCart's WE# is ROMH alone (its notes, V2.0): a ROMH pulse in a read or VIC half is a flash write cycle too
+    reg [7:0] we_w = 8'd0;
+    reg       we_wr = 1'b0;
+    always @(posedge clk)
+        if (mega && romh) begin
+            we_w  <= we_w + 1'b1;
+            we_wr <= (we_w != 0 && we_wr) || (!prw && s_phi2);
+            if (we_w == 0) we_bad_a <= {s_phi2, pa};
+        end else begin
+            if (we_w != 0 && !we_wr) begin
+                n_we_bad <= n_we_bad + 1;
+                if (we_w > we_bad_max) we_bad_max <= we_w;
+            end
+            if (we_w != 0 && we_wr && we_w < we_min) we_min <= we_w;
+            we_w  <= 8'd0;
+            we_wr <= 1'b0;
+        end
 
     // ---- the SID sockets: two chips on the port's bus (T37) ------------------------------------
     // registers: {socket, personality, A4..A0}; the personality is SLOT_SID_ADDR when the chip is addressed
