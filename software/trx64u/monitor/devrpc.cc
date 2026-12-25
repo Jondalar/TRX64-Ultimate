@@ -1543,8 +1543,8 @@ extern "C" void devrpc_drive_reset(const devrpc_req_t *r)
     where_end(w);
 }
 
-// session/reset: "soft" machine.warm_reset (the reset line: RAM and media stay), "cold" (the default, as the daemon) machine.cold_reset, the op the
-// base's machine:reboot names. Then the keys and joystick lines this connection holds are let go, and its taps that wait (§3.5).
+// session/reset: "soft" machine.warm_reset (the reset line: RAM and media stay), "cold" (the default, as the daemon) machine.cold_reset, the
+// menu's Reset. Then the keys and joystick lines this connection holds are let go, and its taps that wait (§3.5).
 extern "C" void devrpc_reset(const devrpc_req_t *r)
 {
     static const char *const M = "session/reset";
@@ -1561,7 +1561,7 @@ extern "C" void devrpc_reset(const devrpc_req_t *r)
         op_refused(op, &res);
         return;
     }
-    input_let_go();                         // a reset through the operations lets go of nothing (api.md 4.15.20.1): the keys and lines of this connection
+    input_let_go();                         // this connection's own list of what it holds and its taps that wait; the base's sources the reset let go of (api.md 4.15.20.1)
     jw_t *w = rpc_result();
     jw_obj(w);
     jw_kstr(w, "mode", soft ? "soft" : "cold");

@@ -175,7 +175,7 @@ def reset_hold(write_d031=None, wait=6.0):
     tm.wr(0x8110, [0] * 16)
     for i in range(0, len(code), 128):
         tm.wr(0x8000 + i, code[i:i + 128])
-    tm.req("PUT", "/machine:reset")
+    tm.reset()
     time.sleep(wait)
     r = tm.rd(0x8110, 12)
     left = (r[0] << 24) | (r[1] << 16) | (r[2] << 8) | r[3]

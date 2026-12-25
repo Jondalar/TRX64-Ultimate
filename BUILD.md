@@ -46,7 +46,7 @@ What comes next and in which order: [TODO.md](TODO.md).
   from 64 MB. Steps B-D: Ethernet (Gideon's RMII MAC on the KSZ8081, DHCP, REST,
   telnet, FTP), the ESP32 UART, the app's C64 control (reset, pause, DMA into C64
   RAM, run_prg through its boot cartridge, keyboard buffer) and the U64 UDP video
-  stream; checks: `tests/run_app_c64_test.sh <ip>`, `tools/stream_shot.py <ip>`.
+  stream.
 - `designs/ddr2_test`: the 128 MB DDR2 through our own controller `designs/c64_basic/ddr2_lean.v`
   (DDR2-300, `docs/specs/OPT-ddr2.md`), calibrated by a hardware sequencer, full-memory test in
   both orders with write masks and pingpong; result on the case LEDs and over JTAG
@@ -54,16 +54,24 @@ What comes next and in which order: [TODO.md](TODO.md).
 
 ## Tests on the board
 
-- `tests/run_lorenz.sh`: Lorenz's 6510/CIA suite over JTAG.
+The tests drive trx64u over its RPC on TCP 4312 through `tests/board.py` (`TRX64_HOST`, the board's token;
+its header says how, also for a run in the emulator). C64RE must be disconnected: one client holds the board.
+`tests/board.py shot OUT.png` saves the C64's picture.
+
+- `tests/run_lorenz.sh`, `tests/run_reu_test.sh`: Lorenz's 6510/CIA suite and the REU round trip, over JTAG
+  (a bitstream built with `TRX_FEATURES=jtag`).
 - `tests/run_cart_tests.sh`: cartridge flash and EEPROM write-back (EasyFlash EAPI,
-  AMD flash, GMod2 EEPROM).
-- `tests/run_vice_testprogs.sh [--only NAME ...] [--group G ...] [--all]`: the VICE
+  AMD flash, GMod2 EEPROM). `tests/cart/carts_board.py`: every cartridge type;
+  `lens_board.py`, `t72_board.py`, `twomegabyter/tmb_board.py` beside it.
+- `tests/t40_modes.py` (PAL, NTSC, PAL-60, NTSC-50), `tests/freeze_raster/freeze_raster.py` (pause and resume),
+  `tests/openbus/openbus.py`, `tests/turbo-gideon/` (CPU speeds, disk at speed), `tests/sid/` (SID suite).
+- `tests/cart/vice_testprogs.py [--only NAME ...] [--group G ...] [--all]`: the VICE
   cartridge testprogs (C64-carts, C64-freezer, C64-bankio, C64-openio from
   `$VICE_TESTPROGS`, default `~/Development/C64/Tools/vice/testprogs`): each CRT is
-  started over REST, a test .prg put into RAM over JTAG, the verdict read from the
-  border colour (state bus), the screen, or the video stream against VICE's reference
+  started, a test .prg put into RAM, the verdict read from the
+  border colour, the screen, or the video stream against VICE's reference
   pictures; types the model lacks are listed as unsupported, freezer tests as manual;
-  reboots the machine at the end. Results in `.cache/vice_testprogs/`; the baseline of
+  no cartridge stays loaded at the end. Results in `.cache/vice_testprogs/`; the baseline of
   the icepi cartridge model is `docs/cart-vice-baseline.md`.
 
 ## Sources

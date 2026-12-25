@@ -2,30 +2,30 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """reSID-8 board test suite (T25): the open audio bugs of GideonZ/1541ultimate, as tests that run on the board.
 
-    python3 tests/sid/resid8_board.py [--host H] [--chips 6581,8580] [--items a,b] [--ear] [--engine resid8|ultisid]
+    python3 tests/sid/resid8_board.py [--host H] [--chips 6581,8580] [--items a,b] [--ear]
     python3 tests/sid/resid8_board.py --selftest        offline: TRX64's reSID + a cycle-exact 6502, no board
-    python3 tests/sid/resid8_board.py --dry-run         prints the REST calls it would make, touches nothing
 
-Automated items (PASS/FAIL from C64 RAM / the border colour over REST, per chip model 6581 and 8580):
+The board is driven over the RPC (tests/board.py). Automated items (PASS/FAIL from C64 RAM / the border colour, per chip model 6581 and 8580):
   lfsr     #954  noise LFSR taps and output bits (OSC3 read once per shift), test bit does not fill at once
   lockup   #954  noise + pulse locks the register at 0 (OSC3 reads 00), the test bit refills it slowly
   osc3     #951 #756 #352  OSC3 pipeline delay: detectSidModel gives 6581 -> 01, 8580 -> 00; VICE waveforms 10/20/40
   adsr     #702  VICE testprogs SID/envelope (00->FF and FF->00 flip, ADSR delay bug, lft-adsr): green border = pass
-Ear items (--ear): digi playback (#650 #922), recorded from the UDP audio stream to WAV files + RMS/peak/clipping.
+Ear items (--ear): digi playback (#650 #922), recorded from the audio stream to WAV files + RMS/peak/clipping.
 No pass/fail claim for those.
 
-Rules kept: nothing is saved to flash (no configs:save_to_flash), every runtime setting that is changed is read
-first and put back at the end (also after an error or Ctrl-C), speaker off while it runs, an item that fails or
+Rules kept: every setting that is changed is read first and put back at the end (also after an error or Ctrl-C), speaker off while it runs, an item that fails or
 errors does not stop the suite. Exit status 1 when any check FAILed or ERRORed.
 """
-import argparse, atexit, glob, json, math, os, re, signal, socket, struct, subprocess, sys, time, urllib.error, urllib.parse, urllib.request, wave
+import argparse, glob, json, math, os, re, signal, struct, subprocess, sys, time, wave
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ASM = os.path.join(HERE, "asm")
 MEDIA = os.path.join(HERE, "media")
 BUILD = os.path.join(HERE, ".cache", "prg")
 ROOT = os.path.dirname(os.path.dirname(HERE))
-HOST = os.environ.get("TRX_HOST", os.environ.get("TRX64_HOST", "192.0.2.189"))
+sys.path.insert(0, os.path.dirname(HERE))
+import board as trx  # noqa: E402
+
 CHIPS = ("6581", "8580")
 PHI2 = 985248.0          # PAL; the cycle counts below are only used for how long to wait
 OUT = []                 # (item, chip, check, status, detail)
@@ -84,8 +84,7 @@ def v_border(mem, chip):
 
 
 # item table. kind "own": program from asm/, result read from RAM after the $5A/$A5 markers. kind "vice": fetched
-# testprog, border colour.  wait = seconds the program needs (cycles / PHI2) before the first poll, so the REST reads
-# (DMA) never land inside a timed loop.
+# testprog, border colour.  wait = seconds the program needs (cycles / PHI2) before the first poll.
 ITEMS = [
     dict(id="lfsr", issue="#954", title="noise LFSR taps and output bits", kind="own", asm="lfsr", wait=2.5,
          reads=[(0xC000, 256)], verdict=v_lfsr),
@@ -130,33 +129,22 @@ def verdict_selftest():
     record("verdicts", "-", "border verdict rejects red", "OK" if r[0][1] == "FAIL" else "FAIL", "")
 
 
-# ------------------------------------------------------------------------------------------ config names (T25.5)
-NAMES = {
-    "resid8": dict(addr_cat="SID Addressing", sid_cat="reSID8 Configuration", addr1="reSID8 1 Address",
-                   addr2="reSID8 2 Address", split="reSID8 Range Split", model1="reSID8 1 Chip Model",
-                   model2="reSID8 2 Chip Model"),
-    "ultisid": dict(addr_cat="SID Addressing", sid_cat="UltiSID Configuration", addr1="UltiSID 1 Address",
-                    addr2="UltiSID 2 Address", split="UltiSID Range Split", model1="UltiSID 1 Combined Waveforms",
-                    model2="UltiSID 2 Combined Waveforms"),
-}
-
-
-def settings_plan(engine, chip, two=False):
-    """(category, item, value) in the order they are applied. Automated items: only the engine at $D400 listens.
+# ------------------------------------------------------------------------------------------ settings
+def settings_plan(chip, two=False):
+    """(setting, value) in the order they are applied. Automated items: only the engine at $D400 listens.
     two=True (ear items): both engines, $D400 and $D420, for tunes with a second SID."""
-    n = NAMES[engine]
     plan = [
-        ("Speaker Mixer", "Speaker Enable", "Disabled"),
-        (n["addr_cat"], "SID Socket 1 Address", "Unmapped"),
-        (n["addr_cat"], "SID Socket 2 Address", "Unmapped"),
-        (n["addr_cat"], "Auto Address Mirroring", "Disabled"),
-        (n["addr_cat"], n["split"], "Off"),
-        (n["addr_cat"], n["addr2"], "$D420" if two else "Unmapped"),
-        (n["addr_cat"], n["addr1"], "$D400"),
-        (n["sid_cat"], n["model1"], chip),
+        ("Speaker Enable", "Disabled"),
+        ("SID Socket 1 Address", "Unmapped"),
+        ("SID Socket 2 Address", "Unmapped"),
+        ("Auto Address Mirroring", "Disabled"),
+        ("UltiSID Range Split", "Off"),
+        ("UltiSID 2 Address", "$D420" if two else "Unmapped"),
+        ("UltiSID 1 Address", "$D400"),
+        ("UltiSID 1 Combined Waveforms", chip),
     ]
     if two:
-        plan.append((n["sid_cat"], n["model2"], chip))
+        plan.append(("UltiSID 2 Combined Waveforms", chip))
     return plan
 
 
@@ -194,131 +182,44 @@ class Skip(Exception):
 
 
 class BoardBackend:
-    """The real machine over REST. Reads are DMA: they are only issued after the program has had its time."""
+    """The real machine over the RPC."""
 
-    def __init__(self, host, dry=False):
-        self.host, self.dry, self.saved = host, dry, {}
-
-    def _req(self, method, path, params=None, body=None, timeout=20):
-        url = "http://%s/v1/%s" % (self.host, path)
-        if params:
-            url += "?" + urllib.parse.urlencode(params)
-        if self.dry:
-            print("   [dry-run] %s %s%s" % (method, url, "  (%d bytes body)" % len(body) if body else ""))
-            return b"{}"
-        req = urllib.request.Request(url, data=body, method=method)
-        if body is not None:
-            req.add_header("Content-Type", "application/octet-stream")
-        try:
-            return urllib.request.urlopen(req, timeout=timeout).read()
-        except urllib.error.HTTPError as e:
-            return e.read() or json.dumps({"errors": ["HTTP %d" % e.code]}).encode()
-
-    def key(self, name):
-        """Tap one key on the keyboard matrix (POST machine:input; games scan the matrix, not the $0277 buffer)."""
-        url = "http://%s/v1/machine:input" % self.host
-        body = json.dumps({"events": [{"kind": "keyboard", "inputs": [name], "transition": "tap"}]}).encode()
-        if self.dry:
-            print("   [dry-run] POST %s  %s" % (url, body.decode()))
-            return
-        req = urllib.request.Request(url, data=body, method="POST", headers={"Content-Type": "application/json"})
-        urllib.request.urlopen(req, timeout=10).read()
-
-    def json(self, method, path, params=None, body=None):
-        raw = self._req(method, path, params, body)
-        try:
-            return json.loads(raw.decode() or "{}")
-        except ValueError:
-            return {"errors": ["not JSON: %r" % raw[:80]]}
-
-    # --- config
-    def cfg_get(self, cat, item):
-        r = self.json("GET", "configs/%s/%s" % (urllib.parse.quote(cat), urllib.parse.quote(item)))
-        if self.dry:
-            return "<current>"
-
-        def find(o):
-            if isinstance(o, dict):
-                if "current" in o:
-                    return o["current"]
-                for v in o.values():
-                    x = find(v)
-                    if x is not None:
-                        return x
-            return None
-        return find(r)
-
-    def cfg_set(self, cat, item, value):
-        r = self.json("PUT", "configs/%s/%s" % (urllib.parse.quote(cat), urllib.parse.quote(item)), {"value": value})
-        if r.get("errors"):
-            raise RuntimeError("config %s / %s = %s: %s" % (cat, item, value, r["errors"]))
+    def __init__(self):
+        self.b = trx.Board()
 
     def apply(self, plan):
-        for cat, item, value in plan:
-            if (cat, item) not in self.saved:
-                self.saved[(cat, item)] = self.cfg_get(cat, item)
-                if self.saved[(cat, item)] is None and not self.dry:
-                    raise RuntimeError("config %s / %s does not exist on this machine (wrong --engine?)" % (cat, item))
-            self.cfg_set(cat, item, value)
-        if not self.dry:
-            time.sleep(0.5)
+        for key, value in plan:
+            self.b.set(key, value)
+        time.sleep(0.5)
 
     def restore(self):
-        for (cat, item), value in list(self.saved.items()):
-            if value is None or self.dry:
-                continue
-            try:
-                self.cfg_set(cat, item, str(value))
-                print("   restored %s / %s = %s" % (cat, item, value))
-            except Exception as e:                      # keep restoring the rest
-                print("   RESTORE FAILED %s / %s -> %s: %s" % (cat, item, value, e))
-        self.saved.clear()
+        self.b.restore()
 
-    # --- machine
-    def read(self, addr, n):
-        if self.dry:
-            return bytes(n)
-        raw = self._req("GET", "machine:readmem", {"address": "%04X" % addr, "length": str(n)})
-        if len(raw) != n:
-            raise RuntimeError("readmem %04X+%d returned %d bytes: %r" % (addr, n, len(raw), raw[:60]))
-        return raw
-
-    def write(self, addr, data):
-        self._req("PUT", "machine:writemem", {"address": "%04X" % addr, "data": bytes(data).hex()})
-
-    def run(self, prg):
-        r = self.json("POST", "runners:run_prg", body=open(prg, "rb").read())
-        if r.get("errors"):
-            raise RuntimeError("run_prg: %s" % r["errors"])
+    def close(self):
+        self.b.close()
 
     def run_item(self, it, chip, prg):
         """Returns {addr: bytes} for own items, {0xD020: byte} for vice items."""
         if it["kind"] == "own":
-            self.write(0xC3FE, b"\x00\x00")
-        self.run(prg)
-        if self.dry:
-            return self.dry_mem(it)
+            self.b.write(0xC3FE, b"\x00\x00")
+        self.b.run_prg(os.path.basename(prg), open(prg, "rb").read())
         time.sleep(it["wait"])
         end = time.time() + 40
         last = None
         while time.time() < end:
             if it["kind"] == "own":
-                m = self.read(0xC3FE, 2)
-                if m == b"\x5a\xa5":
-                    return {a: self.read(a, n) for a, n in it["reads"]}
+                if self.b.read(0xC3FE, 2) == b"\x5a\xa5":
+                    return {a: self.b.read(a, n) for a, n in it["reads"]}
             else:
-                c = self.read(0xD020, 1)[0] & 15
+                c = self.b.call("session/state")["vic"]["border"]
                 if c in BORDER_PASS + BORDER_FAIL and c == last:     # same colour twice, 1 s apart: the program is at its end
                     return {0xD020: bytes([c])}
                 last = c
             time.sleep(1.0)
         raise TimeoutError("no result after %.0f s%s" % (it["wait"] + 40, "" if it["kind"] == "own" else " (border %s)" % last))
 
-    def dry_mem(self, it):
-        return {a: bytes(n) for a, n in it.get("reads", [(0xD020, 1)])}
-
     def reset(self):
-        self.json("PUT", "machine:reboot")   # not machine:reset: that keeps a cartridge an ear item started with run_crt
+        self.b.remove_cart()                 # an ear item may have started one
 
 
 class SimBackend:
@@ -331,11 +232,14 @@ class SimBackend:
         self.chip = "6581"
 
     def apply(self, plan):
-        for _, item, value in plan:
-            if item.endswith("Chip Model") or item.endswith("Combined Waveforms"):
+        for item, value in plan:
+            if item.endswith("Combined Waveforms"):
                 self.chip = value
 
     def restore(self):
+        pass
+
+    def close(self):
         pass
 
     def run_item(self, it, chip, prg):
@@ -387,87 +291,22 @@ def save_wav(path, pcm, fs):
         w.writeframes(pcm)
 
 
-def type_keys(b, text):
-    """Keyboard buffer at $0277 (10 keys at most) + count at $00C6, like the other board scripts."""
-    data = bytes(0x0D if c == "\n" else ord(c) for c in text.upper())
-    assert len(data) <= 10
-    b.write(0x0277, data)
-    b.write(0x00C6, bytes([len(data)]))
-
-
 def d64_record(b, cap, path, args):
-    """Best effort for disk games: reboot, mount, LOAD"*",8, RUN once the second READY. shows, record from the RUN on. If the game needs
+    """Best effort for disk games: mount, reset, LOAD"*",8, RUN once the second READY. shows, record from the RUN on. If the game needs
     LOAD"*",8,1 or a key press, the recording is silence or a prompt: start it by hand then (the WAV metrics show it)."""
-    r = b.json("POST", "drives/a:mount", {"type": "d64", "mode": "readonly"}, open(path, "rb").read())
-    if r.get("errors"):
-        raise RuntimeError("mount: %s" % r["errors"])
-    b.json("PUT", "machine:reboot")          # a reset keeps a cartridge started by an earlier run_crt; a reboot drops it
-    time.sleep(6.0)
-    type_keys(b, 'LOAD"*",8\n')
-    ready = bytes([18, 5, 1, 4, 25, 46])      # "READY." in screen codes: the second one comes when LOAD is done
-    end = time.time() + max(args.load_wait, 180)
-    while time.time() < end:
-        time.sleep(2.0)
-        if b._req("GET", "machine:readmem", {"address": "0400", "length": "1000"}).count(ready) >= 2:
-            break
-    else:
-        raise RuntimeError("LOAD did not finish within %d s" % max(args.load_wait, 180))
-    type_keys(b, "RUN\n")
+    b.remove_cart()                          # resets the machine too
+    b.mount(b.upload(os.path.basename(path), open(path, "rb").read()), unit=8)
+    b.wait_ready()
+    b.type('LOAD"*",8\r')
+    limit = max(args.load_wait, 180)
+    done = lambda rows: sum(r.startswith("READY.") for r in rows) >= 2  # noqa: E731  the second one comes when LOAD is done
+    if not done(b.wait_screen(done, limit)):
+        raise RuntimeError("LOAD did not finish within %d s" % limit)
+    b.type("RUN\r")
     return cap.record(args.ear_seconds)
 
 
-class AudioCapture:
-    """The UDP audio stream of the board: 770-byte packets, 2 byte counter + 192 stereo int16 frames, ~48003 Hz."""
-    FS = 48003
-
-    def __init__(self, host, port=11001, mcast=None):
-        self.host, self.port, self.mcast = host, port, mcast
-        self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        self.sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        self.sock.bind(("", port))
-        self.sock.settimeout(1.0)
-        if mcast:
-            self.sock.setsockopt(socket.IPPROTO_IP, socket.IP_ADD_MEMBERSHIP, socket.inet_aton(mcast) + socket.inet_aton(self.my_ip()))
-
-    def my_ip(self):
-        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        s.connect((self.host, 80))
-        ip = s.getsockname()[0]
-        s.close()
-        return ip
-
-    def target(self):
-        return "%s:%d" % (self.mcast or self.my_ip(), self.port)
-
-    def drain(self):
-        """Throw away what queued up in the socket before the recording starts (reset, LOAD): stale audio, and its
-        sequence gap would count as lost packets."""
-        self.sock.setblocking(False)
-        try:
-            while True:
-                self.sock.recvfrom(2048)
-        except (BlockingIOError, socket.error):
-            pass
-        finally:
-            self.sock.settimeout(1.0)
-
-    def record(self, seconds):
-        self.drain()
-        pcm, lost, last = bytearray(), 0, None
-        end = time.time() + seconds
-        while time.time() < end:
-            try:
-                d, snd = self.sock.recvfrom(2048)
-            except socket.timeout:
-                continue
-            if snd[0] != self.host or len(d) != 770:
-                continue
-            seq = struct.unpack_from("<H", d)[0]
-            if last is not None and seq != (last + 1) & 0xFFFF:
-                lost += (seq - last - 1) & 0xFFFF
-            last = seq
-            pcm += d[2:]
-        return bytes(pcm), lost
+FS = 48003                                   # the audio stream's frames a second
 
 
 def wav_metrics(pcm):
@@ -486,7 +325,6 @@ def wav_metrics(pcm):
 
 
 def ear_run(b, args, plan_fn):
-    cap = AudioCapture(args.host, mcast=args.multicast)
     os.makedirs(args.wav_dir, exist_ok=True)
     print("\n== ear items: %d s per recording, WAV into %s" % (args.ear_seconds, args.wav_dir))
     for chip in args.chips:
@@ -502,37 +340,27 @@ def ear_run(b, args, plan_fn):
                     if not os.path.exists(os.path.join(MEDIA, it["reu"])):
                         raise Skip("REU image missing (%s)  %s" % (it["reu"], it.get("note", "")))
                     if not args.ear_prepared:
-                        raise Skip("REU load has no REST call: load %s by hand (file browser > Load into REU, REU 16 MB, "
+                        raise Skip("load %s by hand (file browser > Load into REU, REU 16 MB, "
                                    "REU enabled), then rerun with --ear-prepared --items-ear %s" % (it["reu"], it["id"]))
                 if not applied:
                     b.apply(plan_fn(chip))
                     applied = True
-                if args.dry_run:
-                    print("   [dry-run] %s: start %s, record %d s" % (tag, files[0], args.ear_seconds))
-                    continue
-                b.json("PUT", "streams/audio:start", {"ip": cap.target()})
-                try:
-                    ext = os.path.splitext(files[0])[1].lower()
+                ext = os.path.splitext(files[0])[1].lower()
+                if ext not in (".d64", ".prg", ".crt"):
+                    raise Skip("%s: the RPC starts no %s (play it by hand)" % (os.path.basename(files[0]), ext))
+                with b.b.stream("audio") as cap:
                     if ext == ".d64":
-                        pcm, lost = d64_record(b, cap, files[0], args)
-                        raise Recorded(pcm, lost)
-                    route = {".sid": "runners:sidplay", ".prg": "runners:run_prg", ".crt": "runners:run_crt"}.get(ext)
-                    if route is None:
-                        raise Skip("%s: no REST runner for %s (mount/run it by hand)" % (os.path.basename(files[0]), ext))
-                    r = b.json("POST", route, {"songnr": 0} if ext == ".sid" else None, open(files[0], "rb").read())
-                    if r.get("errors"):
-                        raise RuntimeError(str(r["errors"]))
+                        raise Recorded(*d64_record(b.b, cap, files[0], args))
+                    start = b.b.run_prg if ext == ".prg" else b.b.run_crt
+                    start(os.path.basename(files[0]), open(files[0], "rb").read())
                     for delay, key in it.get("keys", []):
                         time.sleep(delay)
-                        b.key(key)
-                    pcm, lost = cap.record(args.ear_seconds)
-                finally:
-                    b.json("PUT", "streams/audio:stop")
-                raise Recorded(pcm, lost)
+                        b.b.type(key)
+                    raise Recorded(*cap.record(args.ear_seconds))
             except Recorded as rec:
                 pcm, lost = rec.pcm, rec.lost
                 path = os.path.join(args.wav_dir, "%s_%s.wav" % (it["id"], chip))
-                save_wav(path, pcm, cap.FS)
+                save_wav(path, pcm, FS)
                 note = "%s  lost packets %d  %s" % (path, lost, json.dumps(wav_metrics(pcm)))
                 OUT.append((it["id"], chip, "recording", "EAR", note))
                 print("  EAR   %-34s %s" % (tag, note))
@@ -551,11 +379,11 @@ def record(item, chip, check, status, detail):
     sys.stdout.flush()
 
 
-def run_items(b, items, chips, engine, selftest):
+def run_items(b, items, chips, selftest):
     for chip in chips:
         print("\n== chip model %s" % chip)
         try:
-            b.apply(settings_plan(engine, chip))
+            b.apply(settings_plan(chip))
         except Exception as e:
             for it in items:
                 record(it["id"], chip, "setup", "ERROR", str(e))
@@ -567,9 +395,6 @@ def run_items(b, items, chips, engine, selftest):
                 else:
                     prg = vice_prg(it["vice"], chip)
                 mem = b.run_item(it, chip, prg)
-                if getattr(b, "dry", False):
-                    record(it["id"], chip, it["title"], "DRY", "program " + os.path.basename(prg))
-                    continue
                 for check, status, detail in it["verdict"](mem, chip):
                     if it["kind"] == "vice":
                         check = it["title"]
@@ -593,7 +418,7 @@ def summary():
     for item, chip, check, status, detail in OUT:
         by.setdefault(status, 0)
         by[status] += 1
-    for k in ("PASS", "OK", "FAIL", "ERROR", "INFO", "EAR", "SKIP", "DRY"):
+    for k in ("PASS", "OK", "FAIL", "ERROR", "INFO", "EAR", "SKIP"):
         if k in by:
             print("  %-5s %d" % (k, by[k]))
     bad = [o for o in OUT if o[3] in ("FAIL", "ERROR")]
@@ -604,11 +429,8 @@ def summary():
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--host", default=HOST)
     ap.add_argument("--chips", default="6581,8580")
     ap.add_argument("--items", default="", help="comma list of item ids (default: all automated)")
-    ap.add_argument("--engine", choices=("resid8", "ultisid"), default="resid8",
-                    help="which menu names to use; ultisid = Gideon's core (baseline run, the bugs are expected there)")
     ap.add_argument("--with-info", action="store_true", help="also run the information-only waveforms-80 (noise, ~25 s each)")
     ap.add_argument("--ear", action="store_true", help="record the digi items to WAV (needs media, see README)")
     ap.add_argument("--ear-only", action="store_true")
@@ -617,9 +439,7 @@ def main():
     ap.add_argument("--ear-seconds", type=int, default=25)
     ap.add_argument("--load-wait", type=int, default=20, help="seconds between LOAD and RUN for disk games")
     ap.add_argument("--wav-dir", default=os.path.join(HERE, "wav"))
-    ap.add_argument("--multicast", default=None, help="239.0.1.65 to stream to the multicast group instead of unicast")
     ap.add_argument("--selftest", action="store_true", help="offline: run the programs on TRX64's reSID, compare with the known reference answers")
-    ap.add_argument("--dry-run", action="store_true", help="print the REST calls, do not connect")
     ap.add_argument("--no-reset-end", action="store_true")
     args = ap.parse_args()
     args.chips = [c for c in args.chips.split(",") if c]
@@ -628,33 +448,27 @@ def main():
         b = SimBackend()
         print("selftest: TRX64 reSID + cycle-exact 6502 (no board)")
     else:
-        b = BoardBackend(args.host, dry=args.dry_run)
-        print("%s: %s, engine %s, chips %s" % ("dry-run" if args.dry_run else "board", args.host, args.engine, ",".join(args.chips)))
-        if not args.dry_run:
-            try:
-                v = b.json("GET", "version")
-                print("  version", json.dumps(v)[:120])
-            except Exception as e:
-                print("board not reachable:", e)
-                return 2
-    atexit.register(lambda: b.restore())
+        try:
+            b = BoardBackend()
+        except (trx.BoardError, trx.TrxmonError, OSError) as e:
+            print("board not reachable:", e)
+            return 2
+        print("board: %s, chips %s" % (trx.HOST, ",".join(args.chips)))
     signal.signal(signal.SIGINT, lambda *a: (_ for _ in ()).throw(KeyboardInterrupt()))
     try:
         if args.selftest:
             verdict_selftest()
         if not args.ear_only:
-            run_items(b, items, args.chips, args.engine, args.selftest)
+            run_items(b, items, args.chips, args.selftest)
         if (args.ear or args.ear_only) and not args.selftest:
-            ear_run(b, args, lambda chip: settings_plan(args.engine, chip, two=True))
+            ear_run(b, args, lambda chip: settings_plan(chip, two=True))
     except KeyboardInterrupt:
         print("\ninterrupted: restoring settings")
     finally:
         b.restore()
-        if not args.selftest and not args.dry_run and not args.no_reset_end:
-            try:
-                b.reset()
-            except Exception:
-                pass
+        if not args.selftest and not args.no_reset_end:
+            b.reset()
+        b.close()
     return summary()
 
 

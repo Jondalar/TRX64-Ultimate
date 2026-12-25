@@ -33,7 +33,7 @@ The run, in a work directory made for it (--work: a new or empty directory, else
    runtime server) are on free ports of 127.0.0.1.
  - It waits for READY. from the C64 the application started (wait_ready: ue2emu's C64 shows READY. before the core's start) and
    prints the screen with the times of the steps; exports the list (when the service asks for a token, as it does when the core
-   folder exists, POST /v1/ui/grant gets one); sends a JSON-RPC ping over WebSocket to TCP 4312 with that token (t=) and client=emu,
+   folder exists, POST /v1/ui/grant gets one); checks that none of the Ultimate's REST routes answers (issue #69, no_ultimate_rest); sends a JSON-RPC ping over WebSocket to TCP 4312 with that token (t=) and client=emu,
    prints the answer and checks its "device" and "limits" (U46 P2, u46_ping: the core's name and version are the .cor's, the firmware's
    the same as "build" says, the video's canvas the stream's frame); checks the handshake (U46 P1, u46_handshake: under the gate an upgrade without t= is refused with -32010 and one
    with a wrong t= with -32011, both close 1008 and hold nothing; with t= and client=emu the ping answers, and a second connection
@@ -432,8 +432,9 @@ class Rest:
     waited out until the deadline; a 401 is answered with a token from POST /v1/ui/grant (busy: 503, waited out too), which the
     service hands out while no token file exists."""
 
-    def __init__(self, port, deadline):
+    def __init__(self, port, mon_port, deadline):
         self.base = "http://127.0.0.1:%d" % port
+        self.mon_port = mon_port                                    # TCP 4312, for Bench.reset
         self.deadline = deadline
         self.token = None
         self.opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
@@ -518,6 +519,32 @@ def export(rest):
     lines += ["state\t%s" % s["name"] for s in states]
     say("rest: %d ops (%d page(s) of /v1/ops), %d states (%d page(s) of /v1/state)" % (len(ops), op_pages, len(states), st_pages))
     return lines, len(ops), len(states)
+
+
+# The Ultimate's REST routes, which trx64u leaves out (issue #69, desc.toml no_ultimate_rest): the methods and paths of the SDK's block ultimate_rest
+# (api.md 5.7.2, 5.7.3), with the arguments a call of them needs, so that a route that is there would do its work.
+ULTIMATE_REST = (
+    ("PUT", "/v1/machine:reset"), ("PUT", "/v1/machine:reboot"), ("PUT", "/v1/machine:poweroff"), ("PUT", "/v1/machine:reload_roms"),
+    ("GET", "/v1/machine:readmem?address=0400&length=1"), ("PUT", "/v1/machine:writemem?address=C000&data=00"),
+    ("POST", "/v1/machine:writemem?address=C000"), ("GET", "/v1/machine:input"), ("POST", "/v1/machine:input"),
+    ("PUT", "/v1/runners:run_prg?file=/Usb0/none.prg"), ("PUT", "/v1/runners:load_prg?file=/Usb0/none.prg"),
+    ("PUT", "/v1/runners:run_crt?file=/Usb0/none.crt"), ("POST", "/v1/runners:run_prg"), ("POST", "/v1/runners:load_prg"),
+    ("POST", "/v1/runners:run_crt"), ("GET", "/v1/drives"), ("PUT", "/v1/drives/a:mount?image=/Usb0/none.d64"), ("PUT", "/v1/drives/a:remove"),
+    ("PUT", "/v1/drives/a:on"), ("PUT", "/v1/drives/a:off"), ("PUT", "/v1/drives/a:reset"), ("PUT", "/v1/streams/video:start?ip=192.0.2.2"),
+    ("PUT", "/v1/streams/video:stop"), ("PUT", "/v1/streams/audio:stop"), ("GET", "/v1/configs"), ("PUT", "/v1/configs:reset_to_default"),
+    ("PUT", "/v1/apps:run_file?app=/Usb0/none.u2a"), ("GET", "/v1/version"))
+
+
+def no_ultimate_rest(rest):
+    """Every route of ULTIMATE_REST answers 404 "No such route" with the token, and /v1/info says so; the base's own doors still answer."""
+    for method, path in ULTIMATE_REST:
+        status, body = rest._until(method, path)
+        if status != 404 or b"No such route" not in body:
+            raise Failed("rest: %s %s: want 404 No such route, got %s %s" % (method, path, status, body[:200].decode("utf-8", "replace")))
+    info = rest.get("/v1/info")
+    if info.get("ultimate_rest") is not False:
+        raise Failed("rest: /v1/info does not say ultimate_rest false: %s" % json.dumps(info)[:400])
+    say("rest: %d routes of the Ultimate's REST API answer 404 No such route; /v1/info: ultimate_rest false" % len(ULTIMATE_REST))
 
 
 # ---- TCP 4312 -------------------------------------------------------------------------------------------------------------------------
@@ -1607,11 +1634,12 @@ class Bench:
 
     def reset(self):
         """The menu's Reset (task "Reset": machine.cold_reset), then the C64's start screen: the banner's BYTES FREE and READY., none of our lines.
-        Through the alias PUT /v1/machine:reboot with the token: POST /v1/ops/machine.cold_reset asks in the menu first (rest.cc D18), the alias
-        takes the token as the person's consent (serve_alias, T268 D2)."""
-        j = self.rest.post("/v1/machine:reboot", "PUT")
-        if j.get("code", 0) != 0 or j.get("errors"):
-            raise Failed("%s: PUT /v1/machine:reboot: %s" % (self.tag, j))
+        Over TCP 4312 (session/reset, a connection of its own): POST /v1/ops/machine.cold_reset asks in the menu first (rest.cc D18)."""
+        r = Rpc(self.rest.mon_port, self.rest.token, self.rest.deadline, self.ctl, self.tag)
+        try:
+            r.ok("session/reset", {"mode": "cold"})
+        finally:
+            r.close()
         for _ in range(100):
             self.ctl.cmd("wait 200")
             screen = self.ctl.c64_screen()
@@ -2450,10 +2478,11 @@ def run(args, work, state):
     deadline = t0 + args.timeout
     state["ctl"] = ctl = Control(ctl_port, deadline, proc)
     wait_ready(ctl, proc, Log(log), name, t0, deadline)
-    rest = Rest(rest_port, deadline)
+    rest = Rest(rest_port, mon_port, deadline)
     state["lines"], state["ops"], state["states"] = export(rest)
     if not rest.token:
         raise Failed("the REST service asked for no token: the base does not gate, which the U46 handshake checks need")
+    no_ultimate_rest(rest)
     answer = ping(mon_port, deadline, holder_target(rest.token))
     say("ping (TCP 4312 at 127.0.0.1:%d, t= and client=emu), %.1f s after ue2emu's start: %s" % (mon_port, time.time() - t0, answer))
     u46_ping(answer, man)

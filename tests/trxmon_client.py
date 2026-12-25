@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""A small client for trxmon.u2a, the TRX64 runtime contract on the C64 Ultimate.
+"""A small client for the RPC of trx64u, the TRX64 runtime contract on the C64 Ultimate.
 
-trxmon serves WebSocket JSON-RPC 2.0 on TCP 4312 (docs/specs/T21-monitor.md
-§7.4) with TRX64's method names. This client speaks it with the standard
-library only, for board tests and for poking at the machine by hand:
+trx64u serves WebSocket JSON-RPC 2.0 on TCP 4312 (docs/specs/T21-monitor.md
+§7.4, docs/specs/U46-c64re-native-rpc.md) with TRX64's method names. This client
+speaks it with the standard library only, for the board tests (tests/board.py) and
+for poking at the machine by hand. TRX64_TOKEN_FILE as in tests/board.py names the
+file with the board's token:
 
     trxmon_client.py HOST[:PORT] ping
     trxmon_client.py HOST state
@@ -16,7 +18,7 @@ library only, for board tests and for poking at the machine by hand:
     trxmon_client.py HOST watch [SECONDS]           # prints notifications
     trxmon_client.py HOST selftest                  # the board check below
 
-`selftest` needs trxmon running and changes the machine's run state (it
+`selftest` changes the machine's run state (it
 pauses, steps, sets a breakpoint where the CPU just was and runs into it); it
 leaves the machine paused with no breakpoint set.
 """
@@ -28,6 +30,7 @@ import socket
 import struct
 import sys
 import time
+import urllib.parse
 
 PORT = 4312
 GUID = b"258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
@@ -38,14 +41,15 @@ class TrxmonError(Exception):
 
 
 class Client:
-    def __init__(self, host, port=PORT, timeout=5.0):
+    def __init__(self, host, port=PORT, timeout=5.0, token=None, client="trxmon_client"):
         self.sock = socket.create_connection((host, port), timeout=timeout)
         self.timeout = timeout
         self.next_id = 1
         self.notes = []
         self.buf = b""
         key = base64.b64encode(os.urandom(16))
-        req = (b"GET /?av=0 HTTP/1.1\r\nHost: " + host.encode() + b"\r\nUpgrade: websocket\r\n"
+        target = "/?av=0" + ("&t=%s&client=%s" % (urllib.parse.quote(token, safe=""), urllib.parse.quote(client, safe="")) if token else "")
+        req = (b"GET " + target.encode() + b" HTTP/1.1\r\nHost: " + host.encode() + b"\r\nUpgrade: websocket\r\n"
                b"Connection: Upgrade\r\nSec-WebSocket-Key: " + key + b"\r\nSec-WebSocket-Version: 13\r\n\r\n")
         self.sock.sendall(req)
         head = b""
@@ -112,7 +116,7 @@ class Client:
                 self._send_frame(10, payload)
                 continue
             if op == 8:
-                raise TrxmonError("the server closed the WebSocket")
+                raise TrxmonError("the server closed the WebSocket: " + payload[2:].decode(errors="replace"))
             if op in (0, 1):
                 msg += payload
                 if b0 & 0x80:
@@ -131,6 +135,8 @@ class Client:
                 if "error" in m:
                     raise TrxmonError("%s: %s (%s)" % (method, m["error"].get("message"), m["error"].get("code")))
                 return m["result"]
+            if "error" in m and m.get("id") is None:        # the upgrade's refusal: no token, a wrong one, the board held by another
+                raise TrxmonError(m["error"].get("message", "refused"))
             if "method" in m:
                 self.notes.append(m)
 
@@ -167,7 +173,7 @@ def selftest(c):
     pong = c.call("ping")
     print("ping:", pong)
     if pong.get("runtime_version") != "trx64-runtime/2" or pong.get("backend") != "c64u":
-        raise TrxmonError("not trxmon on a C64 Ultimate: %r" % pong)
+        raise TrxmonError("not trx64u on a C64 Ultimate: %r" % pong)
 
     st = c.call("debug/pause", {"source": "llm"})
     print("pause:", st["runState"], "pc $%04x" % st["pc"], "stop", st["stop"])
@@ -228,7 +234,8 @@ def main(argv):
     if ":" in host:
         host, port = host.rsplit(":", 1)
         port = int(port)
-    c = Client(host, port)
+    path = os.path.expanduser(os.environ.get("TRX64_TOKEN_FILE", "~/.config/trx64/board.token"))
+    c = Client(host, port, token=open(path).read().strip() if os.path.isfile(path) else None)
     try:
         if cmd == "ping":
             print(json.dumps(c.call("ping"), indent=1))

@@ -3,31 +3,25 @@
 
     t72_board.py [--selftest]
 
-Real EasyFlash (Timo's Castle) in the port, running at its menu; Alex's saved settings: RAM Expansion Unit,
-Map Ultimate Audio and Command Interface all Enabled; Cartridge Preference Auto/External. trxmon must be
-serving (PUT /v1/apps/trxmon:run?action=serve). REST readmem and lens=cart are NOT used for $DF00-$DFFF: they
-return plain C64 RAM there. The CPU itself is the probe (as tests/cart/ef_ingame_debug.py io2): the machine is
-reset, paused at the menu, a routine at $C800 writes a pattern to the cart RAM $DF80-$DFFB, reads it back,
-copies $DF00-$DFFF to $CA00 and ends with BRK; the result is read from C64 RAM. The cartridge flash is never
-written ($DE02 only). The game state is lost: the script resets the machine at the end.
-Phase 1 (cart in the port): saved settings still read Enabled; SLOT_STATUS b16 armed (JTAG, optional);
-  the CPU reads back the pattern at $DF80 (0 of 124 wrong); $DF1D is not $C9 (no UCI).
+A real EasyFlash in the port, running at its menu. REU, Ultimate Audio and the Command Interface are set to
+Enabled for the run. The lenses do not show what answers at $DF00-$DFFF, so the CPU itself is the probe: the
+machine is reset, paused at the menu, a routine at $C800 writes a pattern to the cart RAM $DF80-$DFFB, reads it
+back, copies $DF00-$DFFF to $CA00 and ends with BRK; the result is read from C64 RAM. The cartridge flash is
+never written ($DE02 only). The game state is lost: the script resets the machine at the end.
+Phase 1 (cart in the port): the settings read Enabled; the CPU reads back the pattern at $DF80 (0 of 124
+wrong); $DF1D is not $C9 (no UCI).
 Then power off, pull the cart, power on (Enter). Phase 2 (no cart; the probe needs RAM-only run, nothing to
-write to): saved settings Enabled; $DF1D == $C9 (UCI answers); $DF00 bit 4 set (REU status).
-Exit code 1 on any FAILED line. Nothing is written to the flash or to the settings.
-TRX64_HOST as in carts_board.py.
+write to): $DF1D == $C9 (UCI answers); $DF00 bit 4 set (REU status).
+Exit code 1 on any FAILED line. The settings are put back at the end. TRX64_HOST as in tests/board.py.
 """
-import os
 import sys
 import time
-import urllib.parse
+from pathlib import Path
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
-import carts_board as cb  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from board import Board  # noqa: E402
 
-CAT = "C64 and Cartridge Settings"
-ITEMS = ["RAM Expansion Unit", "Map Ultimate Audio $DF20-DFFF", "Command Interface"]
+ITEMS = {"RAM Expansion Unit": "Enabled", "Map Ultimate Audio $DF20-DFFF": "Enabled", "Command Interface (UCI)": "Enabled"}
 N = 124
 PAT = bytes((i * 7 + 0x13) & 0xFF for i in range(N))
 TEST = """asm c800 <<T
@@ -93,109 +87,82 @@ def reach_boundary(m, entry, reset, sleep):
     raise RuntimeError("no instruction boundary for r pc= (pause+z and breakpoint at $%04X both refused)" % entry)
 
 
-def probe():
+def probe(b):
     """Run the routine on the CPU; returns (read-back of $DF80.., the 256 bytes $DF00-$DFFF)."""
-    from trxmon_client import Client
-    c = Client(cb.HOST, timeout=10)
-    m = lambda x: c.mon(x, timeout=30)  # noqa: E731
+    m = lambda x: b.rpc.mon(x, timeout=30)  # noqa: E731
     m("g")
-    cb.http("PUT", "/v1/machine:reset")
+    b.reset("soft")
     time.sleep(8)
     m("pause")
     m("obs * del")
     m("del")
     m(TEST)
-    vec = c.read(0xFFFC, 2, "cpu")
-    reach_boundary(m, vec[0] | (vec[1] << 8), lambda: cb.http("PUT", "/v1/machine:reset"), time.sleep)
-    for o in range(0, N, 16):
-        m("wr ram %04x " % (0xC900 + o) + " ".join("%02x" % b for b in PAT[o:o + 16]))
+    vec = b.read(0xFFFC, 2, "cpu")
+    reach_boundary(m, vec[0] | (vec[1] << 8), lambda: b.reset("soft"), time.sleep)
+    b.write(0xC900, PAT)
     m("bk c82b")
     m("g")
     time.sleep(1.0)
-    back = c.read(0xC980, N, "ram")
-    io = c.read(0xCA00, 256, "ram")
+    back, io = b.read(0xC980, N), b.read(0xCA00, 256)
+    m("del")
     m("g")
-    cb.http("PUT", "/v1/machine:reset")
-    c.close()
+    b.reset("soft")
     return back, io
 
 
-def setting(item):
-    import json
-    raw = cb.http("GET", "/v1/configs/%s/%s" % (urllib.parse.quote(CAT), urllib.parse.quote(item)))
-    d = json.loads(raw)
-    # {"C64 and Cartridge Settings": {"RAM Expansion Unit": {"current": "Enabled", ...}}} or a flat form
-    while isinstance(d, dict):
-        if "current" in d:
-            return d["current"]
-        if "value" in d:
-            return d["value"]
-        d = next(iter(d.values()))
-    return d
+def settings_enabled(b):
+    for key, value in ITEMS.items():
+        b.set(key, value)
+        rec("setting '%s' reads %s" % (key, value), b.setting(key) == value, b.setting(key))
 
 
-def settings_enabled():
-    for it in ITEMS:
-        v = str(setting(it))
-        rec("saved setting '%s' reads Enabled" % it, v.lower().startswith("enabled"), v)
-
-
-def slot_status():
-    try:
-        sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "tools"))
-        import trxdbg
-        d = trxdbg.Dbg()
-        try:
-            return d.trx_read(0x7004)
-        finally:
-            d.close()
-    except Exception as e:  # noqa: BLE001
-        print("  (JTAG not available: %s)" % e)
-        return None
-
-
-def phase1():
+def phase1(b):
     print("phase 1: cartridge in the port")
-    settings_enabled()
-    st = slot_status()
-    if st is not None:
-        rec("SLOT_STATUS 0x%08X b16 armed" % st, bool(st & (1 << 16)), "port not armed: is the preference Auto/External?")
-    back, io = probe()
+    settings_enabled(b)
+    back, io = probe(b)
     bad = [k for k in range(N) if back[k] != PAT[k]]
     rec("cart RAM $DF80..: CPU reads back the pattern", not bad, "%d of %d wrong, first %s" % (len(bad), N, bad[:8]))
     rec("UCI off: $DF1D != $C9", io[0x1D] != 0xC9, "$%02X" % io[0x1D])
 
 
-def phase2():
+def phase2(b):
     print("phase 2: no cartridge")
-    settings_enabled()
-    _, io = probe()
+    settings_enabled(b)
+    _, io = probe(b)
     rec("UCI identifier $DF1D == $C9", io[0x1D] == 0xC9, "$%02X" % io[0x1D])
     rec("REU status $DF00 bit 4 set", bool(io[0x00] & 0x10), "$%02X" % io[0x00])
 
 
 def selftest():
     """Offline: the checks against a stub probe."""
-    global fails, probe, slot_status, setting
-    probe_, slot_, set_ = probe, slot_status, setting
-    slot_status, setting = (lambda: 0x00010000), (lambda it: "Enabled")
+    global fails, probe
+    probe_ = probe
+
+    class Stub:
+        def set(self, key, value):
+            pass
+
+        def setting(self, key):
+            return "Enabled"
+
+    b = Stub()
     good_io = bytes(256)
-    probe = lambda: (PAT, good_io)  # noqa: E731
+    probe = lambda b: (PAT, good_io)  # noqa: E731
     fails = 0
-    phase1()
+    phase1(b)
     assert fails == 0
-    probe = lambda: (PAT[:5] + b"\x00" + PAT[6:], good_io)  # noqa: E731
-    phase1()
+    probe = lambda b: (PAT[:5] + b"\x00" + PAT[6:], good_io)  # noqa: E731
+    phase1(b)
     assert fails == 1, fails          # one wrong byte
     fails = 0
-    probe = lambda: (PAT, bytes(0x1D) + b"\xc9" + bytes(256 - 0x1E))  # noqa: E731
-    phase1()
+    probe = lambda b: (PAT, bytes(0x1D) + b"\xc9" + bytes(256 - 0x1E))  # noqa: E731
+    phase1(b)
     assert fails == 1, fails          # UCI answers next to a cart
     fails = 0
-    probe = lambda: (b"", bytes([0x10]) + bytes(0x1C) + b"\xc9" + bytes(256 - 0x1E))  # noqa: E731
-    phase2()
+    probe = lambda b: (b"", bytes([0x10]) + bytes(0x1C) + b"\xc9" + bytes(256 - 0x1E))  # noqa: E731
+    phase2(b)
     assert fails == 0, fails
-    probe, slot_status, setting = probe_, slot_, set_
+    probe = probe_
     # reach_boundary: boundary found after some z; or only through the breakpoint; or never
     log = []
     stuck = {"n": 0}
@@ -232,9 +199,11 @@ def main():
     if "--selftest" in sys.argv:
         selftest()
         return 0
-    phase1()
+    with Board() as b:
+        phase1(b)
     input("Power off, pull the cartridge, power on, wait for the C64 screen, then press Enter ")
-    phase2()
+    with Board() as b:
+        phase2(b)
     print("T72 board check: %s" % ("FAILED (%d)" % fails if fails else "all ok"))
     return 1 if fails else 0
 

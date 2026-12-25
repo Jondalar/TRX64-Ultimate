@@ -1,11 +1,14 @@
 # VICE cartridge testprogs: baseline of the icepi cartridge model (m15)
 
 Run 2026-10-02 on the C64U with the TRX64 bitstream m15 and the Ultimate app, with
-`tests/run_vice_testprogs.sh` (`tests/cart/vice_testprogs.py`). It records what
+`tests/cart/vice_testprogs.py`. It records what
 icepi's cartridge model (`cores/icepi/c64_cartridge.v`, mapped by
 `designs/c64_basic/cart_slot.v`) gets right before the generic cartridge decoder
 (TODO T33) replaces it. Tests: VICE `testprogs/` C64-carts, C64-freezer, C64-bankio,
 C64-openio.
+
+(Since 2026-12-25 the script drives the board over the RPC, `tests/board.py`; the run recorded here went over the
+firmware's REST and JTAG as described below.)
 
 How a test runs: the CRT goes to the app with `POST /v1/runners:run_crt` (it lands in
 /Temp, nothing is written back), or the machine is rebooted for the tests without a
