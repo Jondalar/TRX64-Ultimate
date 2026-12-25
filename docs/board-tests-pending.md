@@ -260,6 +260,9 @@ a directory, a BASIC PRG, a machine-code PRG, an 8 KiB CRT, an EasyFlash CRT, th
 
 ## 1f. U48: C64MegaCart mit trex_crt 1.2 (Issue #75, Mike)
 
+**BESTANDEN 2026-12-25** (Mike, echte Karte mit 2 MB, Core 0.4.5-dev+77025d69 und trex_crt 1.2): Erkennung, FLASH aus dem Tool, und das Programm auf der
+Karte beschreibt den Flash aus dem C64. Nicht einzeln gemeldet: Start der gedumpten `.crt` (S2) und Aus- und Einschalten nach dem Schreiben (S4).
+
 `trex_crt.u2a` in `<Core-Ordner>/apps/` ersetzen, z. B. `/SD/cores/trx64u/apps/`, dann den Core neu starten. Details: [U48](todo/U48.md).
 
 | ID | Was | Erwartet | Wer | Dauer |
