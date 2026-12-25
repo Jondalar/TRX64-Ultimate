@@ -287,6 +287,15 @@ Den Core des CI-Laufs starten. Details: [U49](todo/U49.md).
 | U49-S4 | Die umgebauten Cartridge-Tests: `python3 designs/c64_basic/sim/cart/carts.py --emit DIR`, `python3 tests/cart/carts_board.py DIR`, `tests/run_cart_tests.sh`. Kein Cart im Port. | "all passed", dreimal PASS. Im Emulator nicht pruefbar. | Claude/Alex | 10 min |
 | U49-S3 | Im Browser `http://<board>/v1/version?t=<token>` oeffnen. | 404 "No such route". | Alex | 1 min |
 
+## 1h. U50: Snapshot- und Ring-Dateien ueber die RPC
+
+Details: [U50](todo/U50.md). Dateien nicht in den Ordner `c64re` des Cores schreiben, der naechste Upload raeumt ihn.
+
+| ID | Was | Erwartet | Wer | Dauer |
+|---|---|---|---|---|
+| U50-S1 | Ueber die RPC oder im Monitor (F4) `dump /SD/u50.c64re`, etwas am Bild aendern, `undump /SD/u50.c64re`; einmal ohne, einmal mit EasyFlash-CRT. | Kein "Out of memory"; die Maschine steht wieder wie beim Dump. | Claude/Alex | 5 min |
+| U50-S2 | `ringdump /SD/u50.c64rering 2 25`, dann `ringload /SD/u50.c64rering`; `ringsave /SD/u50.trxring`, dann `ringload /SD/u50.trxring`. | Beide laden; nach der `.trxring` laesst sich Timewarp zurueckspulen. | Claude/Alex | 5 min |
+
 ## 2. Echte Carts am Port (T16 Abschlusssession, T57 B1-B10)
 
 Skript: `tests/cart/t16_session.sh plan | all --write | run --cart X --stages full --write`, Doku T16-board-session.md ("Final session").
