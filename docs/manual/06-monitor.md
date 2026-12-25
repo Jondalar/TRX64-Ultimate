@@ -320,6 +320,21 @@ writes keeps its writes while it is mounted; once it is unmounted, the next uplo
 names a held file only by a path of at most 190 characters, so `upload/begin` refuses (-32013) when the
 folder, the name and an extension of 4 characters would be longer.
 
+#### Downloads
+
+| Method | Params | Answer |
+|---|---|---|
+| `download/begin` | `path` | `{id, size, max_chunk}`, `id` `"d<n>"` |
+| `download/chunk` | `id`, `offset` | `{offset, bytes, data_b64, last}` |
+| `download/end` | `id`, `remove` | `{path, bytes, complete, sha256, removed}` |
+
+- Any file of the device, one at a time: a second `download/begin` is refused (-32013).
+- Chunks go in order: `offset` is the bytes answered so far. A chunk has at most 11,904 bytes; `last` is
+  true on the final one.
+- `sha256` is the hash of the bytes answered. `remove: true` also deletes the file, when all of it was
+  answered and neither drive A nor the cartridge slot holds it.
+- `download/end` before the last chunk gives the download up. The end of the connection does too.
+
 #### Media and programs
 
 | Method | Params | Answer |
@@ -397,4 +412,4 @@ folder, the name and an extension of 4 characters would be longer.
 #### Not served
 
 `session/screenshot`, `session/frame_indices`, `session/pot_...`, `session/drives`,
-`session/drive_stop`, `session/drive_type`, `session/drive_unit` and `download/...` answer -32601.
+`session/drive_stop`, `session/drive_type`, `session/drive_unit` answer -32601.

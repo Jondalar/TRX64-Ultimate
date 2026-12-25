@@ -400,6 +400,7 @@ void ws_frames(Client *c)
                     return;
                 }
                 rpc_request(0, c->msg, c->msglen);
+                c->t_rx = plat_ms();                             // nothing was read while the request ran (a large ring file takes minutes): not the holder's silence
                 c->msglen = 0;
             }
             break;

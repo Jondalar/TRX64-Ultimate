@@ -68,6 +68,7 @@ pre-release ships beside the .cor (U20 D22) cor_files and check_subapps.
 """
 import argparse
 import base64
+import gzip
 import hashlib
 import http.client
 import json
@@ -1138,6 +1139,20 @@ class Rpc:
             self.ok("upload/chunk", {"id": r["id"], "offset": o, "data_b64": base64.b64encode(data[o:o + 11904]).decode()})
         return self.ok("upload/end", {"id": r["id"]})["path"]
 
+    def download(self, path, remove=False):
+        """The device's file at `path` over download/* (U51), its hash checked; with `remove` it is gone from the device after."""
+        r = self.ok("download/begin", {"path": path})
+        data = b""
+        while True:
+            c = self.ok("download/chunk", {"id": r["id"], "offset": len(data)})
+            data += base64.b64decode(c["data_b64"], validate=True)
+            if c["last"]:
+                break
+        e = self.ok("download/end", {"id": r["id"], "remove": remove})
+        if len(data) != r["size"] or e["sha256"] != hashlib.sha256(data).hexdigest() or not e["complete"] or e["removed"] != remove:
+            raise Failed("%s: download %s: %d bytes of %d, %s" % (self.tag, path, len(data), r["size"], json.dumps(e)))
+        return data
+
     def mem(self, addr, n, lens="ram"):
         return bytes(self.ok("session/read_memory", {"addr": addr, "length": n, "lens": lens})["bytes"])
 
@@ -1563,6 +1578,27 @@ def k11_files(roms, stick, own):
     return k[ko:ko + 4], d[do:do + 4]
 
 
+def u51_ring(data):
+    """A .c64rering has the members TRX64 needs to take it (c64re_snapshot.rs IecSnapshot, IntStatusSnapshot, DrivePart: a missing one refuses the file)."""
+    need = {"iec": {"cpu_bus": int, "cpu_port": int, "drv_port": int, "iec_old_atn": int, "drv_bus": list, "drv_data": list},
+            "cpuIntStatus": {"pendingInt": list, "intNames": list, "nirq": int, "nnmi": int, "irqClk": int, "nmiClk": int, "irqDelayCycles": int,
+                             "nmiDelayCycles": int, "irqPendingClk": int, "globalPendingInt": int, "lastStolenCyclesClk": int},
+            "drivePart": {"powered": bool, "resetHeld": bool, "stopped": bool, "resetLineConnected": bool, "unit": int, "unitJumpers": int}}
+    entries = json.loads(gzip.decompress(data[9:]))["checkpoint_ring"]["entries"]
+    for e in entries:
+        ram, under = (base64.b64decode(v["b64"]) for v in (e["payload"]["ram"], e["payload"]["trx64Hw"]["ramUnderIo"]))
+        if ram[0xD800:0xDC00] != under:
+            raise Failed("u51: entry %s: ram at $D800 is not the RAM under the I/O" % e["id"])
+        for node, members in need.items():
+            have = e["payload"][node]
+            if node == "drivePart" and have is None:
+                continue
+            wrong = [k for k, t in members.items() if type(have.get(k)) is not t]
+            if wrong:
+                raise Failed("u51: entry %s: %s has no %s: %s" % (e["id"], node, ", ".join(wrong), json.dumps(have)))
+    say("u51: the ring file's %d entries have TRX64's members; iec of the newest: %s" % (len(entries), json.dumps(entries[-1]["payload"]["iec"])))
+
+
 def u50_files(port, token, deadline, ctl):
     """The machine and the ring as files over the RPC: written, and read back into the machine (U50: they take their memory on the monitor library's
     account). A mark in the C64's RAM is changed after the dump and is the old one again after the load."""
@@ -1579,6 +1615,15 @@ def u50_files(port, token, deadline, ctl):
             r.ok(read, {"path": folder + "/" + name})
             r.wait_mem(0xC000, b"U50", "the mark after " + read, seconds=5)
             say("u50: %s %s, then %s: the machine is back" % (write, w.get("fileBytes", w.get("message", "")), read))
+            data = r.download(folder + "/" + name, remove=True)
+            r.refused("download/begin", {"path": folder + "/" + name}, -32013, "no such file")
+            if read == "ringbuffer/restore":
+                u51_ring(data)
+            path = r.upload(name, data)                                       # the way back: up again and into the machine
+            r.ok("monitor/exec", {"command": "wr ram c000 00 00 00"})
+            r.ok(read, {"path": path})
+            r.wait_mem(0xC000, b"U50", "the mark after %s of the uploaded copy" % read, seconds=5)
+            say("u51: %s: %d bytes over download/*, removed on the device, uploaded and loaded again" % (name, len(data)))
     finally:
         r.close()
 

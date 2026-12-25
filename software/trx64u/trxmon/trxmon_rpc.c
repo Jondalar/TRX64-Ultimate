@@ -1843,6 +1843,24 @@ static void m_upload_abort(void)
     devrpc_upload_abort(&r);
 }
 
+static void m_download_begin(void)
+{
+    devrpc_req_t r = dev_req();
+    devrpc_download_begin(&r);
+}
+
+static void m_download_chunk(void)
+{
+    devrpc_req_t r = dev_req();
+    devrpc_download_chunk(&r);
+}
+
+static void m_download_end(void)
+{
+    devrpc_req_t r = dev_req();
+    devrpc_download_end(&r);
+}
+
 static void m_media_mount(void)
 {
     devrpc_req_t r = dev_req();
@@ -1989,6 +2007,9 @@ static const struct
     { "upload/chunk", m_upload_chunk },
     { "upload/end", m_upload_end },
     { "upload/abort", m_upload_abort },
+    { "download/begin", m_download_begin },
+    { "download/chunk", m_download_chunk },
+    { "download/end", m_download_end },
     { "media/mount", m_media_mount },
     { "media/unmount", m_media_unmount },
     { "runtime/run_prg", m_run_prg },
