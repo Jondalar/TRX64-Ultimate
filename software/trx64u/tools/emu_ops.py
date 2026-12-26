@@ -1563,6 +1563,26 @@ def k11_files(roms, stick, own):
     return k[ko:ko + 4], d[do:do + 4]
 
 
+def u50_files(port, token, deadline, ctl):
+    """The machine and the ring as files over the RPC: written, and read back into the machine (U50: they take their memory on the monitor library's
+    account). A mark in the C64's RAM is changed after the dump and is the old one again after the load."""
+    r = Rpc(port, token, deadline, ctl, "u50")
+    try:
+        folder = r.upload("u50.bin", b"U50").rsplit("/", 1)[0]
+        for write, extra, read, name in (("snapshot/dump", {}, "snapshot/undump", "u50.c64re"),
+                                         ("ringbuffer/dump", {"seconds": 1, "stride": 25}, "ringbuffer/restore", "u50.c64rering")):
+            r.ok("monitor/exec", {"command": "wr ram c000 55 35 30"})
+            ctl.cmd("wait 2000")                                              # frames with the mark in the ring
+            w = r.ok(write, dict(extra, path=folder + "/" + name))
+            r.ok("monitor/exec", {"command": "wr ram c000 00 00 00"})
+            ctl.cmd("wait 200")
+            r.ok(read, {"path": folder + "/" + name})
+            r.wait_mem(0xC000, b"U50", "the mark after " + read, seconds=5)
+            say("u50: %s %s, then %s: the machine is back" % (write, w.get("fileBytes", w.get("message", "")), read))
+    finally:
+        r.close()
+
+
 class Bench:
     """The application and the C64 as the checks drive them: operations through REST, BASIC lines typed, memory read, the bytes at the two marker places,
     the menu's Reset. `tag` heads every line and failure."""
@@ -2497,6 +2517,7 @@ def run(args, work, state):
     u46_machine(mon_port, rest.token, deadline, rest, ctl, log)
     say("u46: drive and machine checks done, %.1f s after ue2emu's start" % (time.time() - t0))
     u46_input(mon_port, rest.token, deadline, ctl)
+    u50_files(mon_port, rest.token, deadline, ctl)
     say("u46: key and joystick checks done, %.1f s after ue2emu's start" % (time.time() - t0))
     u47_checks(rest, ctl, log)
     say("u47: Timewarp still checks done, %.1f s after ue2emu's start" % (time.time() - t0))
