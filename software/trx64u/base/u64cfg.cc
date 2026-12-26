@@ -1238,7 +1238,10 @@ static void detect_sids(int type[2])
     lib_logf("[u64cfg] SID detect: socket 1 = %d, socket 2 = %d", type[0], type[1]);
 }
 
-static const char *const type_keys[2] = { "Pad SID Detected Socket 1", "Pad SID Detected Socket 2" };   // the settings keep only "Pad " extras (Settings::extra_set)
+// The settings file keeps the detected types as extras: a key starts with "Pad " and has at most 23 characters (Settings::extra_key, extra_set_mem).
+static constexpr char TYPE_KEY_1[] = "Pad SID Socket 1", TYPE_KEY_2[] = "Pad SID Socket 2";
+static_assert(sizeof(TYPE_KEY_1) <= 24 && sizeof(TYPE_KEY_2) <= 24, "the settings refuse a longer key");
+static const char *const type_keys[2] = { TYPE_KEY_1, TYPE_KEY_2 };
 static bool g_detected;
 
 // FW U64SidSockets::detect and its tail: the machine is let out of reset and stopped, the chips are looked at, the type is stored, and a changed type
@@ -1284,7 +1287,9 @@ static void sid_types_detect(void)
             continue;
         }
         snprintf(v, sizeof(v), "%d", t[s]);
-        set->extra_set(type_keys[s], v);
+        if (!set->extra_set(type_keys[s], v)) {
+            lib_logf("[u64cfg] SID detect: the type of socket %d was not stored", s + 1);
+        }
         SidChange ch = sid_type_change(t[s]);
         int key[3] = { s ? K_S2_EN : K_S1_EN, s ? K_S2_CAPS : K_S1_CAPS, s ? K_S2_SHUNT : K_S1_SHUNT };
         int val[3] = { ch.enable, ch.caps, ch.shunt };
