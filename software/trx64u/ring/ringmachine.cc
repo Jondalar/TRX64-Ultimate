@@ -54,6 +54,8 @@ static void cart_rom_write(void *, uint32_t off, const uint8_t *src, uint32_t n)
     }
 }
 
+uint32_t g_cart_changes, g_disk_changes;
+
 static int cart_for_state(void *, const char *path)
 {
     const C64CartApi *cc = R_TABLE(C64CartApi, RX_C64CART, for_state);
@@ -63,6 +65,7 @@ static int cart_for_state(void *, const char *path)
     char m[96];
     m[0] = 0;
     int rc = cc->for_state(path, m, sizeof(m));
+    g_cart_changes++;
     if (rc) {
         r_log("[C64RE] the state's cartridge: %s\n", m);
     }
@@ -106,6 +109,7 @@ static int drive_mount(void *, const char *spec)
         return 1;
     }
     char m[96];
+    g_disk_changes++;
     return d->slot_mount(spec, m, sizeof(m));
 }
 

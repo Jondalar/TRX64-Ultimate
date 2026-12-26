@@ -95,7 +95,9 @@ ROMS = os.environ.get("UE2EMU_ROMS", os.path.join(HOME, "Development", "u64-emul
 # folder's own chars.bin is not the character ROM but the 2 KiB font ue2emu draws the overlay with
 CORE_ROMS = (("basic.901226-01.bin", "basic.bin"), ("kernal.901227-03.bin", "kernal.bin"),
              ("characters.901225-01.bin", "chars.bin"), ("1541-ii.bin", "1541-ii.bin"))
-BOARD = ["--board", "c64u", "--caps", "25E40A02", "--trx-io", "on"]
+# --icap: the ICAP loader our bitstream answers with (ultimate_sys.vhd), so that with the hand-over page the base takes the board for a MultiCore one, as when
+# the host starts the core: its settings beside the core, no Temp disk
+BOARD = ["--board", "c64u", "--caps", "25E40A02", "--trx-io", "on", "--icap"]
 COR_MAGIC = b"TRXCOR01"
 HEAP_MAGIC = b"TRXHEAP:"
 WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
@@ -742,11 +744,11 @@ VIDEO_KEYS = ("model", "videoStandard", "chip", "cyclesPerLine", "linesPerFrame"
 def u46_ping(answer, man):
     """ping's "device" and "limits" (§3.9): product a name, core and core_version the .cor's (the hand-over names the core; pack_cor.sh's
     --version is the manifest's and the app's), firmware_version and firmware_git what "build" says, video trxmon's identity with the canvas of
-    the stream's frame (384 x 272, 384 x 240 at 60 Hz); limits max_upload 8454144 and max_chunk 11904."""
+    the stream's frame (384 x 272, 384 x 240 at 60 Hz); the limits of U46 and U52."""
     r = json.loads(answer)["result"]
     d, lim, b = r.get("device"), r.get("limits"), r.get("build", {})
     bad = []
-    if lim != {"max_upload": 8454144, "max_chunk": 11904}:
+    if lim != {"max_upload": 8454144, "max_chunk": 11904, "max_frame": 16384, "stores": ["ram", "medium"], "stream_to_caller": True}:
         bad.append("limits %s" % json.dumps(lim))
     if not isinstance(d, dict) or sorted(d) != sorted(["product", "core", "core_version", "firmware_version", "firmware_git", "video"]):
         raise Failed("u46: ping's device is not the six members of §3.9: %s" % json.dumps(d))
@@ -888,9 +890,9 @@ def audio_check(dgrams):
 def u46_streams(port, token, host, deadline):
     """stream/start sends the FPGA's picture and sound (in ue2emu its stream generators, S24) to `host`, the address the guest sees this script's
     connections come from (the busy refusal names it): ue2emu's user-mode network hands a datagram to that address to this machine's 127.0.0.1. Each
-    kind: started, the datagrams arrive as S24 §3 lays them out, stream/stop answers and they stop; ping lists both methods; a kind of its own and no ip
-    are refused with -32602; then both started and the holder's connection closed: its end stops them (D9). The two-byte datagrams the base's
-    stream.start_to sends while it asks ARP for the address are not stream datagrams and are left out."""
+    kind: started without an ip (U52 D6), the datagrams arrive as S24 §3 lays them out, stream/stop answers and they stop; ping lists both methods; a kind
+    of its own and a bad port are refused with -32602; then both started and the holder's connection closed: its end stops them (D9). Nothing but
+    stream datagrams comes."""
     def call(sock, f, method, params):
         a = json.loads(ws_call(sock, f, method, params=params))
         if "result" not in a:
@@ -898,7 +900,7 @@ def u46_streams(port, token, host, deadline):
         return a["result"]
 
     def data(s, seconds):
-        return [d for d in udp_take(s, seconds) if len(d) != 2]
+        return udp_take(s, seconds)
 
     def silent(s, what):
         data(s, 1.0)                                               # what was on its way when the stream stopped
@@ -914,14 +916,14 @@ def u46_streams(port, token, host, deadline):
             methods = json.loads(ws_call(sock, f, "ping"))["result"]["capabilities"]["methods"]
             if "stream/start" not in methods or "stream/stop" not in methods:
                 raise Failed("u46: ping's methods lack stream/start or stream/stop: %s" % methods)
-            for params, want in (({"kind": "debug", "ip": host}, "kind must be"), ({"kind": "video"}, "ip is needed")):
+            for params, want in (({"kind": "debug", "ip": host}, "kind must be"), ({"kind": "video", "port": 0}, "port must be")):
                 a = json.loads(ws_call(sock, f, "stream/start", params=params))
                 if a.get("error", {}).get("code") != -32602 or want not in a["error"].get("message", ""):
                     raise Failed("u46: stream/start %s: want -32602 (%s), got %s" % (json.dumps(params), want, json.dumps(a)))
-            say("u46: streams: ping lists stream/start and stream/stop; kind \"debug\" and no ip refused with -32602")
+            say("u46: streams: ping lists stream/start and stream/stop; kind \"debug\" and port 0 refused with -32602")
             for kind, s, check in (("video", lv, vic_check), ("audio", la, audio_check)):
                 dest = "%s:%d" % (host, ports[kind])
-                r = call(sock, f, "stream/start", {"kind": kind, "ip": host, "port": ports[kind]})
+                r = call(sock, f, "stream/start", {"kind": kind, "port": ports[kind]})
                 if r != {"kind": kind, "dest": dest, "message": "Streaming to %s" % dest}:
                     raise Failed("u46: stream/start %s: %s" % (kind, json.dumps(r)))
                 got = data(s, 3.0)
@@ -935,7 +937,7 @@ def u46_streams(port, token, host, deadline):
                 silent(s, "stream/stop %s" % kind)
                 say("u46: stream/stop %s -> %s; none came 1 to 3 s after it" % (kind, json.dumps(r)))
             for kind in ("video", "audio"):
-                call(sock, f, "stream/start", {"kind": kind, "ip": host, "port": ports[kind]})
+                call(sock, f, "stream/start", {"kind": kind, "port": ports[kind]})
             n = (len(data(lv, 1.0)), len(data(la, 1.0)))
             if not all(n):
                 raise Failed("u46: both streams started: video %d, audio %d datagrams in 1 s" % n)
@@ -983,7 +985,7 @@ def u46_uploads(port, token, deadline, rest, ctl, stick, cid):
 
     def begin(sock, f, name, data, sha=None):
         r = result(sock, f, "upload/begin", {"name": name, "size": len(data), "sha256": sha or hashlib.sha256(data).hexdigest()})
-        if set(r) != {"id", "max_chunk"} or r["max_chunk"] != 11904:
+        if set(r) != {"id", "frame_id", "max_chunk"} or r["max_chunk"] != 11904 or r["id"] != "u%d" % r["frame_id"]:
             raise Failed("u46: upload/begin %s: %s" % (name, r))
         return r["id"]
 
@@ -1005,6 +1007,8 @@ def u46_uploads(port, token, deadline, rest, ctl, stick, cid):
         refused(sock, f, "upload/chunk", {"id": uid, "offset": 0, "data_b64": base64.b64encode(b"\0" * 11905).decode()}, -32602, "at most 11904")
         chunks(sock, f, uid, prg)
         r = result(sock, f, "upload/end", {"id": uid})
+        if set(r.pop("ms", {})) != {"receive", "write", "hash"}:
+            raise Failed("u46: upload/end without its times: %s" % r)
         if r != {"path": "%s/%s-hello.prg" % (folder, uid[1:]), "size": len(prg), "sha256": hashlib.sha256(prg).hexdigest()}:
             raise Failed("u46: upload/end of the PRG: %s" % r)
         name = os.path.basename(r["path"])
@@ -1016,6 +1020,8 @@ def u46_uploads(port, token, deadline, rest, ctl, stick, cid):
         uid = begin(sock, f, "disk.bin", d64)
         chunks(sock, f, uid, d64)
         r = result(sock, f, "upload/end", {"id": uid})
+        if set(r.pop("ms", {})) != {"receive", "write", "hash"}:
+            raise Failed("u46: upload/end without its times: %s" % r)
         if r != {"path": "%s/%s-disk.d64" % (folder, uid[1:]), "size": len(d64), "sha256": hashlib.sha256(d64).hexdigest()}:
             raise Failed("u46: upload/end of the D64: %s" % r)
         dname = os.path.basename(r["path"])
@@ -1174,14 +1180,178 @@ class Rpc:
                                                                           "\n".join("  |" + l for l in self.ctl.c64_screen() if l.strip())))
 
     def where(self, method, r, want):
-        """A result of a media, program, drive or machine method: `want`'s members as given, then "paused" false and a "pc" (§3)."""
-        rest = {k: v for k, v in r.items() if k not in ("paused", "pc")}
+        """A result of a media, program, drive or machine method: `want`'s members as given, then "paused" false and a "pc" (§3). What U52 added to the
+        media's results (revision, mount_id, ms) is u52_checks' to look at, unless `want` names it."""
+        rest = {k: v for k, v in r.items() if k not in ("paused", "pc") and (k in want or k not in ("revision", "mount_id", "ms"))}
+        if isinstance(rest.get("disk"), dict):
+            rest["disk"] = {k: v for k, v in rest["disk"].items() if k not in ("revision", "mount_id")}
         if rest != want or r.get("paused") is not False or not isinstance(r.get("pc"), int):
             raise Failed("%s: %s: %s, want %s and paused false, a pc" % (self.tag, method, json.dumps(r), json.dumps(want)))
         say("%s: %s -> %s" % (self.tag, method, json.dumps(r)))
 
     def close(self):
         ws_close(self.sock)
+
+
+class FrameRpc(Rpc):
+    """U52: a holder that also sends and takes binary frames; notifications and frames that come while it waits for an answer are kept."""
+
+    def __init__(self, port, token, deadline, ctl, tag):
+        Rpc.__init__(self, port, token, deadline, ctl, tag)
+        self.notes, self.frames, self.rid = [], [], 100
+
+    def read(self):
+        """One message: a frame or a notification kept (None), or an answer."""
+        m = ws_message(self.f, self.sock)
+        if m[:1] == b"{":
+            j = json.loads(m)
+            if j.get("id") is not None or "method" not in j:
+                return j
+            self.notes.append((j["method"], j["params"]))
+        else:
+            self.frames.append(m)
+        return None
+
+    def ask(self, method, params=None):
+        self.rid += 1
+        ws_send(self.sock, 1, json.dumps({"jsonrpc": "2.0", "id": self.rid, "method": method, "params": params or {}}).encode())
+
+    def answer(self, method, params=None):
+        self.ask(method, params)
+        while True:
+            j = self.read()
+            if j and j.get("id") == self.rid:
+                return j
+
+    def begin(self, name, data, store):
+        return self.ok("upload/begin", {"name": name, "size": len(data), "sha256": hashlib.sha256(data).hexdigest(), "store": store})
+
+    def frame(self, r, off, data):
+        ws_send(self.sock, 2, struct.pack("<II", r["frame_id"], off) + data)
+
+    def send(self, name, data, store):
+        r = self.begin(name, data, store)
+        for o in range(0, len(data), 16384):
+            self.frame(r, o, data[o:o + 16384])
+        return self.ok("upload/end", {"id": r["id"]})
+
+    def fetch(self, path):
+        """The file at `path` as frames the device sends by itself: download/begin's answer and the bytes, their hash checked."""
+        self.frames = []
+        r = self.ok("download/begin", {"path": path, "frames": True})
+        got = b""
+        while len(got) < r["size"]:
+            if self.frames:
+                m = self.frames.pop(0)
+                if struct.unpack("<II", m[:8]) != (r["frame_id"], len(got)):
+                    raise Failed("u52: a frame of %s says %s, want %s" % (path, struct.unpack("<II", m[:8]), (r["frame_id"], len(got))))
+                got += m[8:]
+            else:
+                self.read()
+        e = self.ok("download/end", {"id": r["id"]})
+        if not e["complete"] or e["sha256"] != hashlib.sha256(got).hexdigest() or len(got) != r["size"]:
+            raise Failed("u52: %s: %d bytes of %d, %s" % (path, len(got), r["size"], json.dumps(e)))
+        return r, got
+
+
+def d64_names(d64):
+    """The file names of a D64's first directory block (18/1)."""
+    at = (17 * 21 + 1) * 256
+    return [d64[at + i * 32 + 5:at + i * 32 + 21].rstrip(b"\xa0").decode("ascii", "replace") for i in range(8) if d64[at + i * 32 + 2]]
+
+
+def u52_checks(port, token, deadline, ctl, stick, cid):
+    """U52 (docs/specs/U52-like-the-emulator.md): files as binary frames into RAM and onto the medium and back, a request between the frames answered, a
+    frame that does not fit; a cartridge run from RAM and session/cart_status; a disk in RAM the C64 saves to: its revision counts, the download of the
+    mounted file has the save and the disk stays in, a new connection still finds it, media/unmount answers a copy with the save. The stick holds
+    nothing of what went into RAM. Not here: a cartridge's flash and EEPROM, which ue2emu does not have (the board test)."""
+    host = os.path.join(stick, "cores", cid, "c64re")
+
+    def on_stick():
+        ctl.cmd("usb-sync")
+        return sorted(os.listdir(host)) if os.path.isdir(host) else []
+
+    x = FrameRpc(port, token, deadline, ctl, "u52")
+    try:
+        x.ok("upload/abort", {"id": x.begin("clean.bin", b"1", "medium")["id"]})
+        blob = b"".join(hashlib.sha256(struct.pack("<I", i)).digest() for i in range(32768)) + b"tail"
+        r = x.begin("big.bin", blob, "ram")
+        for o in range(0, len(blob), 16384):
+            x.frame(r, o, blob[o:o + 16384])
+            if o == 16384 * 20:
+                x.ok("session/drive_status")
+        e = x.ok("upload/end", {"id": r["id"]})
+        seen = [p["received"] for m, p in x.notes if m == "upload/progress"]
+        want = list(range(32768, len(blob), 32768)) + [len(blob)]
+        if not e["path"].startswith("/C64RE-RAM/c64re/") or seen != want:
+            raise Failed("u52: 1 MB into RAM: %s, progress %s" % (json.dumps(e), seen))
+        if x.fetch(e["path"])[1] != blob:
+            raise Failed("u52: the file in RAM is not the one sent")
+        say("u52: %d bytes as frames into RAM and back: %s" % (len(blob), json.dumps(e)))
+        m = x.send("small.bin", blob[:40000], "medium")
+        ctl.cmd("usb-sync")
+        if open(os.path.join(host, os.path.basename(m["path"])), "rb").read() != blob[:40000] or x.fetch(m["path"])[1] != blob[:40000]:
+            raise Failed("u52: the file on the medium is not the one sent")
+        before = on_stick()
+        r = x.begin("bad.bin", blob[:40000], "ram")
+        x.frame(r, 5, b"x" * 512)
+        x.refused("upload/end", {"id": r["id"]}, -32013, "not the next byte")
+        if x.notes[-1][0] != "upload/failed":
+            raise Failed("u52: no upload/failed: %s" % (x.notes[-1],))
+        x.refused("upload/begin", {"name": "x.crt", "size": 6 << 20, "sha256": "0" * 64, "store": "ram"}, -32013, "no room in the store")
+
+        if x.ok("session/cart_status") is not None:
+            raise Failed("u52: cart_status without a cartridge is not null")
+        c = x.send("Test.bin", u46_crt(), "ram")["path"]
+        a = x.ok("media/mount", {"path": c})
+        x.wait_mem(0xC000, CART_MARK, "the cartridge from RAM")
+        s = x.ok("session/cart_status")
+        if a["revision"] != 0 or not a["mount_id"] or s != {"type": "normal_8k", "bank": 0, "activity": "read", "booted": False, "sourceName": "Test.crt",
+                                                           "revision": 0, "mount_id": a["mount_id"], "path": c}:
+            raise Failed("u52: the cartridge: mount %s, status %s" % (json.dumps(a), json.dumps(s)))
+        b = x.ok("media/mount", {"path": c})
+        if b["mount_id"] == a["mount_id"]:
+            raise Failed("u52: the same cartridge mounted again has the mount_id %d of before" % b["mount_id"])
+        r, got = x.fetch(c)
+        if got[:16] != b"C64 CARTRIDGE   " or r["mount_id"] != b["mount_id"]:
+            raise Failed("u52: the running cartridge fetched: %s" % json.dumps(r))
+        x.ok("media/unmount", {"role": "cartridge"})
+        say("u52: the cartridge from RAM: %s; status %s" % (json.dumps(a), json.dumps(s)))
+
+        for _ in range(100):
+            ctl.cmd("wait 200")
+            if ready_last(ctl.c64_screen()):
+                break
+        disk = u46_d64("U52 DISK", [("HELLO", u46_basic())])
+        d = x.send("disk.bin", disk, "ram")["path"]
+        a = x.ok("media/mount", {"path": d})
+        typed(ctl, 'save"saved",8', lambda sc: ready_last(sc) and any("SAVING" in l for l in sc), "SAVE", x)
+        for _ in range(50):
+            ctl.cmd("wait 200")
+            s = x.ok("session/drive_status")["disk"]
+            if s["revision"]:
+                break
+        else:
+            raise Failed("u52: the C64 saved to the disk and its revision stays 0")
+        ctl.cmd("wait 4000")
+        r, got = x.fetch(d)
+        if d64_names(got) != ["HELLO", "SAVED"] or not r["revision"] or r["mount_id"] != a["mount_id"]:
+            raise Failed("u52: the mounted disk fetched: %s, files %s" % (json.dumps(r), d64_names(got)))
+        x.close()
+        x = FrameRpc(port, token, deadline, ctl, "u52")
+        s = x.ok("session/drive_status")["disk"]
+        if s["path"] != d or s["mount_id"] != a["mount_id"] or s["revision"] < r["revision"]:
+            raise Failed("u52: a new connection finds the disk %s" % json.dumps(s))
+        u = x.ok("media/unmount", {"unit": 8})
+        if not u["path"] or u["path"] == d or d64_names(x.fetch(u["path"])[1]) != ["HELLO", "SAVED"]:
+            raise Failed("u52: media/unmount's copy: %s" % json.dumps(u))
+        have = on_stick()
+        if have != before:
+            raise Failed("u52: the stick's folder holds %s, before the uploads into RAM %s" % (have, before))
+        say("u52: a disk in RAM saved to by the C64: revision %d, the save in the fetched file, still there for a new connection, in the copy of "
+            "media/unmount %s; nothing on the stick" % (r["revision"], json.dumps(u)))
+    finally:
+        x.close()
 
 
 def typed(ctl, line, done, what, x, seconds=60):
@@ -1272,7 +1442,7 @@ def u46_media(port, token, deadline, rest, ctl, stick, cid):
         x.refused("media/mount", {"path": p}, -32602, "a PRG goes to runtime/run_prg")
         if os.path.basename(d) not in on_stick():
             raise Failed("u46: the mounted D64 was removed by the next upload/begin")
-        x.where("media/unmount", x.ok("media/unmount", {"unit": 8}), {"ok": True})
+        x.where("media/unmount", x.ok("media/unmount", {"unit": 8}), {"ok": True, "path": None})
         if b.state("drive.drive_a.path"):
             raise Failed("u46: media/unmount left drive A holding %r" % b.state("drive.drive_a.path"))
 
@@ -1288,7 +1458,7 @@ def u46_media(port, token, deadline, rest, ctl, stick, cid):
         if os.path.basename(c) not in on_stick():
             raise Failed("u46: the running cartridge's file was removed by the next upload/begin (plat_media role 0 did not name it)")
         say("u46: the cartridge %s runs (RAM $C000 \"CRT\", CBM80 at $8004 through the CPU); the next upload/begin kept its file" % c)
-        x.where("media/unmount", x.ok("media/unmount", {"role": "auto"}), {"ok": True})
+        x.where("media/unmount", x.ok("media/unmount", {"role": "auto"}), {"ok": True, "path": None})
         for _ in range(100):
             ctl.cmd("wait 200")
             if ready_last(ctl.c64_screen()) and x.mem(0x8004, 5, "cpu") != sig:
@@ -2578,6 +2748,8 @@ def run(args, work, state):
     say("u46: drive and machine checks done, %.1f s after ue2emu's start" % (time.time() - t0))
     u46_input(mon_port, rest.token, deadline, ctl)
     u50_files(mon_port, rest.token, deadline, ctl)
+    u52_checks(mon_port, rest.token, deadline, ctl, stick, cid)
+    say("u52: checks done, %.1f s after ue2emu's start" % (time.time() - t0))
     say("u46: key and joystick checks done, %.1f s after ue2emu's start" % (time.time() - t0))
     u47_checks(rest, ctl, log)
     say("u47: Timewarp still checks done, %.1f s after ue2emu's start" % (time.time() - t0))

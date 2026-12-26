@@ -3,16 +3,20 @@
 // and "limits" (U46 P2), stream/start and stream/stop (P3), upload/begin, upload/chunk, upload/end and upload/abort (P4), media/mount, media/unmount,
 // runtime/run_prg and session/load_prg (P5), session/drive_status, session/drive_power, session/drive_reset, session/reset and session/power (P6),
 // session/type, session/key_down, session/key_up, session/release_keys, session/joystick_set and session/joystick_clear (P7, through SvcIo's members of
-// base 4.4).
+// base 4.4); U52 (docs/specs/U52-like-the-emulator.md): binary frames, uploads in RAM, the saved games, session/cart_status, the streams to the caller.
 #include "libapi.h"
 #include "monlib.h"
 #include "devrpc.h"
+#include "monsrv.h"
+#include "devboard.h"
+#include "../ring/ringmachine.h"         // g_cart_changes, g_disk_changes
 #include "corever.h"                     // TRX64U_CORE_VERSION: the .cor's version, which pack_cor.sh writes into build/app/ (its --version)
 #include "../ring/trx_sha256.h"          // the ring library's SHA-256 (C linkage; linked once into the app, app/toml_b.toml)
 #include <string.h>
 
 extern "C" {
 #include "../trxmon/rpc.h"
+#include "../trxmon/mach.h"
 }
 
 namespace {
@@ -63,7 +67,6 @@ void op_refused(const char *name, const OpResult *res)
 // The base's stream ids (MultiCore coreapp/src/netops.cc g_stream, the FPGA's ETHSTREAM_ENA bits): 0 the VIC's picture, 1 the audio. 2, the debug
 // stream, is not served (§8).
 const char *const k_stream_kind[2] = { "video", "audio" };
-#define DEST_MAX 36                       // the operation's argument dest (stream.start_to's ArgSpec, base/ops_trx64u.txt): the registry refuses more
 unsigned s_streams;                       // bit id: a stream the holder started and has not stopped (D9: its end stops them)
 
 // The stream `kind` names, -1 for anything else
@@ -108,8 +111,10 @@ struct Upload {
     uint8_t want[32];
     uint8_t head[16];
     char name[64];
+    uint32_t t0, ms_write, ms_hash;       // U52 D8: when it began, the time in the file system and in the hash
+    uint32_t ram;                         // its store is the RAM volume
 };
-static_assert(sizeof(Upload) == 232 + sizeof(SvcFile *), "the open upload's size changed: app/toml_b.toml's heap_peak of the monitor follows it");
+static_assert(sizeof(Upload) == 248 + sizeof(SvcFile *), "the open upload's size changed: app/toml_b.toml's heap_peak of the monitor follows it");
 Upload *s_up;                             // the one open upload, null: none
 // The open download, from api->mem between download/begin and its end: the file, its number, its size at the begin, the bytes answered and their hash
 struct Download {
@@ -118,9 +123,17 @@ struct Download {
     uint64_t size;
     TrxSha256 sha;
     char path[PATH_CAP];
+    char copy[PATH_CAP];                  // U52 D2: the copy of a mounted medium that is sent, removed at the end; "" for the file itself
+    bool frames;                          // U52 D3: devrpc_poll sends it
+    uint8_t frame[8 + DEVRPC_DOWN_FRAME];
 };
 Download *s_down;                         // the one open download, null: none
 uint32_t s_downloads;                     // the highest "d<n>" given since the start
+// U52 D3: an upload that a frame ended: upload/end of it answers the reason
+struct { uint32_t n; char why[80]; } s_failed;
+// U52 D4: the last ended upload and its hash, so media/mount does not read the file for it; used once
+struct { char path[PATH_CAP], hex[65]; } s_known;
+uint32_t s_moved_at;                      // when a transfer last moved bytes (devrpc_poll's "call again at once")
 uint32_t s_uploads;                       // the highest <n> given since the start (n counts the uploads; the folder's own names are counted in)
 
 int hexval(char ch)
@@ -151,8 +164,13 @@ bool same_path(const char *a, const char *b)
 }
 
 // The folder's path into out (PATH_CAP): false when the core was not started from a .cor (no folder) or the base has no core_folder
-bool upload_folder(char *out)
+bool upload_folder(char *out, bool ram)
 {
+    if (ram) {
+        const char *f = devboard_ram_folder();
+        strcpy(out, f ? f : "");
+        return f != 0;
+    }
     const SvcCtx *c = g_mon_api->ctx;
     out[0] = 0;
     return SVC_HAS(c, core_folder) && c->core_folder(UPLOAD_SUB, out, PATH_CAP) && out[0];
@@ -310,7 +328,7 @@ void upload_drop(bool remove)
         fs->close(s_up->f);
     }
     char folder[PATH_CAP], path[PATH_CAP];
-    if (remove && upload_folder(folder) && join(path, folder, s_up->name)) {
+    if (remove && upload_folder(folder, s_up->ram) && join(path, folder, s_up->name)) {
         fs->remove(path);
     }
     g_mon_api->mem->free(s_up);
@@ -321,6 +339,9 @@ void download_drop(void)
 {
     if (s_down) {
         g_mon_api->fs->close(s_down->f);
+        if (s_down->copy[0]) {
+            g_mon_api->fs->remove(s_down->copy);
+        }
         g_mon_api->mem->free(s_down);
         s_down = 0;
     }
@@ -399,10 +420,11 @@ int b64_decode(char *s, int n)
 }
 
 // ---- media and programs (U46 §3.3) -------------------------------------------------------------------------------------------------------------
-// media/mount hashes the file in pieces of HASH_PIECE from api->mem, freed before it returns. It is smaller than lib_monitor.cc's listing of 64
-// SvcFsEntry, which with the holder, the open upload and an open file sets the monitor's heap_peak (app/toml_b.toml): 40036 + 236 + 24 + 4096 = 44392.
+// media/mount hashes the file and media_copy copies it in pieces of these sizes from api->mem, freed before they return; the larger one is in the
+// monitor's heap_peak (app/toml_b.toml), as is the open download.
 #define HASH_PIECE 4096u
-static_assert(HASH_PIECE <= 64 * sizeof(SvcFsEntry), "media/mount's piece of the hash outgrew plat_dir's listing: app/toml_b.toml's heap_peak of the monitor follows it");
+#define COPY_PIECE 16384u
+static_assert(sizeof(Download) <= 8900 && HASH_PIECE <= COPY_PIECE, "app/toml_b.toml's heap_peak of the monitor follows these");
 #define DRIVE_SLOT "drive_a"              // drive A, the one drive of trx64u (the drive library's slot, MultiCore cbm1541.cc slot_ok)
 
 // The results of the media, program, drive and machine methods end with where the machine stands, read after the operation returned (§3)
@@ -599,6 +621,274 @@ bool prg_op(const char *op, const char *path, int start)
         return false;
     }
     return true;
+}
+
+// ---- what the C64 wrote to its media (U52 D2, D5) ----------------------------------------------------------------------------------------------
+// Role 0 the cartridge, 1 the disk of drive A, as plat_media's. id: another number after every mount, 0 without a medium; rev: 0 at the mount, higher
+// after every write. The cartridge's writes are the gateware's counter. The disk's: the drive library writes a track to the file by itself; seen as its
+// "something to write" going away, and once a second as the file's time. That time has steps of 2 s, so a change of it counts a second time once they
+// have passed: a write in the same step after the look is not missed.
+struct Medium {
+    uint32_t id, changes, rev;
+    char path[PATH_CAP];
+};
+Medium s_med[2];
+uint16_t s_cart_writes;                   // the gateware's counter at the last look
+uint32_t s_cart_write_at;                 // when it moved (session/cart_status: activity "write"), 0: not since the mount
+bool s_disk_pending;
+uint32_t s_disk_time, s_disk_again, s_look_at;
+#define DISK_TIME_STEP_MS 2500u
+
+uint32_t now_ms() { return g_mon_api->sys->ms(); }
+
+uint32_t next_mount_id()
+{
+    static uint32_t last;
+    if (!last) {
+        last = devboard_clock();          // so an id of before a restart does not come again
+    }
+    return ++last ? last : ++last;
+}
+
+void media_look(bool all)
+{
+    uint32_t now = now_ms();
+    bool second = all || now - s_look_at >= 1000;
+    if (second) {
+        s_look_at = now;
+    }
+    for (int i = 0; i < 2; i++) {
+        Medium &m = s_med[i];
+        uint32_t changes = i ? g_disk_changes : g_cart_changes;
+        if (!second && changes == m.changes) {
+            continue;
+        }
+        char path[PATH_CAP];
+        if (plat_media(i, path, sizeof(path)) <= 0) {
+            path[0] = 0;
+        }
+        if (changes == m.changes && !strcmp(path, m.path)) {
+            continue;
+        }
+        m.changes = changes;
+        strcpy(m.path, path);
+        m.id = path[0] || (!i && devboard_cart_crt() >= 0) ? next_mount_id() : 0;
+        m.rev = 0;
+        if (i) {
+            s_disk_pending = false;
+            s_disk_again = 0;
+            s_disk_time = path[0] ? devboard_file_time(path) : 0;
+        } else {
+            s_cart_writes = devboard_cart_writes();
+            s_cart_write_at = 0;
+        }
+    }
+    uint16_t w = s_med[0].id ? devboard_cart_writes() : s_cart_writes;
+    if (w != s_cart_writes) {
+        s_med[0].rev += (uint16_t)(w - s_cart_writes);
+        s_cart_writes = w;
+        s_cart_write_at = now | 1;
+    }
+    Medium &d = s_med[1];
+    if (!d.id) {
+        return;
+    }
+    bool p = devboard_disk_pending();
+    d.rev += s_disk_pending && !p;
+    s_disk_pending = p;
+    if (second) {
+        uint32_t t = devboard_file_time(d.path);
+        if (t && t != s_disk_time) {
+            s_disk_time = t;
+            s_disk_again = now | 1;
+            d.rev++;
+        } else if (s_disk_again && now - s_disk_again >= DISK_TIME_STEP_MS) {
+            s_disk_again = 0;
+            d.rev++;
+        }
+    }
+}
+
+bool make_folder(const char *folder)
+{
+    const SvcFs *fs = g_mon_api->fs;
+    uint64_t size = 0;
+    bool dir = false;
+    return (fs->stat(folder, &size, &dir) && dir) || (fs->mkdir(folder) && fs->stat(folder, &size, &dir) && dir);
+}
+
+// The file's name without the "<n>-" of an upload (a file of a folder named UPLOAD_SUB)
+const char *given_name(const char *path)
+{
+    const char *name = last_part(path);
+    int sub = (int)strlen("/" UPLOAD_SUB "/");
+    if (name - path >= sub && !strncmp(name - sub, "/" UPLOAD_SUB "/", (size_t)sub) && name_number(name)) {
+        name = strchr(name, '-') + 1;
+    }
+    return name;
+}
+
+int file_copy(const char *from, const char *to)
+{
+    const SvcFs *fs = g_mon_api->fs;
+    uint8_t *piece = (uint8_t *)g_mon_api->mem->malloc(COPY_PIECE), none = 0;
+    if (!piece) {
+        return RPC_NO_MEMORY;
+    }
+    SvcFile *a = fs->open(from, false), *b = a && fs->save(to, &none, 0) ? fs->open(to, true) : 0;
+    uint64_t size = a ? fs->fsize(a) : 0;
+    bool ok = a && b;
+    for (uint64_t off = 0; ok && off < size; off += COPY_PIECE) {
+        uint32_t n = size - off < COPY_PIECE ? (uint32_t)(size - off) : COPY_PIECE;
+        ok = fs->read(a, off, piece, n) && fs->write(b, off, piece, n);
+    }
+    ok = ok && fs->sync(b);
+    if (a) {
+        fs->close(a);
+    }
+    if (b) {
+        fs->close(b);
+    }
+    g_mon_api->mem->free(piece);
+    return ok ? 0 : RPC_REFUSED;
+}
+
+// The medium's content as it is now into a new file, its path in out (PATH_CAP) and the revision it has in *rev: in the RAM volume when it has room,
+// else in the core's folder on the medium. The cartridge from its memory: when its counter moved meanwhile it is written again, at most four times. The
+// disk from its file once the drive's changes are in it (the drive's service stands still: this runs under the core lock). 0, or -32013 / -32014 sent for `m`.
+bool s_copy_on_medium;                    // a copy lies there: the next upload/begin cleans that folder too
+int media_copy(const char *m, int role, char *out, uint32_t *rev)
+{
+    const SvcFs *fs = g_mon_api->fs;
+    char folder[PATH_CAP], name[64], why[OP_MSG_MAX];
+    uint64_t size = 0;
+    bool dir = false;
+    fs->stat(s_med[role].path, &size, &dir);
+    bool ram = devboard_ram_folder() && devboard_ram_free() >= size + 65536;
+    if (!upload_folder(folder, ram) || !make_folder(folder)) {
+        refuse(RPC_REFUSED, m, "no folder for the copy of the changed medium");
+        return -1;
+    }
+    do {
+        upload_name(++s_uploads, s_med[role].path[0] ? given_name(s_med[role].path) : "cartridge.crt", name);
+        if (!join(out, folder, name)) {
+            refuse(RPC_REFUSED, m, "the copy's path is too long: ", folder);
+            return -1;
+        }
+    } while (fs->stat(out, &size, &dir));
+    s_copy_on_medium = s_copy_on_medium || !ram;
+    why[0] = 0;
+    int rc = RPC_REFUSED;
+    if (role) {
+        if (!devboard_disk_flush(why, sizeof(why))) {
+            media_look(true);
+            *rev = s_med[1].rev;
+            rc = file_copy(s_med[1].path, out);
+        }
+    } else {
+        for (int i = 0; i < 4 && rc; i++) {
+            media_look(true);
+            *rev = s_med[0].rev;
+            if (devboard_cart_save(out, why, sizeof(why))) {
+                break;
+            }
+            rc = devboard_cart_writes() == s_cart_writes ? 0 : RPC_REFUSED;
+            strcpy(why, "the game is writing");
+        }
+    }
+    if (rc) {
+        fs->remove(out);
+        refuse(rc, m, "the changed medium could not be copied: ", rc == RPC_NO_MEMORY ? "no memory" : why[0] ? why : "a read or write failed");
+    }
+    return rc;
+}
+
+// "revision" and "mount_id" of a role's medium
+void medium_members(jw_t *w, int role)
+{
+    jw_ku64(w, "revision", s_med[role].rev);
+    jw_ku64(w, "mount_id", s_med[role].id);
+}
+
+// ---- uploads as binary frames, uploads in RAM (U52 D1, D3) ---------------------------------------------------------------------------------------
+// The next bytes of the open upload into its file and its hash; false: the write failed
+bool upload_put(const uint8_t *p, uint32_t n)
+{
+    uint32_t t0 = now_ms();
+    if (n && !g_mon_api->fs->write(s_up->f, s_up->received, p, n)) {
+        return false;
+    }
+    uint32_t t1 = now_ms();
+    for (uint32_t i = 0; i < n && s_up->received + i < sizeof(s_up->head); i++) {
+        s_up->head[s_up->received + i] = p[i];
+    }
+    trx_sha_add(&s_up->sha, p, n);
+    s_up->received += n;
+    s_up->ms_write += t1 - t0;
+    s_moved_at = now_ms();
+    s_up->ms_hash += s_moved_at - t1;
+    return true;
+}
+
+// The bytes a file takes in the RAM volume with what is made beside it: a cartridge's copy (media_copy) and the .tmp of the base when it saves one, a
+// disk's copy
+uint32_t ram_need(const char *name, uint32_t size)
+{
+    static const uint8_t none[16] = { 0 };
+    const char *disk = media_ext(none, size);
+    return size * (same_path(path_ext(name), "crt") ? 3u : disk || same_path(path_ext(name), "g64") || same_path(path_ext(name), "g71") ? 2u : 1u);
+}
+
+// Room in the RAM volume for the upload, the mounted media's copies still to come counted
+bool ram_room(const char *name, uint32_t size)
+{
+    uint64_t need = (uint64_t)ram_need(name, size) + 65536;
+    for (int i = 0; i < 2; i++) {
+        uint64_t held = 0;
+        bool dir = false;
+        const char *ram = devboard_ram_folder();
+        if (s_med[i].path[0] && !strncmp(s_med[i].path, ram, strlen(ram)) && g_mon_api->fs->stat(s_med[i].path, &held, &dir)) {
+            need += held * (i ? 1 : 2);
+        }
+    }
+    return devboard_ram_free() >= need;
+}
+
+uint32_t le32(const uint8_t *p) { return p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24; }
+
+void note_id(jw_t *w, char kind, uint32_t n)
+{
+    char id[16];
+    sbuf_t b;
+    sb_init(&b, id, sizeof(id));
+    sb_putc(&b, kind);
+    sb_dec(&b, n);
+    jw_kstr(w, "id", sb_str(&b));
+}
+
+// The open download's next frame
+void download_frame()
+{
+    Download *d = s_down;
+    uint64_t left = d->size - d->sent;
+    uint32_t n = left < DEVRPC_DOWN_FRAME ? (uint32_t)left : DEVRPC_DOWN_FRAME;
+    for (int i = 0; i < 4; i++) {
+        d->frame[i] = (uint8_t)(d->n >> (8 * i));
+        d->frame[4 + i] = (uint8_t)(d->sent >> (8 * i));
+    }
+    if (!g_mon_api->fs->read(d->f, d->sent, d->frame + 8, n)) {
+        jw_t *w = rpc_note("download/failed");
+        note_id(w, 'd', d->n);
+        jw_ku64(w, "offset", d->sent);
+        jw_kstr(w, "reason", "the read failed");
+        rpc_note_end();
+        download_drop();
+        return;
+    }
+    trx_sha_add(&d->sha, d->frame + 8, n);
+    d->sent += n;
+    srv_send_bin(d->frame, (int)(8 + n));
+    s_moved_at = now_ms();
 }
 
 // ---- drives and machine (U46 §3.4, §3.5) -------------------------------------------------------------------------------------------------------
@@ -979,33 +1269,25 @@ extern "C" void devrpc_ping(jw_t *w)
     jw_obj(w);
     jw_ku64(w, "max_upload", DEVRPC_MAX_UPLOAD);
     jw_ku64(w, "max_chunk", DEVRPC_MAX_CHUNK);
+    jw_ku64(w, "max_frame", DEVRPC_MAX_FRAME);
+    jw_key(w, "stores");
+    jw_arr(w);
+    if (devboard_ram_folder()) {
+        jw_str(w, "ram");
+    }
+    jw_str(w, "medium");
+    jw_end_arr(w);
+    jw_kbool(w, "stream_to_caller", 1);
     jw_end_obj(w);
 }
 
-// stream/start: the address and the port become the operation's dest "<ip>:<port>" (the operation splits it at the first ':' and resolves the host,
-// netops.cc stream_start), so `ip` is an address or a name without a port. Without `ip` the operation would stream to the host its setting names
-// ("Stream VIC to"): refused. The operation asks ARP for the address up to 25 times 100 ms (§3.7): the poll waits that long.
+// stream/start: to the computer at the other end of this connection, whatever `ip` says (an older client sends its own). devboard_stream writes the
+// packets' header and switches the stream on; it sends nothing itself and does not wait.
 extern "C" void devrpc_stream_start(const devrpc_req_t *r)
 {
     int id = stream_id(r);
     if (id < 0) {
         rpc_error(-32602, "stream/start: kind must be \"video\" or \"audio\"");
-        return;
-    }
-    int ii = param(r, "ip");
-    char ip[DEST_MAX + 1];
-    int n = json_str(r->q, r->t, ii, ip, sizeof(ip));
-    if (!json_is(r->t, ii, JT_STR) || n == 0) {
-        rpc_error(-32602, "stream/start: ip is needed: the address the stream goes to (without it the base streams to the host its setting names)");
-        return;
-    }
-    bool name = true;
-    for (int i = 0; i < n; i++) {
-        char ch = ip[i];
-        name = name && ((ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9') || ch == '.' || ch == '-');
-    }
-    if (!name) {
-        rpc_error(-32602, "stream/start: ip must be an address or a host name (A-Za-z0-9 . -), its port is `port`");
         return;
     }
     uint64_t port = 11000u + (unsigned)id;
@@ -1014,30 +1296,25 @@ extern "C" void devrpc_stream_start(const devrpc_req_t *r)
         rpc_error(-32602, "stream/start: port must be a number 1-65535");
         return;
     }
-    char dest[DEST_MAX + 8];
-    sbuf_t b;
-    sb_init(&b, dest, sizeof(dest));
-    if (n > 0) {
-        sb_put(&b, ip);
-    }
-    sb_putc(&b, ':');
-    sb_dec(&b, port);
-    if (n < 0 || b.full || b.len > DEST_MAX) {
-        rpc_error(-32602, "stream/start: ip:port is longer than the 36 characters the base's stream.start_to takes");
-        return;
-    }
-    OpIn in[3] = { in_int("id", id), in_str("dest", sb_str(&b)), in_int("stop_after", 0) };
-    OpResult res;
-    if (op_call("stream.start_to", in, 3, &res) != OPE_OK) {
-        op_refused("stream.start_to", &res);
+    const char *ip = monsrv_peer_ip(), *why = devboard_stream(id, ip, (uint16_t)port);
+    if (why) {
+        refuse(RPC_REFUSED, "stream/start", why);
         return;
     }
     s_streams |= 1u << id;
+    char text[64];
+    sbuf_t b;
+    sb_init(&b, text, sizeof(text));
+    sb_put(&b, "Streaming to ");
+    sb_put(&b, ip);
+    sb_putc(&b, ':');
+    sb_dec(&b, port);
+    sb_str(&b);
     jw_t *w = rpc_result();
     jw_obj(w);
     jw_kstr(w, "kind", k_stream_kind[id]);
-    jw_kstr(w, "dest", dest);
-    jw_kstr(w, "message", res.msg);
+    jw_kstr(w, "dest", text + strlen("Streaming to "));
+    jw_kstr(w, "message", text);
     jw_end_obj(w);
     rpc_result_end();
 }
@@ -1103,14 +1380,22 @@ extern "C" void devrpc_upload_begin(const devrpc_req_t *r)
         return;
     }
     const SvcFs *fs = g_mon_api->fs;
-    char folder[PATH_CAP], path[PATH_CAP];
-    if (!fs || !upload_folder(folder)) {
+    char folder[PATH_CAP], path[PATH_CAP], store[8];
+    int sl = str_param(r, "store", store, sizeof(store));
+    bool ram = sl > 0 && !strcmp(store, "ram");
+    if (sl < 0 || (sl > 0 && !ram && strcmp(store, "medium"))) {
+        refuse(-32602, M, "store must be \"ram\" or \"medium\"");
+        return;
+    }
+    if (ram && !devboard_ram_folder()) {
+        refuse(RPC_REFUSED, M, "this device has no store \"ram\" (ping's limits.stores)");
+        return;
+    }
+    if (!fs || !upload_folder(folder, ram)) {
         refuse(RPC_REFUSED, M, "no core folder: the core was not started from a .cor, so it has no folder on a medium");
         return;
     }
-    uint64_t fsz = 0;
-    bool dir = false;
-    if (!(fs->stat(folder, &fsz, &dir) && dir) && !(fs->mkdir(folder) && fs->stat(folder, &fsz, &dir) && dir)) {
+    if (!make_folder(folder)) {
         refuse(RPC_REFUSED, M, "the folder cannot be made: ", folder);
         return;
     }
@@ -1118,6 +1403,16 @@ extern "C" void devrpc_upload_begin(const devrpc_req_t *r)
     int rc = clean_folder(folder, &top);
     if (rc) {
         refuse(rc, M, rc == RPC_NO_MEMORY ? "no memory to list the folder " : "the folder cannot be listed: ", folder);
+        return;
+    }
+    char other[PATH_CAP];
+    uint32_t left = 0;
+    if ((ram ? s_copy_on_medium : devboard_ram_folder() != 0) && upload_folder(other, !ram) && !clean_folder(other, &left) && ram) {
+        s_copy_on_medium = false;
+    }
+    media_look(true);
+    if (ram && !ram_room(given, (uint32_t)size)) {
+        refuse(RPC_REFUSED, M, "no room in the store \"ram\" (a cartridge counts three times, a disk twice, the mounted ones too): use store \"medium\"");
         return;
     }
     uint32_t n = (top > s_uploads ? top : s_uploads) + 1;
@@ -1149,6 +1444,8 @@ extern "C" void devrpc_upload_begin(const devrpc_req_t *r)
         return;
     }
     u->n = s_uploads = n;
+    u->ram = ram;
+    u->t0 = s_moved_at = now_ms();
     u->size = (uint32_t)size;
     for (int i = 0; i < 32; i++) {
         u->want[i] = (uint8_t)(hexval(sha[2 * i]) << 4 | hexval(sha[2 * i + 1]));
@@ -1163,6 +1460,7 @@ extern "C" void devrpc_upload_begin(const devrpc_req_t *r)
     jw_t *w = rpc_result();
     jw_obj(w);
     jw_kstr(w, "id", sb_str(&b));
+    jw_ku64(w, "frame_id", n);
     jw_ku64(w, "max_chunk", DEVRPC_MAX_CHUNK);
     jw_end_obj(w);
     rpc_result_end();
@@ -1207,7 +1505,7 @@ extern "C" void devrpc_upload_chunk(const devrpc_req_t *r)
         refuse(-32602, M, "data_b64 is no base64 (RFC 4648, padded)");
         return;
     }
-    if (n && !g_mon_api->fs->write(s_up->f, s_up->received, p, (uint32_t)n)) {
+    if (!upload_put(p, (uint32_t)n)) {
         char t[16];
         sbuf_t b;
         sb_init(&b, t, sizeof(t));
@@ -1216,11 +1514,6 @@ extern "C" void devrpc_upload_chunk(const devrpc_req_t *r)
         refuse(RPC_REFUSED, M, "the write failed (the medium may be full): the file is removed and the upload ended, at byte ", sb_str(&b));
         return;
     }
-    for (int i = 0; i < n && s_up->received + (uint32_t)i < sizeof(s_up->head); i++) {
-        s_up->head[s_up->received + (uint32_t)i] = p[i];
-    }
-    trx_sha_add(&s_up->sha, p, (uint32_t)n);
-    s_up->received += (uint32_t)n;
     jw_t *w = rpc_result();
     jw_obj(w);
     jw_ku64(w, "received", s_up->received);
@@ -1233,6 +1526,17 @@ extern "C" void devrpc_upload_chunk(const devrpc_req_t *r)
 extern "C" void devrpc_upload_end(const devrpc_req_t *r)
 {
     static const char *const M = "upload/end";
+    char id[16];
+    if (!s_up && s_failed.n && json_str(r->q, r->t, param(r, "id"), id, sizeof(id)) > 1 && id[0] == 'u') {
+        char want[16];
+        sbuf_t b;
+        sb_init(&b, want, sizeof(want));
+        sb_dec(&b, s_failed.n);
+        if (!strcmp(id + 1, sb_str(&b))) {
+            refuse(RPC_REFUSED, M, s_failed.why);
+            return;
+        }
+    }
     if (!upload_is(r, M)) {
         return;
     }
@@ -1260,7 +1564,7 @@ extern "C" void devrpc_upload_end(const devrpc_req_t *r)
     fs->close(s_up->f);
     s_up->f = 0;
     char folder[PATH_CAP], path[PATH_CAP], to[PATH_CAP];
-    if (!upload_folder(folder) || !join(path, folder, s_up->name)) {
+    if (!upload_folder(folder, s_up->ram) || !join(path, folder, s_up->name)) {
         upload_drop(true);
         refuse(RPC_REFUSED, M, "the core folder is gone");
         return;
@@ -1279,13 +1583,21 @@ extern "C" void devrpc_upload_end(const devrpc_req_t *r)
         }
         strcpy(path, to);
     }
-    uint32_t size = s_up->size;
+    uint32_t size = s_up->size, write = s_up->ms_write, hash = s_up->ms_hash, whole = now_ms() - s_up->t0;
+    strcpy(s_known.path, path);
+    strcpy(s_known.hex, hex);
     upload_drop(false);
     jw_t *w = rpc_result();
     jw_obj(w);
     jw_kstr(w, "path", path);
     jw_ku64(w, "size", size);
     jw_kstr(w, "sha256", hex);
+    jw_key(w, "ms");
+    jw_obj(w);
+    jw_ku64(w, "receive", whole > write + hash ? whole - write - hash : 0);
+    jw_ku64(w, "write", write);
+    jw_ku64(w, "hash", hash);
+    jw_end_obj(w);
     jw_end_obj(w);
     rpc_result_end();
 }
@@ -1301,6 +1613,33 @@ extern "C" void devrpc_upload_abort(const devrpc_req_t *r)
     jw_kbool(w, "ok", 1);
     jw_end_obj(w);
     rpc_result_end();
+}
+
+// A binary frame (U52 D3): the open upload's next bytes. One that does not fit ends the upload; a frame of no open upload is dropped.
+extern "C" void devrpc_frame(const uint8_t *p, int len)
+{
+    if (len < 8 || !s_up || le32(p) != s_up->n) {
+        return;
+    }
+    uint32_t n = (uint32_t)len - 8, was = s_up->received, id = s_up->n;
+    const char *why = n > DEVRPC_MAX_FRAME ? "a frame has at most 16384 bytes of the file (ping's limits.max_frame)"
+                      : le32(p + 4) != was ? "a frame's offset is not the next byte"
+                      : was + (uint64_t)n > s_up->size ? "a frame goes past the size upload/begin gave"
+                      : !upload_put(p + 8, n) ? "the write failed (the store may be full)" : 0;
+    if (why) {
+        s_failed.n = id;
+        strcpy(s_failed.why, why);
+        upload_drop(true);
+    } else if (was / 32768 == s_up->received / 32768 && s_up->received < s_up->size) {
+        return;
+    }
+    jw_t *w = rpc_note(why ? "upload/failed" : "upload/progress");
+    note_id(w, 'u', id);
+    jw_ku64(w, why ? "offset" : "received", why ? was : s_up->received);
+    if (why) {
+        jw_kstr(w, "reason", why);
+    }
+    rpc_note_end();
 }
 
 // The id of a download/chunk or end: true when it is the open download's "d<n>"; else -32602 for `m` and false
@@ -1357,7 +1696,20 @@ extern "C" void devrpc_download_begin(const devrpc_req_t *r)
         return;
     }
     memset(d, 0, sizeof(*d));
-    if (!(d->f = fs->open(path, false))) {
+    int role = -1;
+    media_look(true);
+    for (int i = 0; i < 2; i++) {
+        role = s_med[i].id && same_path(path, s_med[i].path) ? i : role;
+    }
+    uint32_t rev = 0;
+    if (role >= 0 && media_copy(M, role, d->copy, &rev)) {
+        g_mon_api->mem->free(d);
+        return;
+    }
+    if (!(d->f = fs->open(d->copy[0] ? d->copy : path, false))) {
+        if (d->copy[0]) {
+            fs->remove(d->copy);
+        }
         g_mon_api->mem->free(d);
         refuse(RPC_REFUSED, M, "the file cannot be opened: ", path);
         return;
@@ -1366,13 +1718,23 @@ extern "C" void devrpc_download_begin(const devrpc_req_t *r)
     d->n = ++s_downloads;
     strcpy(d->path, path);
     trx_sha_init(&d->sha);
+    d->frames = json_is(r->t, param(r, "frames"), JT_TRUE);
+    s_moved_at = now_ms();
     s_down = d;
     sb_dec(&b, d->n);
     jw_t *w = rpc_result();
     jw_obj(w);
     jw_kstr(w, "id", sb_str(&b));
+    jw_ku64(w, "frame_id", d->n);
     jw_ku64(w, "size", d->size);
     jw_ku64(w, "max_chunk", DEVRPC_MAX_CHUNK);
+    if (role >= 0) {
+        jw_ku64(w, "revision", rev);
+        jw_ku64(w, "mount_id", s_med[role].id);
+    } else {
+        jw_knull(w, "revision");
+        jw_knull(w, "mount_id");
+    }
     jw_end_obj(w);
     rpc_result_end();
 }
@@ -1515,7 +1877,15 @@ extern "C" void devrpc_media_mount(const devrpc_req_t *r)
         return;
     }
     char sha[65];
-    int rc = file_sha(path, sha);
+    uint32_t t0 = now_ms();
+    int rc = 0;
+    if (s_known.path[0] && !strcmp(path, s_known.path)) {
+        strcpy(sha, s_known.hex);                                  // U52 D4: upload/end hashed it, and nothing has had it since
+    } else {
+        rc = file_sha(path, sha);
+    }
+    s_known.path[0] = 0;
+    uint32_t t1 = now_ms();
     if (rc) {
         refuse(rc, M, rc == RPC_NO_MEMORY ? "no memory to hash " : "the file cannot be read (the medium is gone?): ", path);
         return;
@@ -1527,6 +1897,9 @@ extern "C" void devrpc_media_mount(const devrpc_req_t *r)
         op_refused(op, &res);
         return;
     }
+    g_disk_changes += !cart;                                       // the base's own drive.mount does not count (ringmachine.h); crt.run does
+    uint32_t t2 = now_ms();
+    media_look(true);
     jw_t *w = rpc_result();
     jw_obj(w);
     jw_kstr(w, "mountedPath", path);
@@ -1537,6 +1910,12 @@ extern "C" void devrpc_media_mount(const devrpc_req_t *r)
         jw_ku64(w, "slot", unit);
     }
     jw_kstr(w, "sha256", sha);
+    medium_members(w, !cart);
+    jw_key(w, "ms");
+    jw_obj(w);
+    jw_ku64(w, "hash", t1 - t0);
+    jw_ku64(w, "start", t2 - t1);
+    jw_end_obj(w);
     where_end(w);
 }
 
@@ -1557,13 +1936,29 @@ extern "C" void devrpc_media_unmount(const devrpc_req_t *r)
     OpResult res;
     OpIn in = in_str("slot", DRIVE_SLOT);
     const char *op = cart ? "c64.remove_cart" : "drive.eject";
+    media_look(true);
+    Medium was = s_med[!cart];
+    char copy[PATH_CAP];
+    copy[0] = 0;
+    // U52 D2: what the C64 wrote is copied before the medium goes
+    bool changed = was.id && (was.rev || (!cart && devboard_disk_pending()));
+    if (changed && !json_is(r->t, param(r, "discard"), JT_TRUE) && media_copy(M, !cart, copy, &was.rev)) {
+        return;
+    }
     if (op_call(op, &in, cart ? 0 : 1, &res) != OPE_OK) {
+        if (copy[0]) {
+            g_mon_api->fs->remove(copy);
+        }
         op_refused(op, &res);
         return;
     }
+    media_look(true);
     jw_t *w = rpc_result();
     jw_obj(w);
     jw_kbool(w, "ok", 1);
+    kstr_or_null(w, "path", copy[0] ? copy : 0);
+    jw_ku64(w, "revision", was.rev);
+    jw_ku64(w, "mount_id", was.id);
     where_end(w);
 }
 
@@ -1639,6 +2034,57 @@ extern "C" void devrpc_load_prg(const devrpc_req_t *r)
     where_end(w);
 }
 
+// session/cart_status (U52 D5): the members of the TRX64 daemon's (main.rs cart_status_json; the types verbs.rs mapper_type_str), without the ones the
+// device has no function for (buttons, freezer, ef3Mode). null without a cartridge of the core.
+extern "C" void devrpc_cart_status(const devrpc_req_t *)
+{
+    // the CRT type, its name, the bank's bits in the cartridge's first register
+    static const struct { uint8_t crt, bank; const char *name; } k_type[] = {
+        { 1, 0x18, "action-replay" }, { 5, 0x3F, "ocean" },        { 19, 0x7F, "magicdesk" },   { 32, 0x3F, "easyflash" },
+        { 60, 0x3F, "gmod2" },        { 85, 0x7F, "magicdesk16" }, { 86, 0x7F, "megabyter" },   { 88, 0x7F, "c64megacart" },
+        { 89, 0x7F, "twomegabyter" }, { 90, 0x3F, "easyflash3" },  { 232, 0x7F, "easyflash_xl" },
+    };
+    media_look(true);
+    jw_t *w = rpc_result();
+    int crt = devboard_cart_crt();
+    if (crt < 0) {
+        jw_null(w);
+        rpc_result_end();
+        return;
+    }
+    const char *type = 0;
+    int bank = 0;
+    char other[16];
+    for (const auto &k : k_type) {
+        if (k.crt == crt) {
+            type = k.name;
+            bank = mach_cart_bank() & k.bank;
+            bank = crt == 1 ? bank >> 3 : bank;                   // Action Replay: bits 3 and 4 of $DE00
+        }
+    }
+    if (crt == 0) {
+        uint8_t hw = devboard_cart_hw();
+        type = hw == 0x41 ? "normal_8k" : hw == 0xA1 ? "ultimax" : "normal_16k";
+    } else if (!type) {
+        sbuf_t b;
+        sb_init(&b, other, sizeof(other));
+        sb_put(&b, "crt_");
+        sb_dec(&b, (uint64_t)crt);
+        type = sb_str(&b);
+    }
+    bool wrote = s_cart_write_at && now_ms() - s_cart_write_at < 1200;
+    jw_obj(w);
+    jw_kstr(w, "type", type);
+    jw_ku64(w, "bank", (uint64_t)bank);
+    jw_kstr(w, "activity", wrote ? "write" : !mach_exrom() || !mach_game() ? "read" : "idle");
+    jw_kbool(w, "booted", 0);
+    kstr_or_null(w, "sourceName", s_med[0].path[0] ? given_name(s_med[0].path) : 0);
+    medium_members(w, 0);
+    kstr_or_null(w, "path", s_med[0].path[0] ? s_med[0].path : 0);
+    jw_end_obj(w);
+    rpc_result_end();
+}
+
 // session/drive_status: drive A as the base's states tell it (its type, its setting, the image in it); reads only. ledOn, motorOn and track are not
 // given: the drive's status word holds its PC and two state bits (trxmon/hw_trx.c hw_drv_stat).
 extern "C" void devrpc_drive_status(const devrpc_req_t *r)
@@ -1649,6 +2095,7 @@ extern "C" void devrpc_drive_status(const devrpc_req_t *r)
         return;
     }
     const char *type = state("hw.drive_a"), *image = state("drive.drive_a.image");
+    media_look(true);
     jw_t *w = rpc_result();
     jw_obj(w);
     jw_ku64(w, "device", unit);
@@ -1667,6 +2114,7 @@ extern "C" void devrpc_drive_status(const devrpc_req_t *r)
         jw_obj(w);
         kstr_or_null(w, "path", state("drive.drive_a.path"));
         jw_kstr(w, "format", fmt);
+        medium_members(w, 1);
         jw_end_obj(w);
     } else {
         jw_knull(w, "disk");
@@ -1963,12 +2411,18 @@ extern "C" void devrpc_joystick_clear(const devrpc_req_t *r)
 }
 
 // Each pass of the monitor's poll (monitor.cc mon_serve): the taps that wait for room in the base's queue; a power off that session/power answered, once
-// POWER_OFF_MS have passed, its outcome logged.
-extern "C" void devrpc_poll(void)
+// POWER_OFF_MS have passed, its outcome logged; the media's write counts and a download's next frame (U52).
+extern "C" int devrpc_poll(void)
 {
     taps_feed();
+    media_look(false);
+    if (s_down && s_down->frames && s_down->sent < s_down->size) {
+        download_frame();
+    }
+    // a transfer that moved bytes within the last 20 ms: at once again
+    bool more = (s_up || (s_down && s_down->frames && s_down->sent < s_down->size)) && now_ms() - s_moved_at < 20;
     if (!s_power_off_at || g_mon_api->sys->ms() - s_power_off_at < POWER_OFF_MS) {
-        return;
+        return more;
     }
     s_power_off_at = 0;
     OpResult res;
@@ -1979,6 +2433,7 @@ extern "C" void devrpc_poll(void)
     sb_put(&b, rc == OPE_OK ? "session/power off: " : "session/power off refused: ");
     sb_put(&b, res.msg[0] ? res.msg : "machine.power_off gave no message");
     monlib_log(sb_str(&b));
+    return more;
 }
 
 // The holder's end (D9): the keys and joystick lines it pressed are let go (and its taps that wait dropped), the streams it started and did not stop

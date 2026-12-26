@@ -13,6 +13,9 @@ extern "C" {
 // chunk, whose base64 (15,872 characters) leaves 512 bytes of the holder's 16 KB message buffer for the envelope (monsrv.cc asserts it against MSG_SIZE).
 #define DEVRPC_MAX_UPLOAD 8454144u
 #define DEVRPC_MAX_CHUNK  11904u
+// U52 D3: the most bytes of the file in one binary frame, up (limits.max_frame) and down. A frame is u32 frame_id, u32 offset (both little endian), the bytes.
+#define DEVRPC_MAX_FRAME  16384u
+#define DEVRPC_DOWN_FRAME 8192u
 
 // ping's members "device" (product, core, core_version, firmware_version, firmware_git, video) and "limits" (U46 §3.9), written into the object w is in
 void devrpc_ping(jw_t *w);
@@ -26,8 +29,9 @@ typedef struct {
     int params;
 } devrpc_req_t;
 
-// U46 §3.7: stream/start {kind "video" | "audio", ip, port (11000 + the stream's id)} runs the base's operation stream.start_to(id, "<ip>:<port>", 0);
-// stream/stop {kind} runs stream.stop(id). The FPGA sends the UDP packets itself; the holder's end stops what stream/start started (D9).
+// U52 D6: stream/start {kind "video" | "audio", port (11000 + the stream's id)}: the FPGA sends the stream to the computer at the other end of this RPC
+// connection (devboard_stream); an `ip` that an older client gives is not used. stream/stop {kind} runs the base's stream.stop(id). The holder's end
+// stops what stream/start started (U46 D9).
 void devrpc_stream_start(const devrpc_req_t *r);
 void devrpc_stream_stop(const devrpc_req_t *r);
 
@@ -36,6 +40,8 @@ void devrpc_stream_stop(const devrpc_req_t *r);
 // upload/chunk {id, offset, data_b64} in order, at most DEVRPC_MAX_CHUNK bytes, answering {received}; upload/end {id} checks the bytes and the
 // SHA-256, gives a disk or a cartridge the extension of its content and answers {path, size, sha256}; upload/abort {id} removes the file. The
 // holder's end removes an upload it did not end (D9).
+// U52: upload/begin takes store "ram" | "medium" (none: medium) and answers {id, frame_id, max_chunk}; the bytes may come as binary frames instead of
+// chunks (devrpc_frame), with the notifications upload/progress {id, received} every 32 KB and upload/failed {id, offset, reason}.
 void devrpc_upload_begin(const devrpc_req_t *r);
 void devrpc_upload_chunk(const devrpc_req_t *r);
 void devrpc_upload_end(const devrpc_req_t *r);
@@ -43,7 +49,8 @@ void devrpc_upload_abort(const devrpc_req_t *r);
 
 // U51: a file of the device to the client. download/begin {path} opens it for reading and answers {id "d<n>", size, max_chunk}; download/chunk {id,
 // offset}: the next bytes in order, {offset, bytes, data_b64, last}; download/end {id, remove} answers {path, bytes, complete, sha256 of the bytes
-// answered, removed}. One at a time; the holder's end closes it.
+// answered, removed}. One at a time; the holder's end closes it. U52: begin also answers frame_id, revision and mount_id; the file of a mounted medium
+// is copied first and the copy sent (D2); with frames: true the device sends binary frames by itself, one per pass of the poll (D3).
 void devrpc_download_begin(const devrpc_req_t *r);
 void devrpc_download_chunk(const devrpc_req_t *r);
 void devrpc_download_end(const devrpc_req_t *r);
@@ -56,6 +63,8 @@ void devrpc_download_end(const devrpc_req_t *r);
 // else the drive by drive.eject("drive_a"); {ok}. runtime/run_prg {prg_path, run}: prg.run(path), or prg.load(path, run); {loadAddress, action}.
 // session/load_prg {prg_path, load_address}: prg.load_reset(path); {loadAddress, endAddress, bytesLoaded, reset: true}.
 void devrpc_media_mount(const devrpc_req_t *r);
+// U52 D2: a medium the C64 changed is copied before it goes: {ok, path (the copy, or null), revision, mount_id}; no copy: refused, the medium stays;
+// discard: true takes it out without one.
 void devrpc_media_unmount(const devrpc_req_t *r);
 void devrpc_run_prg(const devrpc_req_t *r);
 void devrpc_load_prg(const devrpc_req_t *r);
@@ -65,6 +74,8 @@ void devrpc_load_prg(const devrpc_req_t *r);
 // without `on` off and on, {device, reinitialized: true}. session/drive_reset {unit}: drive.reset("drive_a"); {device}. session/reset {mode "soft" |
 // "cold"}: machine.warm_reset or machine.cold_reset, then the keys and joystick lines of this connection let go; {mode, c64Cycles}. session/power {op "off"}: answered {op, powered: false, c64Cycles}, then
 // machine.power_off from devrpc_poll.
+// U52 D5: session/cart_status: null, or {type (TRX64's name), bank, activity, booted: false, sourceName, revision, mount_id, path}
+void devrpc_cart_status(const devrpc_req_t *r);
 void devrpc_drive_status(const devrpc_req_t *r);
 void devrpc_drive_power(const devrpc_req_t *r);
 void devrpc_drive_reset(const devrpc_req_t *r);
@@ -85,8 +96,11 @@ void devrpc_joystick_set(const devrpc_req_t *r);
 void devrpc_joystick_clear(const devrpc_req_t *r);
 
 // Each pass of the monitor's poll (monitor.cc mon_serve), holder or not: the taps of session/type that wait for room in the base's queue, the power off
-// session/power answered
-void devrpc_poll(void);
+// session/power answered, a download's next frame, the media's write counts (U52). True: a transfer runs, call again at once.
+int devrpc_poll(void);
+
+// One binary frame of the holder (U52 D3), its payload; anything that belongs to no open upload is dropped
+void devrpc_frame(const uint8_t *p, int len);
 
 // The holder's end (U46 D9; monsrv.cc drop_client, every time the one connection goes): what the holder started on the device is let go here
 void devrpc_holder_gone(void);

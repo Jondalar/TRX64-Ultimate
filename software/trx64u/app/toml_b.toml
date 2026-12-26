@@ -157,23 +157,22 @@ heap_peak = 5005498
 # (the F4 screen).
 [[library]]
 name = "monitor"
-sources = ["lib_monitor.cc", "monitor.cc", "monsrv.cc", "devrpc.cc", "asm6502.c", "cond.c", "dis6502.c", "hw_trx.c", "mach.c", "mjson.c", "mlib.c", "mon.c",
+sources = ["lib_monitor.cc", "monitor.cc", "monsrv.cc", "devrpc.cc", "devboard.cc", "asm6502.c", "cond.c", "dis6502.c", "hw_trx.c", "mach.c", "mjson.c", "mlib.c", "mon.c",
            "spans.c", "trace.c", "trx_lens.c", "trxmon_ring.c", "trxmon_rpc.c", "trxmon_ui.c", "ws.c"]
-headers = ["monitor.h", "monlib.h", "monsrv.h", "devrpc.h"]
+headers = ["monitor.h", "monlib.h", "monsrv.h", "devrpc.h", "devboard.h"]
 register = "monitor_register"
 exports = [{ name = "textgrid", major = 1 }]
-needs = ["ring"]
+needs = ["ring", "c64cart", "cbm1541"]
 heap_keep = 0
-# The holder (monsrv.cc Client, 40036 bytes since U46 P1's client name, 32 bytes; monsrv.cc asserts the size), the open upload (devrpc.cc Upload, 236
-# bytes on the board since U46 P4: 232 and a 4-byte pointer; devrpc.cc asserts it), an open file of the monitor (lib_monitor.cc PlatFile, 24) and the
-# larger of the two listings (lib_monitor.cc plat_dir, 64 SvcFsEntry = 4608; upload/begin's of the folder, 16 SvcFsEntryLong = 4224, freed before the
-# upload's block is taken): 40036 + 236 + 24 + 4608 = 44904. Since U46 P1b the gate parses no request (its 512 jtok_t, 10240, are gone). U46 P5's
-# media/mount hashes in pieces of 4096 (devrpc.cc HASH_PIECE, asserted not above plat_dir's listing), freed before it answers: 40036 + 236 + 24 + 4096
-# = 44392 at most.
+# The holder (monsrv.cc Client, 40036 bytes; monsrv.cc asserts the size), the open upload (devrpc.cc Upload, 252 bytes on the board, asserted there), the
+# open download (devrpc.cc Download with its frame of 8 KB, at most 8900, asserted), an open file of the monitor (lib_monitor.cc PlatFile, 24) and the
+# largest block taken for one call: a copy's piece (devrpc.cc COPY_PIECE, 16384; U52), above plat_dir's listing (4608), upload/begin's (4224), a
+# download chunk's text (15873) and the hash's piece (4096): 40036 + 252 + 8900 + 24 + 16384 = 65596. The RAM volume's objects (devboard.cc) are the
+# base's classes on the base's heap.
 # The files of the RPC and the monitor (snapshot/dump, snapshot/undump, ringbuffer/*, the verbs dump, undump, ringdump, ringsave, ringload, U50): the
 # ring library's exports write and read them on the account of the task that calls (ringsys.h r_malloc), so on this one. They get what the ring library
-# has for the same files over its keep: its heap_peak 5,005,498 - heap_keep 1,486,893 = 3,518,605. 44,904 + 3,518,605 = 3,563,509.
-heap_peak = 3563509
+# has for the same files over its keep: its heap_peak 5,005,498 - heap_keep 1,486,893 = 3,518,605. 65,596 + 3,518,605 = 3,584,201.
+heap_peak = 3584201
 
 # The online search (MultiCore T239.3 L-3; ours since U20 D22): the F3 tabs Online and Results (its menu record, app.toml), the operations online.*, and
 # the export "online" the base's file manager reads the folder /Online through.
