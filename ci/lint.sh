@@ -29,6 +29,7 @@
 #  - c64_basic's TOML A against designs/c64_basic (the same SDK's rtl_check.py check)
 #  - the monitor socket's handshake and gate (U24 T2, U46 P1, P1b): software/trx64u/tests/monsrv/run.sh, a host test against the same SDK's headers
 #  - the device's methods of the monitor socket (U46 P2-P7): software/trx64u/tests/devrpc/run.sh, a host test against the same SDK's headers
+#  - the bank order of a ring file's cartridge flash (U51): software/trx64u/tests/ringfile/run.sh, a host test
 #  - trex_crt's DUMP and FLASH against models of cartridges (issue #75): software/trx64u/tests/trexcart/run.sh, a host test against the same SDK's headers
 #  - the Timewarp still's place (U47 part 3): software/trx64u/tests/twgeom/check.py, ring/twgeom.h against hdmi_modes.vh's modes and scales (the
 #    still's rectangle is the live picture's, every row and scale), and its selftest
@@ -190,6 +191,7 @@ check "the device methods of the monitor socket (host test, U46 P2-P7)" bash -c 
   [ -f "$T/sdk.pin" ] || exit 0
   sh "$T/build.sh" --check || exit 1
   sh "$T/tests/devrpc/run.sh"'
+check "a ring file's cartridge flash in TRX64's bank order (host test, U51)" sh software/trx64u/tests/ringfile/run.sh
 check "the cartridge tools against cartridge models (host test, issue #75)" bash -c '
   T="$PWD/software/trx64u"
   [ -f "$T/sdk.pin" ] || exit 0

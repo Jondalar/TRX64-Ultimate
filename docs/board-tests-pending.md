@@ -296,6 +296,16 @@ Details: [U50](todo/U50.md). Dateien nicht in den Ordner `c64re` des Cores schre
 | U50-S1 | Ueber die RPC oder im Monitor (F4) `dump /SD/u50.c64re`, etwas am Bild aendern, `undump /SD/u50.c64re`; einmal ohne, einmal mit EasyFlash-CRT. | Kein "Out of memory"; die Maschine steht wieder wie beim Dump. | Claude/Alex | 5 min |
 | U50-S2 | `ringdump /SD/u50.c64rering 2 25`, dann `ringload /SD/u50.c64rering`; `ringsave /SD/u50.trxring`, dann `ringload /SD/u50.trxring`. | Beide laden; nach der `.trxring` laesst sich Timewarp zurueckspulen. | Claude/Alex | 5 min |
 
+## 1i. U51: Ring-Dateien fuer TRX64, Download ueber die RPC
+
+Details: [U51](todo/U51.md).
+
+| ID | Was | Erwartet | Wer | Dauer |
+|---|---|---|---|---|
+| U51-S1 | Mit EasyFlash-CRT `ringbuffer/dump`, die Datei mit `download/*` holen, in TRX64 laden. | TRX64 laedt sie, das Spiel laeuft dort weiter. | Claude/Alex | 5 min |
+| U51-S2 | Dasselbe mit einer GMod2-CRT, die einen Spielstand hat. | Wie S1, der Spielstand ist in TRX64 da. Im Emulator nicht pruefbar. | Claude/Alex | 5 min |
+| U51-S3 | Eine Ring-Datei von TRX64 mit EasyFlash-CRT hochladen, `ringbuffer/restore`. | Das Spiel laeuft auf dem Board weiter. | Claude/Alex | 5 min |
+
 ## 2. Echte Carts am Port (T16 Abschlusssession, T57 B1-B10)
 
 Skript: `tests/cart/t16_session.sh plan | all --write | run --cart X --stages full --write`, Doku T16-board-session.md ("Final session").

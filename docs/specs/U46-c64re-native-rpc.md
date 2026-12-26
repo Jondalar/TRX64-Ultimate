@@ -234,7 +234,7 @@ stream's frame, 384 x 240 at 60 Hz (`udp_stream.v` `LINES_60`).
   volume is named in our code. With `trx64u.cor` in `cores` of the SD card, as on Alex's board: `/SD/cores/trx64u/c64re`; in the emulator
   `/Usb0/cores/trx64u/c64re`. devrpc.cc makes it (`SvcFs::mkdir`) at the first `upload/begin`. A core not started from a `.cor` has no
   folder: uploads are refused. The files stay across a power-off. A disk the game writes keeps its writes while it is mounted; once it is
-  unmounted, the next `upload/begin` removes it (no `download/*` yet, §8).
+  unmounted, the next `upload/begin` removes it; `download/*` (§3.11) hands it back before.
 - **Names.** `<n>-<name>`: `n` is one more than the highest of the uploads since the start and the `<n>-` names the cleanup left in the
   folder (so a held file's name is never given again after a restart); `name` is the last part of the given name (after its last `/` or
   `\`), every character outside `A-Za-z0-9._-` made `_`, at most 48 characters (a longer one loses the end of its stem and keeps an
@@ -259,6 +259,17 @@ stream's frame, 384 x 240 at 60 Hz (`udp_stream.v` `LINES_60`).
   pass 190 (the folder `/SD/cores/trx64u/c64re` and a name of at most 64 make 87). It lists 16 entries at a time (`SvcFs::list_long`, whole names, base 3.3; else `SvcFs::list`)
   until a pass removes nothing. `upload/abort`, a failed write, a hash mismatch, a failed rename and the holder's end (D9) remove the open
   upload's file.
+
+### 3.11 Downloads (U51)
+
+| Method | Params | Result | Refusals |
+|---|---|---|---|
+| `download/begin` | `path` | `{id, size, max_chunk}`, `id` "d<n>" | no `path` -32602; a download open already, no such file, a folder, a file over 4 GB, a file that cannot be opened -32013; no memory -32014 |
+| `download/chunk` | `id`, `offset` | `{offset, bytes, data_b64, last}` | an `id` that is not the open download's -32602; `offset` not the bytes answered so far -32602; a failed read -32013, the download ended; no memory -32014 |
+| `download/end` | `id`, `remove` | `{path, bytes, complete, sha256, removed}` | an `id` that is not the open download's -32602 |
+
+Any file of the device, by its path. `sha256` covers the bytes answered. `remove: true` removes the file when every byte was answered and neither drive A
+nor the cartridge slot holds it. `download/end` before the last chunk gives the download up. The holder's end closes it.
 
 ## 4. Parts
 
@@ -349,7 +360,7 @@ Found on the way (no code changed here):
 
 ## 8. Out of scope
 
-- `download/*` (a written disk handed back): later.
+- `download/*`: built with U51 (§3.11).
 - mDNS, the UDP ident, anything on port 80 for C64RE.
 - More than one client: no fan-out, no multiplexing.
 - REST: the base's REST stays as MultiCore built it (T268); trx64u adds nothing there.

@@ -41,6 +41,13 @@ void devrpc_upload_chunk(const devrpc_req_t *r);
 void devrpc_upload_end(const devrpc_req_t *r);
 void devrpc_upload_abort(const devrpc_req_t *r);
 
+// U51: a file of the device to the client. download/begin {path} opens it for reading and answers {id "d<n>", size, max_chunk}; download/chunk {id,
+// offset}: the next bytes in order, {offset, bytes, data_b64, last}; download/end {id, remove} answers {path, bytes, complete, sha256 of the bytes
+// answered, removed}. One at a time; the holder's end closes it.
+void devrpc_download_begin(const devrpc_req_t *r);
+void devrpc_download_chunk(const devrpc_req_t *r);
+void devrpc_download_end(const devrpc_req_t *r);
+
 // U46 §3.3: media and programs, files on the device (what upload/end answered, or any path the base's operations take). Each result ends with
 // "paused" and "pc" (rpc.h rpc_where), read after the operation returned; an operation's refusal is RPC_REFUSED with its message.
 // media/mount {path, unit | slot | role "driveN" (8), write_protected}: the type by the file's content (d64, g64, d71, g71, d81, crt), which its

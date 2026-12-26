@@ -88,7 +88,7 @@ int monlib_trx_video(MonVideo *v)
 
 // The answer, as trxmon_rpc.c would send it: the result's value, or the error as "error <code> <message>"
 static std::string g_answer;
-static char s_res[4096];
+static char s_res[32768];                  // a download chunk is 15,872 characters of base64
 static sbuf_t s_rb;
 static jw_t s_rw;
 extern "C" jw_t *rpc_result(void)
@@ -498,6 +498,63 @@ static void uploads(void)
     g_allocs.clear();
     CHECK(field(upload("old.prg", "o"), "path") == F + "/31-old.prg" && !g_files.count(F + "/30-kept.prg"));
     CHECK(g_allocs.size() == 2 && g_allocs[0] == 16 * sizeof(SvcFsEntry));
+    tables(true, true);
+}
+
+// U51: download/begin, chunk, end: a file in order, its hash, the refusals, `remove`, the holder's end, the heap
+static void downloads(void)
+{
+    file_tables(true);
+    g_media[0] = g_media[1] = "";
+    std::string big;
+    for (int i = 0; i < 30000; i++) {
+        big += (char)(i * 7 + i / 256);
+    }
+    auto beg = [](const std::string &p) { return req(devrpc_download_begin, "download/begin", "{\"path\":\"" + p + "\"}"); };
+    auto get = [](const std::string &id, size_t off) {
+        return req(devrpc_download_chunk, "download/chunk", "{\"id\":\"" + id + "\",\"offset\":" + std::to_string(off) + "}");
+    };
+    auto fin = [](const std::string &id, const char *more) { return req(devrpc_download_end, "download/end", "{\"id\":\"" + id + "\"" + more + "}"); };
+    size_t held = g_held;
+    CHECK(req(devrpc_download_begin, "download/begin", "{}") == "error -32602 download/begin: path is needed (a file on the device, at most 255 characters)");
+    CHECK(beg("/SD/none") == "error -32013 download/begin: no such file: /SD/none");
+    CHECK(get("d1", 0) == "error -32602 download/chunk: no download is open");
+    g_files["/SD/a.bin"] = big;
+    CHECK(beg("/SD/a.bin") == "{\"id\":\"d1\",\"size\":30000,\"max_chunk\":11904}");
+    CHECK(beg("/SD/a.bin") == "error -32013 download/begin: a download is open: end it first, d1");
+    CHECK(get("d2", 0) == "error -32602 download/chunk: id must be the open download's, d1");
+    CHECK(get("d1", 5) == "error -32602 download/chunk: offset must be the bytes answered so far (chunks go in order): 0");
+    for (size_t o = 0; o < big.size(); o += DEVRPC_MAX_CHUNK) {
+        std::string part = big.substr(o, DEVRPC_MAX_CHUNK);
+        CHECK(get("d1", o) == "{\"offset\":" + std::to_string(o) + ",\"bytes\":" + std::to_string(part.size()) + ",\"data_b64\":\"" + b64(part) + "\",\"last\":"
+                                  + (o + part.size() == big.size() ? "true" : "false") + "}");
+    }
+    CHECK(fin("d1", "") == "{\"path\":\"/SD/a.bin\",\"bytes\":30000,\"complete\":true,\"sha256\":\"" + sha_hex(big) + "\",\"removed\":false}");
+    CHECK(g_files.count("/SD/a.bin") && g_held == held);
+    // every rest of the base64, and an empty file
+    for (size_t n = 0; n < 5; n++) {
+        std::string s = big.substr(0, n);
+        g_files["/SD/s.bin"] = s;
+        std::string id = field(beg("/SD/s.bin"), "id");
+        CHECK(field(get(id, 0), "data_b64") == b64(s));
+        CHECK(field(fin(id, ",\"remove\":true"), "sha256") == sha_hex(s) && !g_files.count("/SD/s.bin"));
+    }
+    // `remove` before the last byte removes nothing; nor does it a file in drive A
+    std::string id = field(beg("/SD/a.bin"), "id");
+    get(id, 0);
+    CHECK(fin(id, ",\"remove\":true").find("\"complete\":false") != std::string::npos && g_files.count("/SD/a.bin"));
+    g_files["/SD/d.d64"] = "d";
+    g_media[1] = "/sd/D.d64";
+    id = field(beg("/SD/d.d64"), "id");
+    get(id, 0);
+    CHECK(fin(id, ",\"remove\":true").find("\"removed\":false") != std::string::npos && g_files.count("/SD/d.d64"));
+    g_media[1] = "";
+    // the holder's end closes it
+    id = field(beg("/SD/a.bin"), "id");
+    devrpc_holder_gone();
+    CHECK(g_held == held && get(id, 0) == "error -32602 download/chunk: no download is open");
+    g_files.erase("/SD/a.bin");
+    g_files.erase("/SD/d.d64");
     tables(true, true);
 }
 
@@ -1328,6 +1385,7 @@ int main(void)
 
     streams();
     uploads();
+    downloads();
     media();
     machine();
     held_path();

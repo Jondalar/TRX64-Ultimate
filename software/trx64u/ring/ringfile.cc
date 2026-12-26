@@ -11,9 +11,10 @@
 // Node mapping (T20 §9.3), from a timeline entry's chip block (c64_core.v map)
 // and the RAM / colour RAM the ring materializes for it:
 //   cpu        A X Y S P PC from chip 1 w0/w1; cycles = the ring's phi2 count
-//   ram        64 KB, $D800-$DBFF the colour nibbles (TRX64's own captures do
-//              this: its VIC reads colour from there); the RAM under the I/O
-//              rides in trx64Hw.ramUnderIo
+//   ram        64 KB, $D800-$DBFF the RAM under the I/O as TRX64 has it
+//              (its VIC reads the colour from vic.color_ram's store). Before U51
+//              the colour nibbles stood here: trx64Hw.ramUnderIo has the RAM of
+//              such a file, and is written still for the readers of those
 //   cpuPort*   $00 and the $01 latch (chip 1 w2)
 //   cia1/cia2  v2 nodes: registers as read, latches, mask and alarm from the
 //              hidden words, timer states from CRA/CRB (partial)
@@ -543,13 +544,16 @@ static void write_cia(Gz &g, const char *name, const uint32_t *w, int wr, int wh
     g.str(",\"read_offset\":0,\"last_read\":0,\"model\":0}");
 }
 
+static bool machine_60hz(void);
 static void write_vic(Gz &g, const uint32_t *w, const uint8_t *color, int line, int cycle)
 {
     uint8_t regs[0x40];
     for (int r = 0; r < 0x40; r++) {
         regs[r] = r < 0x30 ? wbyte(w, W_VIC, r) : 0xFF;
     }
-    g.str("\"vic\":{\"model\":0,\"regs\":");
+    // VICE's VIC-II numbers, as TRX64 takes the machine from them: 0 the 6569 (63 x 312), 3 the 6567R8 (65 x 263), which also stands for PAL-60
+    g.num("\"vic\":{\"model\":", machine_60hz() ? 3 : 0);
+    g.str(",\"regs\":");
     g.array(regs, 0x40, 0xFF);
     g.num(",\"raster_cycle\":", cycle);
     g.num(",\"cycle_flags\":0,\"raster_line\":", line);
@@ -712,68 +716,64 @@ static const char *machine_name(void)
 
 #define W_GLUE         0
 #define W_CART         26
+// The source's machine runs 65 x 263 (machine_names: NTSC, PAL-60 and its line variant)
+static bool machine_60hz(void) { return g_src_on && (g_src.machine == 1 || g_src.machine == 2 || g_src.machine == 4); }
+
 #define GLUE_CART      0x08
 
-// T20 §9.3 "iec": the serial bus as far as this board captures it, which is the
-// C64's own half - CIA 2 port A (b3 ATN, b4 CLK, b5 DATA out, b6 CLK, b7 DATA
-// in). The drive's side sits in state-bus chips 9-12, which the capture table
-// does not walk (c64_core.v reads chips 0-4 and 7), so it is not in here. The
-// bits are given as they are, out of the port latch and out of the read image,
-// with the raw bytes next to them: nothing here claims which way round the
-// C64's inverters put a line. The field names are ours until the TRX64 session
-// says what its own node calls them (T20 §13.3).
+// "iec" in TRX64's own shape (c64re_snapshot.rs IecSnapshot): VICE's bus bytes, a 1 being a released line; bit 7 DATA, bit 6 CLK, bit 4 ATN. The
+// C64's half comes from CIA 2 port A's latch and direction, the lines as they were from its read image (b6 CLK in, b7 DATA in). The drive's half is
+// not in the block: a line that is low and that the C64 has released is the drive's pull.
 static void write_iec(Gz &g, const uint32_t *w)
 {
     const uint32_t *h = w + W_CIA2H;
     uint8_t latch = uint8_t(bits(h, 32, 8)), ddr = uint8_t(bits(h, 16, 8)), rd = wbyte(w, W_CIA2, 0);
+    uint8_t out = uint8_t(~(latch | uint8_t(~ddr)));                                    // released = 1: ATN b3, CLK b4, DATA b5
+    uint8_t cpu = uint8_t(((out << 2) & 0xC0) | ((out << 1) & 0x10));
+    uint8_t pulled = uint8_t(cpu & ~rd & 0xC0);
+    uint8_t port = uint8_t(cpu & ~pulled);
+    int unit = g_src_on && g_src.drive_type && g_src.drive_unit >= 8 && g_src.drive_unit < 16 ? g_src.drive_unit : 8;
+    uint8_t bus[16], data[16];
+    memset(bus, 0xFF, sizeof(bus));
+    memset(data, 0xFF, sizeof(data));
+    bus[unit] = uint8_t(~pulled);
+    // the drive's port B behind that pull: b3 CLK, b1 DATA, b4 its ATN acknowledge, equal to ATN, so that DATA is b1's alone
+    data[unit] = uint8_t(0xE5 | ((pulled & 0x40) ? 0 : 0x08) | ((pulled & 0x80) ? 0 : 0x02) | (cpu & 0x10));
     g.str("\"iec\":{");
-    g.num("\"atnOutBit\":", (latch >> 3) & 1);
-    g.num(",\"clockOutBit\":", (latch >> 4) & 1);
-    g.num(",\"dataOutBit\":", (latch >> 5) & 1);
-    g.num(",\"clockInBit\":", (rd >> 6) & 1);
-    g.num(",\"dataInBit\":", (rd >> 7) & 1);
-    g.num(",\"cia2PaLatch\":", latch);
-    g.num(",\"cia2PaRead\":", rd);
-    g.num(",\"cia2Ddra\":", ddr);
+    g.num("\"cpu_bus\":", cpu);
+    g.num(",\"cpu_port\":", port);
+    g.num(",\"drv_port\":", ((port >> 4) & 0x04) | (port >> 7) | ((cpu << 3) & 0x80));
+    g.num(",\"iec_old_atn\":", cpu & 0x10);
+    g.str(",\"drv_bus\":");
+    g.array(bus, 16, 0xFF);
+    g.str(",\"drv_data\":");
+    g.array(data, 16, 0xFF);
     g.str("}");
 }
 
-// T20 §9.3 "cpuIntStatus": the interrupt lines at the snap and which chip was
-// asserting. The lines are the 6510 wrapper's own registered samples, active
-// high there (cpu6510.v drives the core's irq_n/nmi_n inverted); the sources
-// are the IR bit of each chip's interrupt register image. pendingInt is VICE's
-// encoding (1 IRQ, 2 NMI), which is what TRX64 reads.
-static void write_ints(Gz &g, const uint32_t *w)
+// "cpuIntStatus" in TRX64's own shape (IntStatusSnapshot): per source 2 for an IRQ and 1 for an NMI, the counts, the clock of the request, and what the
+// CPU has still to serve (1 NMI, 2 IRQ, 64 the IRQ's tail). The sources are the IR bits of the chips' interrupt register images; an NMI is still to be
+// served while the CPU holds its edge (proc_interrupt nmi_act), not while CIA 2 holds the line. 2^53 - 1 is "no clock".
+static void write_ints(Gz &g, const uint32_t *w, uint64_t cycles)
 {
-    const uint32_t *h = w + W_CPUH;
-    int irq = int(bits(h, 207, 1)), nmi = int(bits(h, 208, 1));
+    const int64_t never = (int64_t(1) << 53) - 1;
+    bool vic = (wbyte(w, W_VIC, 0x19) & 0x80) != 0;
     bool cia1 = (wbyte(w, W_CIA1, 13) & 0x80) != 0;
     bool cia2 = (wbyte(w, W_CIA2, 13) & 0x80) != 0;
-    bool vic = (wbyte(w, W_VIC, 0x19) & 0x80) != 0;
-    g.str("\"cpuIntStatus\":{");
-    g.num("\"pendingInt\":", (irq ? 1 : 0) | (nmi ? 2 : 0));
-    g.str(",\"intNames\":[");
-    const char *sep = "";
-    if (cia1) {
-        g.str("\"cia1\"");
-        sep = ",";
-    }
-    if (vic) {
-        g.str(sep);
-        g.str("\"vic\"");
-        sep = ",";
-    }
-    if (cia2) {
-        g.str(sep);
-        g.str("\"cia2\"");
-    }
-    g.str("]");
-    g.num(",\"irqLine\":", irq);
-    g.num(",\"nmiLine\":", nmi);
-    g.num(",\"interruptPending\":", int(bits(h, 120, 1)));      // proc_control intg_i
-    g.num(",\"nmiActive\":", int(bits(h, 128, 1)));             // proc_interrupt nmi_act
-    g.num(",\"irqInhibit\":", int(bits(h, 116, 1)));            // proc_control irq_inhibit
-    g.str("}");
+    bool nmi = bits(w + W_CPUH, 128, 1) != 0;
+    const uint8_t src[5] = { uint8_t(vic ? 2 : 0), uint8_t(cia1 ? 2 : 0), uint8_t(cia2 ? 1 : 0), 0, 0 };
+    int nirq = (vic ? 1 : 0) + (cia1 ? 1 : 0);
+    g.str("\"cpuIntStatus\":{\"pendingInt\":");
+    g.array(src, 5, 0xFF);
+    g.str(",\"intNames\":[\"vic-irq\",\"CIA1\",\"CIA2\",\"restore-nmi\",\"expansion\"]");
+    g.num(",\"nirq\":", nirq);
+    g.num(",\"nnmi\":", cia2 ? 1 : 0);
+    g.num(",\"irqClk\":", nirq ? int64_t(cycles) : never);
+    g.num(",\"nmiClk\":", nmi ? int64_t(cycles) : never);
+    g.str(",\"irqDelayCycles\":0,\"nmiDelayCycles\":0");
+    g.num(",\"irqPendingClk\":", never);
+    g.num(",\"globalPendingInt\":", (nirq ? 2 | 64 : 0) | (nmi ? 1 : 0));
+    g.str(",\"lastStolenCyclesClk\":0}");
 }
 
 // T20 §9.3 "cartState": the cartridge's own registers out of state-bus chip 7
@@ -783,6 +783,28 @@ static void write_ints(Gz &g, const uint32_t *w)
 // because this board has no jumper state (the flash responder is configured by
 // the app and takes writes whenever it is on), and the flash / 93C86 states,
 // which the capture does not reach either.
+// cartFlash's bytes in TRX64's bank order (trx_c64re_flash_flat_at), a GMod2's EEPROM behind its banks. ctx: the image's length.
+static void flash_file_read(void *ctx, uint32_t off, uint8_t *dst, uint32_t n)
+{
+    const uint32_t flat = *(const uint32_t *)ctx;
+    const uint8_t ct = uint8_t(CART_RD(type));
+    const uint32_t banks = trx_c64re_flash_file_len(ct, flat) - (ct == 0x48 ? TRX_EEPROM_BYTES : 0);
+    while (n) {
+        uint32_t want = TRX_FLASH_HALF - off % TRX_FLASH_HALF;
+        want = want < n ? want : n;
+        if (off < banks) {
+            g_src.rom_read(g_src.rom_ctx, trx_c64re_flash_flat_at(ct, flat, off), dst, want);
+        } else if (g_src.eeprom) {
+            memcpy(dst, g_src.eeprom + (off - banks), want);
+        } else {
+            memset(dst, 0xFF, want);
+        }
+        off += want;
+        dst += want;
+        n -= want;
+    }
+}
+
 static void write_cart(Gz &g, const uint32_t *w, const uint8_t *cart)
 {
     if (!(w[W_GLUE] & GLUE_CART)) {
@@ -814,15 +836,20 @@ static void write_cart(Gz &g, const uint32_t *w, const uint8_t *cart)
     // it back.
     g.str(",\"cartFlash\":");
     uint32_t rom_len = (g_src_on && g_src.cart_writable && g_src.rom_read) ? g_src.rom_bytes : 0;
-    if (!rom_len) {
+    const uint8_t ct = uint8_t(CART_RD(type));
+    const uint32_t file_len = trx_c64re_flash_file_len(ct, rom_len);
+    if (!file_len) {
         g.str("null");
     } else {
-        g.read_ta(g_src.rom_read, g_src.rom_ctx, rom_len);
+        g.read_ta(flash_file_read, &rom_len, file_len);
     }
     g.str(",\"cartState\":{");
-    g.num("\"currentBank\":", uint8_t(w[W_CART]));
-    g.num(",\"controlRegister\":", uint8_t(w[W_CART] >> 8));
-    g.num(",\"cartridgeType\":", CART_RD(type));
+    const uint8_t r0 = uint8_t(w[W_CART]), r1 = uint8_t(w[W_CART] >> 8);
+    const bool one = trx_c64re_cart_one_reg(ct);
+    g.num("\"currentBank\":", !one ? r0 : ct == 0x28 || ct == 0xA8 ? r0 & 0x7F : r0 & 0x3F);     // Magic Desk's bit 7, the others' 6-7 are no bank
+    g.num(",\"controlRegister\":", one ? r0 : r1);
+    g.num(",\"cartridgeType\":", ct);
+    g.str(",\"flashLayout\":\"trx64\"");
     g.str(",\"source\":\"");
     g.jstr(src ? src : "");
     g.str("\"");
@@ -874,11 +901,16 @@ static void write_media(Gz &g)
         g.str("null,\"media\":null");
         return;
     }
-    g.str(g_src.drive_power ? "{\"power\":true" : "{\"power\":false");
+    // TRX64's DrivePart, whole (it takes no part of one); boardType is written for another drive than a 1541 only, as TRX64 does
+    g.str(g_src.drive_power ? "{\"powered\":true" : "{\"powered\":false");
+    g.str(",\"resetHeld\":false,\"stopped\":false,\"resetLineConnected\":true");
     g.num(",\"unit\":", g_src.drive_unit);
-    g.str(",\"driveType\":\"");
-    g.jstr(g_src.drive_type);
-    g.str("\"}");
+    g.num(",\"unitJumpers\":", g_src.drive_unit);
+    if (strcmp(g_src.drive_type, "1541")) {
+        g.str(",\"boardType\":");
+        g.str(g_src.drive_type);
+    }
+    g.str("}");
     const char *full = g_src.disk_path;
     const char *name = full ? strrchr(full, '/') : NULL;
     name = name ? name + 1 : full;
@@ -923,15 +955,10 @@ static void media_name(MediaFile *m, const char *path, const char *role)
     }
 }
 
-static void write_checkpoint(Gz &g, const TrxFrame &f, uint8_t *ram, const uint8_t *col, const uint8_t *cart,
+static void write_checkpoint(Gz &g, const TrxFrame &f, const uint8_t *ram, const uint8_t *col, const uint8_t *cart,
                              const TrxDriveState *drive)
 {
     const uint32_t *w = f.w;
-    static uint8_t under_io[1024];  // one writer at a time (the REST task or the menu)
-    memcpy(under_io, ram + 0xD800, 1024);
-    for (int i = 0; i < 1024; i++) {
-        ram[0xD800 + i] = col[i] & 0x0F;
-    }
     uint32_t r0 = w[W_CPU], r1 = w[W_CPU + 1], r2 = w[W_CPU + 2];
     int pc = int((r1 & 0xFFFF) - PC_ADJ) & 0xFFFF;
     int cycle = f.x >> 3;
@@ -956,7 +983,7 @@ static void write_checkpoint(Gz &g, const TrxFrame &f, uint8_t *ram, const uint8
     g.str(",\"alarmsMaincpu\":[],\"cartBytes\":null,");
     write_iec(g, w);
     g.str(",");
-    write_ints(g, w);
+    write_ints(g, w, f.cycles);
     g.str(",");
     write_cart(g, w, cart);
     g.str(",");
@@ -979,11 +1006,10 @@ static void write_checkpoint(Gz &g, const TrxFrame &f, uint8_t *ram, const uint8
     }
     g.ta(blk, sizeof(blk));
     g.str(",\"ramUnderIo\":");
-    g.ta(under_io, 1024);
+    g.ta(ram + 0xD800, 1024);
     g.str(",\"colorRam\":");
     g.ta(col, 1024);
     g.str("}}");
-    memcpy(ram + 0xD800, under_io, 1024);
 }
 
 static const char *open_out(const char *path, RFile *f)
@@ -1401,7 +1427,6 @@ const char *trx_drive_write(const TrxDriveState *st)
 #define SEC_EEPROM      7
 #define SEC_SLOTS       9
 #define SEC_ENTRY       8
-#define TRX_EEPROM_BYTES 2048
 #define HDR_JSON_MAX    1024
 #define RAW_CHUNK       16384
 #define BLOCK_SEC_BYTES (TRX_BLOCK_WORDS * 4 + 8)
@@ -2428,6 +2453,7 @@ struct TrxC64reStaged {
     uint8_t *col;                   // 1024, the colour RAM's low nibbles
     uint8_t *cart;                  // TRX_CART_RAM_BYTES of cartridge RAM, or NULL (T66 part 5)
     uint8_t *rom;                   // the cartridge's ROM / flash window of a format 1 file (cartFlash), or NULL
+    bool rom_file_order;            // rom is in TRX64's bank order (trx_c64re_flash_flat_at), without the EEPROM behind it
     uint32_t rom_len;               // the image's length, held in rom or at rom_off of the file at path
     uint32_t rom_off;
     char     path[192];
@@ -4040,7 +4066,8 @@ static const char *stage_entry(const char *path, const char *want, TrxC64reStage
     }
     // the checkpoint: the .c64re's, or the entry of the ring that f1_read picked (the cursor's, or the one `want` names: T66 part 3)
     int cp = err ? -1 : json_key(js, t, n, 0, "checkpoint");
-    uint8_t *ram = NULL, *col = NULL, *cart = NULL, *rom = NULL;
+    uint8_t *ram = NULL, *col = NULL, *cart = NULL, *rom = NULL, *eeprom = NULL;
+    bool rom_file_order = false;
     TrxDriveState *drive = NULL;
     uint32_t rom_len = 0;
     uint32_t w[TRX_BLOCK_WORDS];
@@ -4093,6 +4120,23 @@ static const char *stage_entry(const char *path, const char *want, TrxC64reStage
                 rom = fo.rom;
                 fo.rom = NULL;
                 rom_len = fl;
+                const uint8_t ct = uint8_t(CART_RD(type));
+                if (trx_c64re_flash_in_file_order(js, t, n, cp)) {
+                    const uint32_t banks = fl - (ct == 0x48 && fl > TRX_EEPROM_BYTES ? TRX_EEPROM_BYTES : 0);
+                    if (!g_src.rom_bytes || fl != trx_c64re_flash_file_len(ct, g_src.rom_bytes)) {
+                        r_free(rom);
+                        rom = NULL;
+                        rom_len = 0;
+                        r_log("[C64RE] the file's cartFlash node (%u bytes) is not of this cartridge (type %02x, %u bytes): the image in memory stays "
+                              "as it is\n", (unsigned)fl, ct, (unsigned)g_src.rom_bytes);
+                    } else {
+                        rom_file_order = true;
+                        rom_len = banks;
+                        if (banks != fl && (eeprom = (uint8_t *)r_malloc(TRX_EEPROM_BYTES)) != NULL) {
+                            memcpy(eeprom, rom + banks, TRX_EEPROM_BYTES);
+                        }
+                    }
+                }
             } else {                // short or no memory: the window stays as it is
                 r_log("[C64RE] the file's cartFlash node (%u KB) could not be read: the cartridge "
                       "image in memory stays as it is\n", (unsigned)(fl >> 10));
@@ -4126,6 +4170,7 @@ static const char *stage_entry(const char *path, const char *want, TrxC64reStage
             err = model_refusal(js, t, n);
             TrxNodeState ns;
             ns.cart = cart;
+            ns.cart_type = uint8_t(CART_RD(type));
             ns.ram_bytes = int(fo.ram_got);     // f1_read decoded the typed arrays: from_nodes takes what it got
             ns.cart_bytes = fo.cart_got;
             if (!err && !base_block(ns.w, &ns.x)) {
@@ -4185,6 +4230,7 @@ static const char *stage_entry(const char *path, const char *want, TrxC64reStage
         r_free(col);
         r_free(cart);
         r_free(rom);
+        r_free(eeprom);
         r_free(drive);
         return err;
     }
@@ -4193,6 +4239,8 @@ static const char *stage_entry(const char *path, const char *want, TrxC64reStage
     st->cart = cart;
     st->rom = rom;
     st->rom_len = rom_len;
+    st->rom_file_order = rom_file_order;
+    st->eeprom = eeprom;
     st->drive = drive;
     memcpy(st->w, w, sizeof(st->w));
     st->x = uint16_t(x);
@@ -4431,9 +4479,16 @@ static void rom_put(void *ctx)
 {
     TrxC64reStaged *st = (TrxC64reStaged *)ctx;
     if (st->rom) {
-        for (uint32_t k = 0; k < st->rom_len; k += RAW_CHUNK) {
-            uint32_t want = st->rom_len - k > RAW_CHUNK ? RAW_CHUNK : st->rom_len - k;
-            g_src.rom_write(g_src.rom_ctx, k, st->rom + k, want);
+        const uint8_t ct = uint8_t(CART_RD(type));
+        for (uint32_t k = 0, want; k < st->rom_len; k += want) {
+            want = st->rom_len - k > RAW_CHUNK ? RAW_CHUNK : st->rom_len - k;
+            uint32_t at = k;
+            if (st->rom_file_order) {
+                uint32_t half = TRX_FLASH_HALF - k % TRX_FLASH_HALF;
+                want = want < half ? want : half;
+                at = trx_c64re_flash_flat_at(ct, g_src.rom_bytes, k);
+            }
+            g_src.rom_write(g_src.rom_ctx, at, st->rom + k, want);
         }
         return;
     }

@@ -90,11 +90,16 @@ const LibApi *g_mon_api = &s_api;
 // ---- what monsrv.cc calls besides the tables -------------------------------------------------------------------------------------------------
 static std::vector<std::string> g_rpc;
 static uint32_t g_ms;
+static uint32_t g_rpc_ms;                                       // how long a request runs
 bool mon_claim(void) { return true; }
 void monlib_log(const char *) { }
 extern "C" {
 uint32_t plat_ms(void) { return g_ms; }
-void rpc_request(int, char *text, int len) { g_rpc.push_back(std::string(text, (size_t)len)); }
+void rpc_request(int, char *text, int len)
+{
+    g_rpc.push_back(std::string(text, (size_t)len));
+    g_ms += g_rpc_ms;
+}
 void rpc_client_gone(int) { }
 }
 static int g_gone;
@@ -426,7 +431,13 @@ int main(void)
     g_ms += 50000;                                                  // 50 s of silence: the keep-alive drops it
     polls(1);
     CHECK(g_gone == 3); CHECK(!monsrv_has_client());
-    session(q, {}, &h);
+    session(q, {}, &h);                                             // U51: a request that ran for 100 s is not the holder's silence
+    g_rpc_ms = 100000;
+    size_t had = g_rpc.size();
+    g_c[h].in += frame("{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"x\"}");
+    polls(2);
+    g_rpc_ms = 0;
+    CHECK(g_rpc.size() == had + 1); CHECK(monsrv_has_client()); CHECK(g_gone == 3);
     monsrv_drop_client();
     CHECK(g_gone == 4); CHECK(!monsrv_has_client());
     session("/?av=0", {}, &h);                                      // refused at the handshake (no t=)

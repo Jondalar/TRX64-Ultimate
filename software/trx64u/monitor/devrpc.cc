@@ -111,6 +111,16 @@ struct Upload {
 };
 static_assert(sizeof(Upload) == 232 + sizeof(SvcFile *), "the open upload's size changed: app/toml_b.toml's heap_peak of the monitor follows it");
 Upload *s_up;                             // the one open upload, null: none
+// The open download, from api->mem between download/begin and its end: the file, its number, its size at the begin, the bytes answered and their hash
+struct Download {
+    SvcFile *f;
+    uint32_t n, sent;
+    uint64_t size;
+    TrxSha256 sha;
+    char path[PATH_CAP];
+};
+Download *s_down;                         // the one open download, null: none
+uint32_t s_downloads;                     // the highest "d<n>" given since the start
 uint32_t s_uploads;                       // the highest <n> given since the start (n counts the uploads; the folder's own names are counted in)
 
 int hexval(char ch)
@@ -157,6 +167,18 @@ bool join(char *out, const char *folder, const char *name)
     sb_put(&b, name);
     sb_str(&b);
     return !b.full && b.len < PATH_CAP - 1;
+}
+
+// A medium holds the file: the cartridge slot (plat_media role 0) or drive A (1)
+bool held_file(const char *path)
+{
+    char held[PATH_CAP];
+    for (int r = 0; r < 2; r++) {
+        if (plat_media(r, held, PATH_CAP) > 0 && same_path(path, held)) {
+            return true;
+        }
+    }
+    return false;
 }
 
 // <n> of a name "<n>-...", 0 for another name
@@ -293,6 +315,15 @@ void upload_drop(bool remove)
     }
     g_mon_api->mem->free(s_up);
     s_up = 0;
+}
+
+void download_drop(void)
+{
+    if (s_down) {
+        g_mon_api->fs->close(s_down->f);
+        g_mon_api->mem->free(s_down);
+        s_down = 0;
+    }
 }
 
 // The id of an upload/chunk, end or abort: true when it is the open upload's "u<n>"; else -32602 for `m` and false
@@ -1272,6 +1303,165 @@ extern "C" void devrpc_upload_abort(const devrpc_req_t *r)
     rpc_result_end();
 }
 
+// The id of a download/chunk or end: true when it is the open download's "d<n>"; else -32602 for `m` and false
+static bool download_is(const devrpc_req_t *r, const char *m)
+{
+    char id[16], want[16];
+    sbuf_t b;
+    sb_init(&b, want, sizeof(want));
+    if (!s_down) {
+        refuse(-32602, m, "no download is open");
+        return false;
+    }
+    sb_putc(&b, 'd');
+    sb_dec(&b, s_down->n);
+    if (json_str(r->q, r->t, param(r, "id"), id, sizeof(id)) > 0 && !strcmp(id, sb_str(&b))) {
+        return true;
+    }
+    refuse(-32602, m, "id must be the open download's, ", sb_str(&b));
+    return false;
+}
+
+// download/begin (U51): a file of the device to the client, by its path; one at a time. The file is only read.
+extern "C" void devrpc_download_begin(const devrpc_req_t *r)
+{
+    static const char *const M = "download/begin";
+    char t[16];
+    sbuf_t b;
+    sb_init(&b, t, sizeof(t));
+    sb_putc(&b, 'd');
+    if (s_down) {
+        sb_dec(&b, s_down->n);
+        refuse(RPC_REFUSED, M, "a download is open: end it first, ", sb_str(&b));
+        return;
+    }
+    char path[PATH_CAP];
+    if (str_param(r, "path", path, sizeof(path)) <= 0) {
+        refuse(-32602, M, "path is needed (a file on the device, at most 255 characters)");
+        return;
+    }
+    const SvcFs *fs = g_mon_api->fs;
+    uint64_t size = 0;
+    bool dir = false;
+    if (!fs || !fs->stat(path, &size, &dir) || dir) {
+        refuse(RPC_REFUSED, M, dir ? "that is a folder: " : "no such file: ", path);
+        return;
+    }
+    if (size > 0xFFFFFFFFu) {
+        refuse(RPC_REFUSED, M, "the file is larger than 4 GB: ", path);
+        return;
+    }
+    Download *d = (Download *)g_mon_api->mem->malloc(sizeof(Download));
+    if (!d) {
+        refuse(RPC_NO_MEMORY, M, "no memory for the download");
+        return;
+    }
+    memset(d, 0, sizeof(*d));
+    if (!(d->f = fs->open(path, false))) {
+        g_mon_api->mem->free(d);
+        refuse(RPC_REFUSED, M, "the file cannot be opened: ", path);
+        return;
+    }
+    d->size = fs->fsize(d->f);
+    d->n = ++s_downloads;
+    strcpy(d->path, path);
+    trx_sha_init(&d->sha);
+    s_down = d;
+    sb_dec(&b, d->n);
+    jw_t *w = rpc_result();
+    jw_obj(w);
+    jw_kstr(w, "id", sb_str(&b));
+    jw_ku64(w, "size", d->size);
+    jw_ku64(w, "max_chunk", DEVRPC_MAX_CHUNK);
+    jw_end_obj(w);
+    rpc_result_end();
+}
+
+// download/chunk: the next bytes, at most DEVRPC_MAX_CHUNK, from `offset`, which is what was answered so far (the hash runs over them as they go). The
+// bytes are read to the end of one block and encoded from its start, so the block of the base64 is enough. A failed read ends the download.
+extern "C" void devrpc_download_chunk(const devrpc_req_t *r)
+{
+    static const char *const M = "download/chunk";
+    if (!download_is(r, M)) {
+        return;
+    }
+    uint64_t off = 0;
+    char t[16];
+    sbuf_t b;
+    sb_init(&b, t, sizeof(t));
+    sb_dec(&b, s_down->sent);
+    if (!json_u64(r->q, r->t, param(r, "offset"), &off) || off != s_down->sent) {
+        refuse(-32602, M, "offset must be the bytes answered so far (chunks go in order): ", sb_str(&b));
+        return;
+    }
+    uint64_t left = s_down->size - s_down->sent;
+    uint32_t n = left < DEVRPC_MAX_CHUNK ? (uint32_t)left : DEVRPC_MAX_CHUNK;
+    uint32_t cap = (n + 2) / 3 * 4;
+    char *text = (char *)g_mon_api->mem->malloc(cap + 1);
+    if (!text) {
+        refuse(RPC_NO_MEMORY, M, "no memory for the chunk");
+        return;
+    }
+    uint8_t *p = (uint8_t *)text + cap - n;
+    if (n && !g_mon_api->fs->read(s_down->f, s_down->sent, p, n)) {
+        g_mon_api->mem->free(text);
+        download_drop();
+        refuse(RPC_REFUSED, M, "the read failed and the download ended, at byte ", sb_str(&b));
+        return;
+    }
+    trx_sha_add(&s_down->sha, p, n);
+    static const char k64[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    uint32_t o = 0;
+    for (uint32_t i = 0; i < n; i += 3) {
+        uint32_t have = n - i < 3 ? n - i : 3;
+        uint32_t v = (uint32_t)p[i] << 16 | (have > 1 ? (uint32_t)p[i + 1] << 8 : 0) | (have > 2 ? p[i + 2] : 0);
+        text[o++] = k64[v >> 18];
+        text[o++] = k64[v >> 12 & 63];
+        text[o++] = have > 1 ? k64[v >> 6 & 63] : '=';
+        text[o++] = have > 2 ? k64[v & 63] : '=';
+    }
+    s_down->sent += n;
+    jw_t *w = rpc_result();
+    jw_obj(w);
+    jw_ku64(w, "offset", off);
+    jw_ku64(w, "bytes", n);
+    jw_key(w, "data_b64");
+    jw_strn(w, text, (int)o);
+    jw_kbool(w, "last", s_down->sent == s_down->size);
+    jw_end_obj(w);
+    rpc_result_end();
+    g_mon_api->mem->free(text);
+}
+
+// download/end: the hash of the bytes answered, and with `remove` the file goes (a dump the client asked for and has now). It may come before the last
+// chunk: the client gave up, and then nothing is removed. A file a medium holds is not removed.
+extern "C" void devrpc_download_end(const devrpc_req_t *r)
+{
+    static const char *const M = "download/end";
+    if (!download_is(r, M)) {
+        return;
+    }
+    bool remove = json_is(r->t, param(r, "remove"), JT_TRUE);
+    bool whole = s_down->sent == s_down->size;
+    uint32_t sent = s_down->sent;
+    uint8_t h[32];
+    char hex[65], path[PATH_CAP];
+    trx_sha_final(&s_down->sha, h);
+    hex32(h, hex);
+    strcpy(path, s_down->path);
+    download_drop();
+    bool removed = remove && whole && !held_file(path) && g_mon_api->fs->remove(path);
+    jw_t *w = rpc_result();
+    jw_obj(w);
+    jw_kstr(w, "path", path);
+    jw_ku64(w, "bytes", sent);
+    jw_kbool(w, "complete", whole);
+    jw_kstr(w, "sha256", hex);
+    jw_kbool(w, "removed", removed);
+    jw_end_obj(w);
+    rpc_result_end();
+}
+
 // media/mount: the type by content (the extension upload/end gave it must agree: the drive library mounts by extension, MultiCore d1541_drive.cc
 // CbmDrive::mount). A disk goes into drive A by drive.mount("drive_a", path, rw | ro); a cartridge runs by crt.run(path), its cold start. The hash is
 // taken before the operation, so a file that cannot be read leaves the machine as it is.
@@ -1792,10 +1982,11 @@ extern "C" void devrpc_poll(void)
 }
 
 // The holder's end (D9): the keys and joystick lines it pressed are let go (and its taps that wait dropped), the streams it started and did not stop
-// are stopped, an upload it did not end is removed.
+// are stopped, an upload it did not end is removed, a download it did not end is closed.
 extern "C" void devrpc_holder_gone(void)
 {
     input_let_go();
+    download_drop();
     if (s_up) {
         char t[96];
         sbuf_t b;

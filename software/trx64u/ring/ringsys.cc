@@ -342,11 +342,26 @@ bool rf_create(RFile *f, const char *path)
     return f->h != 0;
 }
 
+// A long file is read or written piece after piece with only computing in between. The base's USB poll, a task of no higher priority, asks the stick every
+// so often whether it is there and waits for the driver's lock. Without a pause this task has the lock again before the poll runs, and after 25 s
+// (usb_scsi.cc exec_command, 5000 ticks) it takes the stick for gone and invalidates every open file. One tick of sleep every 500 ms lets it through.
+#define RF_REST_MS 500u
+static void rf_rest(void)
+{
+    static uint32_t last;
+    uint32_t now = g_ring_api->sys->ms();
+    if (now - last >= RF_REST_MS) {
+        g_ring_api->sys->sleep_ms(0);
+        last = g_ring_api->sys->ms();
+    }
+}
+
 bool rf_read(RFile *f, void *buf, uint32_t len)
 {
     if (!len) {
         return true;
     }
+    rf_rest();
     if (!g_ring_api->fs->read(f->h, f->pos, buf, len)) {
         return false;
     }
@@ -359,6 +374,7 @@ bool rf_write(RFile *f, const void *buf, uint32_t len)
     if (!len) {
         return true;
     }
+    rf_rest();
     if (!g_ring_api->fs->write(f->h, f->pos, buf, len)) {
         return false;
     }
