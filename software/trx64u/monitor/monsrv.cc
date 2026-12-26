@@ -54,6 +54,9 @@ struct Client {
 static_assert((DEVRPC_MAX_CHUNK + 2) / 3 * 4 + 512 <= MSG_SIZE, "devrpc.h's max_chunk does not fit the holder's message buffer");
 
 // app/toml_b.toml counts the holder at this size in the monitor's heap_peak
+// U52 D3: a binary frame of an upload, its 8 bytes of head and the largest WebSocket header a client sends fit the receive buffer
+static_assert(DEVRPC_MAX_FRAME + 8 + 14 <= RX_SIZE, "devrpc.h's max_frame does not fit the holder's receive buffer");
+
 static_assert(sizeof(Client) == 40036, "the holder's size changed: app/toml_b.toml's heap_peak of the monitor follows it");
 
 struct Refuse {
@@ -404,12 +407,20 @@ void ws_frames(Client *c)
                 c->msglen = 0;
             }
             break;
+        case WS_BIN:                                             // U52 D3: bytes of an upload, one whole frame each
+            if (!f.fin) {
+                close_ws(c, 1003);
+                return;
+            }
+            devrpc_frame(p, (int)f.len);
+            c->t_rx = plat_ms();
+            break;
         case WS_PING: send_frame(c, WS_PONG, p, (int)f.len); break;
         case WS_CLOSE:
             send_frame(c, WS_CLOSE, p, (int)(f.len >= 2 ? 2 : 0));
             c->dead = 1;
             break;
-        default: break;                                          // binary and pong frames are not for us
+        default: break;                                          // a pong is not for us
         }
         memmove(c->rx, c->rx + total, (size_t)(c->rxlen - total));
         c->rxlen -= total;
@@ -571,6 +582,13 @@ void srv_send(int cid, const char *text, int len)
 }
 
 void srv_broadcast(const char *text, int len) { srv_send(0, text, len); }
+
+void srv_send_bin(const void *p, int len)
+{
+    if (C && C->h >= 0 && C->ws) {
+        send_frame(C, WS_BIN, p, len);
+    }
+}
 }
 
 void monsrv_start(void)
@@ -676,6 +694,17 @@ const char *monsrv_status(void)
         return "RPC on TCP 4312";
     }
     return s_taken ? "TCP port 4312 is taken" : "";
+}
+
+const char *monsrv_peer_ip(void)
+{
+    static char ip[24];                                          // SvcNet::peer answers "<address>:<port>"
+    int n = 0;
+    for (; C && C->peer[n] && C->peer[n] != ':'; n++) {
+        ip[n] = C->peer[n];
+    }
+    ip[n] = 0;
+    return ip;
 }
 
 bool monsrv_listening(void) { return s_listener >= 0; }

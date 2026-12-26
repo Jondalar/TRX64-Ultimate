@@ -6,6 +6,9 @@
 #include "libapi.h"
 #include "../../monitor/monlib.h"
 #include "../../monitor/devrpc.h"
+#include "../../monitor/devboard.h"
+#include "../../monitor/monsrv.h"
+#include "../../ring/ringmachine.h"
 #include <stdio.h>
 #include <string.h>
 #include <map>
@@ -99,6 +102,31 @@ extern "C" jw_t *rpc_result(void)
 }
 extern "C" void rpc_result_end(void) { g_answer = std::string(s_rb.p, (size_t)s_rb.len); }
 extern "C" void rpc_error(int code, const char *msg) { g_answer = "error " + std::to_string(code) + " " + msg; }
+
+// U52: the notifications and the binary frames the device sent, in their order
+static std::vector<std::string> g_notes, g_frames;
+static char s_note[1024];
+static sbuf_t s_nb;
+static jw_t s_nw;
+static std::string g_note;
+extern "C" jw_t *rpc_note(const char *method)
+{
+    sb_init(&s_nb, s_note, sizeof(s_note));
+    jw_init(&s_nw, &s_nb);
+    jw_obj(&s_nw);
+    g_note = method;
+    return &s_nw;
+}
+extern "C" void rpc_note_end(void)
+{
+    jw_end_obj(&s_nw);
+    g_notes.push_back(g_note + " " + std::string(s_nb.p, (size_t)s_nb.len));
+}
+extern "C" void srv_send_bin(const void *p, int len) { g_frames.push_back(std::string((const char *)p, (size_t)len)); }
+extern "C" int mach_cart_bank(void) { return 0x45; }
+static int g_exrom = 1;
+extern "C" int mach_exrom(void) { return g_exrom; }
+extern "C" int mach_game(void) { return 1; }
 
 static std::vector<std::string> g_log;
 void monlib_log(const char *text) { g_log.push_back(text); }
@@ -284,6 +312,46 @@ static void mem_free(void *p)
     g_blocks.erase(p);
     free(p);
 }
+// U52: devboard.cc's calls
+uint32_t g_cart_changes, g_disk_changes;
+static bool g_ram;
+static uint32_t g_ram_free = 16u << 20;
+static const char *g_stream_why;
+static uint16_t g_wr;
+static int g_crt = -1;
+static bool g_wr_during_save, g_disk_pend, g_flush_fails;
+static uint32_t g_file_time = 77;
+static std::string g_cart_now;                                  // what the cartridge's memory holds
+const char *devboard_stream(int id, const char *ip, uint16_t port)
+{
+    g_calls.push_back("stream(" + std::to_string(id) + "," + ip + "," + std::to_string(port) + ")");
+    return g_stream_why;
+}
+const char *monsrv_peer_ip(void) { return "192.0.2.7"; }
+const char *devboard_ram_folder(void) { return g_ram ? "/C64RE-RAM/c64re" : 0; }
+uint32_t devboard_ram_free(void) { return g_ram ? g_ram_free : 0; }
+uint16_t devboard_cart_writes(void) { return g_wr; }
+int devboard_cart_crt(void) { return g_crt; }
+uint8_t devboard_cart_hw(void) { return 0x41; }
+int devboard_cart_save(const char *path, char *msg, int msglen)
+{
+    if (g_fail_write) {
+        snprintf(msg, (size_t)msglen, "medium full");
+        return 1;
+    }
+    g_files[path] = g_cart_now;
+    g_wr = (uint16_t)(g_wr + g_wr_during_save);
+    return 0;
+}
+bool devboard_disk_pending(void) { return g_disk_pend; }
+int devboard_disk_flush(char *msg, int msglen)
+{
+    snprintf(msg, (size_t)msglen, "%s", g_flush_fails ? "The drive is still writing the disk." : "");
+    return g_flush_fails;
+}
+uint32_t devboard_clock(void) { return 5000; }
+uint32_t devboard_file_time(const char *path) { return g_files.count(path) ? g_file_time : 0; }
+
 static SvcFs s_fs;
 static SvcCtx s_ctx;
 static SvcMem s_mem;
@@ -402,10 +470,10 @@ static void uploads(void)
 
     // begin: the folder made, the file opened empty, the answer; one upload at a time
     g_peak = 0;
-    CHECK(begin("games/Hello World!.prg", prg.size(), sha) == "{\"id\":\"u1\",\"max_chunk\":11904}");
+    CHECK(begin("games/Hello World!.prg", prg.size(), sha) == "{\"id\":\"u1\",\"frame_id\":1,\"max_chunk\":11904}");
     CHECK(g_dirs.count(F) && g_files.count(F + "/1-Hello_World_.prg") && g_files[F + "/1-Hello_World_.prg"].empty());
-    CHECK(g_allocs.size() >= 2 && g_allocs[g_allocs.size() - 2] == 16 * sizeof(SvcFsEntryLong) && g_allocs.back() == 232 + sizeof(void *));
-    CHECK(g_peak == 16 * sizeof(SvcFsEntryLong) && g_held == 232 + sizeof(void *));      // the listing is freed before the upload's block is taken
+    CHECK(g_allocs.size() >= 2 && g_allocs[g_allocs.size() - 2] == 16 * sizeof(SvcFsEntryLong) && g_allocs.back() == 248 + sizeof(void *));
+    CHECK(g_peak == 16 * sizeof(SvcFsEntryLong) && g_held == 248 + sizeof(void *));      // the listing is freed before the upload's block is taken
     CHECK(begin("b.prg", 5, sha) == "error -32013 upload/begin: an upload is open: end or abort u1");
 
     // chunk's refusals: nothing written
@@ -423,7 +491,7 @@ static void uploads(void)
     CHECK(chunk("u1", DEVRPC_MAX_CHUNK, prg.substr(DEVRPC_MAX_CHUNK) + "x") == "error -32602 upload/chunk: the chunk goes past the size upload/begin gave");
     CHECK(end_("u1") == "error -32602 upload/end: not every byte is there: received 11904 of 20002");
     CHECK(chunk("u1", DEVRPC_MAX_CHUNK, prg.substr(DEVRPC_MAX_CHUNK)) == "{\"received\":20002}");
-    CHECK(end_("u1") == "{\"path\":\"" + F + "/1-Hello_World_.prg\",\"size\":20002,\"sha256\":\"" + sha + "\"}");
+    CHECK(end_("u1") == "{\"path\":\"" + F + "/1-Hello_World_.prg\",\"size\":20002,\"sha256\":\"" + sha + "\",\"ms\":{\"receive\":0,\"write\":0,\"hash\":0}}");
     CHECK(g_files[F + "/1-Hello_World_.prg"] == prg && g_held == 0);
     CHECK(end_("u1") == "error -32602 upload/end: no upload is open");
 
@@ -520,7 +588,7 @@ static void downloads(void)
     CHECK(beg("/SD/none") == "error -32013 download/begin: no such file: /SD/none");
     CHECK(get("d1", 0) == "error -32602 download/chunk: no download is open");
     g_files["/SD/a.bin"] = big;
-    CHECK(beg("/SD/a.bin") == "{\"id\":\"d1\",\"size\":30000,\"max_chunk\":11904}");
+    CHECK(beg("/SD/a.bin") == "{\"id\":\"d1\",\"frame_id\":1,\"size\":30000,\"max_chunk\":11904,\"revision\":null,\"mount_id\":null}");
     CHECK(beg("/SD/a.bin") == "error -32013 download/begin: a download is open: end it first, d1");
     CHECK(get("d2", 0) == "error -32602 download/chunk: id must be the open download's, d1");
     CHECK(get("d1", 5) == "error -32602 download/chunk: offset must be the bytes answered so far (chunks go in order): 0");
@@ -544,7 +612,7 @@ static void downloads(void)
     get(id, 0);
     CHECK(fin(id, ",\"remove\":true").find("\"complete\":false") != std::string::npos && g_files.count("/SD/a.bin"));
     g_files["/SD/d.d64"] = "d";
-    g_media[1] = "/sd/D.d64";
+    g_media[1] = "/SD/d.d64";
     id = field(beg("/SD/d.d64"), "id");
     get(id, 0);
     CHECK(fin(id, ",\"remove\":true").find("\"removed\":false") != std::string::npos && g_files.count("/SD/d.d64"));
@@ -558,104 +626,59 @@ static void downloads(void)
     tables(true, true);
 }
 
-// U46 P3, §3.7: stream/start and stream/stop, the base's operations they call and with what, the refusals, the holder's end (D9)
+// U46 P3, U52 D6: stream/start to the connection's computer, stream/stop, the refusals, the holder's end (D9)
 static void streams(void)
 {
     std::vector<std::string> c;
     tables(true, true);
     g_op_code = OPE_OK;
-    g_op_msg = "Streaming to 192.0.2.7:5000";
-    CHECK(req(devrpc_stream_start, "stream/start", "{\"kind\":\"video\",\"ip\":\"192.0.2.7\",\"port\":5000,\"session_id\":\"x\"}", &c)
+    CHECK(req(devrpc_stream_start, "stream/start", "{\"kind\":\"video\",\"port\":5000,\"session_id\":\"x\"}", &c)
           == "{\"kind\":\"video\",\"dest\":\"192.0.2.7:5000\",\"message\":\"Streaming to 192.0.2.7:5000\"}");
-    CHECK(c == std::vector<std::string>{ "stream.start_to(id=0,dest=\"192.0.2.7:5000\",stop_after=0)" });
-    // audio is stream 1; without a port its default 11000 + id; a host name is the operation's to resolve
-    g_op_msg = "Streaming to pc.example:11001";
-    CHECK(req(devrpc_stream_start, "stream/start", "{\"kind\":\"audio\",\"ip\":\"pc.example\"}", &c)
-          == "{\"kind\":\"audio\",\"dest\":\"pc.example:11001\",\"message\":\"Streaming to pc.example:11001\"}");
-    CHECK(c == std::vector<std::string>{ "stream.start_to(id=1,dest=\"pc.example:11001\",stop_after=0)" });
+    CHECK(c == std::vector<std::string>{ "stream(0,192.0.2.7,5000)" });
+    // without a port 11000 + the id; an address an older client gives is not used
+    CHECK(req(devrpc_stream_start, "stream/start", "{\"kind\":\"audio\",\"ip\":\"198.51.100.9\"}", &c).find("\"dest\":\"192.0.2.7:11001\"") != std::string::npos);
+    CHECK(c == std::vector<std::string>{ "stream(1,192.0.2.7,11001)" });
     // the holder's end stops both (D9), once
-    req(devrpc_stream_start, "stream/start", "{\"kind\":\"video\",\"ip\":\"192.0.2.7\"}");
     g_calls.clear();
     devrpc_holder_gone();
     CHECK(g_calls == (std::vector<std::string>{ "stream.stop(id=0)", "stream.stop(id=1)" }));
     g_calls.clear();
     devrpc_holder_gone();
     CHECK(g_calls.empty());
-
-    // stream/stop: the operation, the answer; a stream stopped by the holder is not stopped again at its end
-    g_op_msg = "Streaming to 192.0.2.7:11000";
-    req(devrpc_stream_start, "stream/start", "{\"kind\":\"video\",\"ip\":\"192.0.2.7\"}");
-    req(devrpc_stream_start, "stream/start", "{\"kind\":\"audio\",\"ip\":\"192.0.2.7\"}");
-    g_op_msg = "Stream stopped";
+    // stream/stop; a stream the holder stopped is not stopped again at its end; one it did not start is stopped too
+    req(devrpc_stream_start, "stream/start", "{\"kind\":\"video\"}");
+    req(devrpc_stream_start, "stream/start", "{\"kind\":\"audio\"}");
     CHECK(req(devrpc_stream_stop, "stream/stop", "{\"kind\":\"audio\"}", &c) == "{\"kind\":\"audio\",\"stopped\":true}");
     CHECK(c == std::vector<std::string>{ "stream.stop(id=1)" });
     g_calls.clear();
     devrpc_holder_gone();
     CHECK(g_calls == std::vector<std::string>{ "stream.stop(id=0)" });
-    // a stop the holder did not start is still the operation's (it stops a stream the menu started, as the base's REST does)
-    CHECK(req(devrpc_stream_stop, "stream/stop", "{\"kind\":\"video\"}", &c) == "{\"kind\":\"video\",\"stopped\":true}");
-    CHECK(c == std::vector<std::string>{ "stream.stop(id=0)" });
-
-    // refusals before the operation: -32602, no call
-    struct { const char *params, *msg; } bad[] = {
-        { "{\"ip\":\"192.0.2.7\"}", "stream/start: kind must be \"video\" or \"audio\"" },
-        { "{\"kind\":\"debug\",\"ip\":\"192.0.2.7\"}", "stream/start: kind must be \"video\" or \"audio\"" },
-        { "{\"kind\":1,\"ip\":\"192.0.2.7\"}", "stream/start: kind must be \"video\" or \"audio\"" },
-        { "{\"kind\":\"video\"}", "stream/start: ip is needed: the address the stream goes to (without it the base streams to the host its setting names)" },
-        { "{\"kind\":\"video\",\"ip\":\"\"}", "stream/start: ip is needed: the address the stream goes to (without it the base streams to the host its setting names)" },
-        { "{\"kind\":\"video\",\"ip\":7}", "stream/start: ip is needed: the address the stream goes to (without it the base streams to the host its setting names)" },
-        { "{\"kind\":\"video\",\"ip\":\"192.0.2.7:5000\"}", "stream/start: ip must be an address or a host name (A-Za-z0-9 . -), its port is `port`" },
-        { "{\"kind\":\"video\",\"ip\":\"a b\"}", "stream/start: ip must be an address or a host name (A-Za-z0-9 . -), its port is `port`" },
-        { "{\"kind\":\"video\",\"ip\":\"192.0.2.7\",\"port\":0}", "stream/start: port must be a number 1-65535" },
-        { "{\"kind\":\"video\",\"ip\":\"192.0.2.7\",\"port\":65536}", "stream/start: port must be a number 1-65535" },
-        { "{\"kind\":\"video\",\"ip\":\"192.0.2.7\",\"port\":\"5000\"}", "stream/start: port must be a number 1-65535" },
-        { "{\"kind\":\"video\",\"ip\":\"192.0.2.7\",\"port\":-1}", "stream/start: port must be a number 1-65535" },
-        // 31 characters and ":11000" are 37, one more than the operation's dest takes; a name longer than the buffer as well
-        { "{\"kind\":\"video\",\"ip\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}", "stream/start: ip:port is longer than the 36 characters the base's stream.start_to takes" },
-        { "{\"kind\":\"video\",\"ip\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}", "stream/start: ip:port is longer than the 36 characters the base's stream.start_to takes" },
-    };
-    for (auto &b : bad) {
-        std::string a = req(devrpc_stream_start, "stream/start", b.params, &c);
-        CHECK(a == std::string("error -32602 ") + b.msg && c.empty());
-        if (a != std::string("error -32602 ") + b.msg) {
-            printf("  %s -> %s\n", b.params, a.c_str());
-        }
+    CHECK(req(devrpc_stream_stop, "stream/stop", "{\"kind\":\"video\"}", &c) == "{\"kind\":\"video\",\"stopped\":true}" && c.size() == 1);
+    for (const char *bad : { "{}", "{\"kind\":\"debug\"}", "{\"kind\":1}" }) {
+        CHECK(req(devrpc_stream_start, "stream/start", bad, &c) == "error -32602 stream/start: kind must be \"video\" or \"audio\"" && c.empty());
     }
-    // 30 characters and ":11000" are 36: taken
-    g_op_msg = "ok";
-    CHECK(req(devrpc_stream_start, "stream/start", "{\"kind\":\"video\",\"ip\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}", &c).find("\"dest\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa:11000\"")
-          != std::string::npos);
-    CHECK(c.size() == 1);
+    for (const char *bad : { "0", "65536", "\"5000\"", "-1" }) {
+        CHECK(req(devrpc_stream_start, "stream/start", std::string("{\"kind\":\"video\",\"port\":") + bad + "}", &c)
+              == "error -32602 stream/start: port must be a number 1-65535" && c.empty());
+    }
     CHECK(req(devrpc_stream_stop, "stream/stop", "{\"kind\":\"debug\"}", &c) == "error -32602 stream/stop: kind must be \"video\" or \"audio\"" && c.empty());
-    CHECK(req(devrpc_stream_stop, "stream/stop", "null", &c) == "error -32602 stream/stop: kind must be \"video\" or \"audio\"" && c.empty());
-    devrpc_holder_gone();
-
-    // the operation's refusal: -32013 with its message, and nothing for the holder's end to stop
-    g_op_code = OPE_FAILED;
-    g_op_msg = "No valid IP address yet";
-    CHECK(req(devrpc_stream_start, "stream/start", "{\"kind\":\"video\",\"ip\":\"192.0.2.7\"}", &c) == "error -32013 No valid IP address yet" && c.size() == 1);
-    g_op_msg = "";
-    CHECK(req(devrpc_stream_start, "stream/start", "{\"kind\":\"audio\",\"ip\":\"192.0.2.7\"}") == "error -32013 stream.start_to refused it (OpErr -7)");
+    // refused: the reason, and nothing for the holder's end to stop
+    g_stream_why = "no cable";
+    CHECK(req(devrpc_stream_start, "stream/start", "{\"kind\":\"video\"}") == "error -32013 stream/start: no cable");
+    g_stream_why = 0;
     g_calls.clear();
     devrpc_holder_gone();
     CHECK(g_calls.empty());
+    // a stop that fails: refused; at the holder's end said in the log
+    req(devrpc_stream_start, "stream/start", "{\"kind\":\"video\"}");
+    g_op_code = OPE_FAILED;
     g_op_msg = "the registry is busy";
     CHECK(req(devrpc_stream_stop, "stream/stop", "{\"kind\":\"video\"}") == "error -32013 the registry is busy");
-    // a stop that fails at the holder's end is said in the log
-    g_op_code = OPE_OK;
-    req(devrpc_stream_start, "stream/start", "{\"kind\":\"video\",\"ip\":\"192.0.2.7\"}");
-    g_op_code = OPE_FAILED;
     g_log.clear();
     devrpc_holder_gone();
     CHECK(g_log == std::vector<std::string>{ "the RPC holder is gone; its video stream did not stop: the registry is busy" });
     g_op_code = OPE_OK;
-    g_calls.clear();
-    devrpc_holder_gone();
-    CHECK(g_calls.empty());
-    // a base without the operations table
-    tables(true, false);
-    CHECK(req(devrpc_stream_start, "stream/start", "{\"kind\":\"video\",\"ip\":\"192.0.2.7\"}") == "error -32013 this base has no operations table");
-    tables(true, true);
+    g_op_msg = "";
 }
 
 // Each refusal of `bad` answers its error and calls no operation
@@ -673,6 +696,8 @@ static void refusals(void (*fn)(const devrpc_req_t *), const char *m, const std:
 }
 
 static const char *const WHERE = ",\"paused\":false,\"pc\":4660}";
+// media/mount's end when plat_media's fake holds nothing: no mount_id
+static const std::string MOUNTED = std::string(",\"revision\":0,\"mount_id\":0,\"ms\":{\"hash\":0,\"start\":0}") + WHERE;
 
 // U46 P5, §3.3: media/mount, media/unmount, runtime/run_prg, session/load_prg; the operations they call and with what, their answers, the refusals
 static void media(void)
@@ -701,7 +726,7 @@ static void media(void)
     g_peak = g_held = 0;
     g_allocs.clear();
     CHECK(req(devrpc_media_mount, "media/mount", "{" + disk + ",\"unit\":8}", &c)
-          == "{\"mountedPath\":\"" + F + "/1-disk.d64\",\"type\":\"d64\",\"slot\":8,\"sha256\":\"" + sha_hex(d64) + "\"" + WHERE);
+          == "{\"mountedPath\":\"" + F + "/1-disk.d64\",\"type\":\"d64\",\"slot\":8,\"sha256\":\"" + sha_hex(d64) + "\"" + MOUNTED);
     CHECK(c == std::vector<std::string>{ "drive.mount(slot=\"drive_a\",path=\"" + F + "/1-disk.d64\",mode=\"rw\")" });
     CHECK(g_allocs == std::vector<uint32_t>{ 4096 } && g_peak == 4096 && g_held == 0);
     req(devrpc_media_mount, "media/mount", "{" + disk + ",\"write_protected\":true}", &c);
@@ -726,12 +751,12 @@ static void media(void)
     for (auto &k : kinds) {
         g_files[F + "/" + k.name] = k.bytes;
         std::string a = req(devrpc_media_mount, "media/mount", "{\"path\":\"" + F + "/" + k.name + "\"}", &c);
-        CHECK(a == "{\"mountedPath\":\"" + F + "/" + k.name + "\",\"type\":\"" + k.type + "\",\"slot\":8,\"sha256\":\"" + sha_hex(k.bytes) + "\"" + WHERE);
+        CHECK(a == "{\"mountedPath\":\"" + F + "/" + k.name + "\",\"type\":\"" + k.type + "\",\"slot\":8,\"sha256\":\"" + sha_hex(k.bytes) + "\"" + MOUNTED);
         CHECK(c.size() == 1 && c[0].find("drive.mount(") == 0);
     }
     // a cartridge: crt.run(path), slot "cartridge"; a unit means nothing to it
     CHECK(req(devrpc_media_mount, "media/mount", "{\"path\":\"" + F + "/2-cart.crt\",\"unit\":12}", &c)
-          == "{\"mountedPath\":\"" + F + "/2-cart.crt\",\"type\":\"crt\",\"slot\":\"cartridge\",\"sha256\":\"" + sha_hex(crt) + "\"" + WHERE);
+          == "{\"mountedPath\":\"" + F + "/2-cart.crt\",\"type\":\"crt\",\"slot\":\"cartridge\",\"sha256\":\"" + sha_hex(crt) + "\"" + MOUNTED);
     CHECK(c == std::vector<std::string>{ "crt.run(path=\"" + F + "/2-cart.crt\")" });
     // the refusals before the operation
     refusals(devrpc_media_mount, "media/mount", {
@@ -772,13 +797,13 @@ static void media(void)
         { "{\"role\":\"auto\"}", "drive.eject(slot=\"drive_a\")" },
     };
     for (auto &u : un) {
-        CHECK(req(devrpc_media_unmount, "media/unmount", u.params, &c) == std::string("{\"ok\":true") + WHERE && c == std::vector<std::string>{ u.call });
+        CHECK(req(devrpc_media_unmount, "media/unmount", u.params, &c) == std::string("{\"ok\":true,\"path\":null,\"revision\":0,\"mount_id\":0") + WHERE && c == std::vector<std::string>{ u.call });
     }
     g_state["set.Drive_Bus_ID"] = "9";                                   // "auto" without a cartridge ejects drive A on any bus ID
-    CHECK(req(devrpc_media_unmount, "media/unmount", "{\"role\":\"auto\"}", &c) == std::string("{\"ok\":true") + WHERE && c == std::vector<std::string>{ "drive.eject(slot=\"drive_a\")" });
+    CHECK(req(devrpc_media_unmount, "media/unmount", "{\"role\":\"auto\"}", &c) == std::string("{\"ok\":true,\"path\":null,\"revision\":0,\"mount_id\":0") + WHERE && c == std::vector<std::string>{ "drive.eject(slot=\"drive_a\")" });
     g_state["set.Drive_Bus_ID"] = "8";
     g_media[0] = F + "/2-cart.crt";
-    CHECK(req(devrpc_media_unmount, "media/unmount", "{\"role\":\"auto\"}", &c) == std::string("{\"ok\":true") + WHERE && c == std::vector<std::string>{ "c64.remove_cart()" });
+    CHECK(req(devrpc_media_unmount, "media/unmount", "{\"role\":\"auto\"}", &c).find("{\"ok\":true,\"path\":null,\"revision\":0,\"mount_id\":") == 0 && c == std::vector<std::string>{ "c64.remove_cart()" });
     g_media[0] = "";
     refusals(devrpc_media_unmount, "media/unmount", {
         { "{\"unit\":9}", "error -32602 media/unmount: unit 9: no drive there; drive A answers to 8 (its setting Drive Bus ID)" },
@@ -864,13 +889,13 @@ static void machine(void)
     g_state["drive.drive_a.image"] = "8-DISK.D64";
     g_state["drive.drive_a.path"] = F + "/8-DISK.D64";
     CHECK(req(devrpc_drive_status, "session/drive_status", "{\"unit\":8}", &c)
-          == "{\"device\":8,\"powered\":true,\"type\":\"1541\",\"busId\":8,\"disk\":{\"path\":\"" + F + "/8-DISK.D64\",\"format\":\"d64\"},\"kinds\":[\"d64\",\"g64\"]"
+          == "{\"device\":8,\"powered\":true,\"type\":\"1541\",\"busId\":8,\"disk\":{\"path\":\"" + F + "/8-DISK.D64\",\"format\":\"d64\",\"revision\":0,\"mount_id\":0},\"kinds\":[\"d64\",\"g64\"]"
              + WHERE && c.empty());
     g_state.erase("drive.drive_a.path");                         // an unlinked or blank disk: an image without a file
     g_state["drive.drive_a.image"] = "blank.g71";
     g_state["hw.drive_a"] = "1571";
     CHECK(req(devrpc_drive_status, "session/drive_status", "{\"role\":\"drive8\"}", &c)
-          == std::string("{\"device\":8,\"powered\":true,\"type\":\"1571\",\"busId\":8,\"disk\":{\"path\":null,\"format\":\"g71\"},"
+          == std::string("{\"device\":8,\"powered\":true,\"type\":\"1571\",\"busId\":8,\"disk\":{\"path\":null,\"format\":\"g71\",\"revision\":0,\"mount_id\":0},"
                          "\"kinds\":[\"d64\",\"g64\",\"d71\",\"g71\"]") + WHERE);
     g_state.erase("drive.drive_a.image");
     g_state["hw.drive_a"] = "1581";
@@ -1359,18 +1384,225 @@ static void held_path(void)
     g_core = "/Usb0/cores/trx64u/";
 }
 
+static std::string le32(uint32_t v) { return { (char)v, (char)(v >> 8), (char)(v >> 16), (char)(v >> 24) }; }
+static void send_frame_(uint32_t id, uint32_t off, const std::string &d)
+{
+    std::string f = le32(id) + le32(off) + d;
+    devrpc_frame((const uint8_t *)f.data(), (int)f.size());
+}
+static uint32_t number(const std::string &a, const char *k)
+{
+    size_t p = a.find(std::string("\"") + k + "\":");
+    return p == std::string::npos ? 0xFFFFFFFFu : (uint32_t)strtoul(a.c_str() + p + strlen(k) + 3, 0, 10);
+}
+
+// U52: the RAM store and its room, frames up and down, the hash used again, cart_status, the revisions and mount ids, the copies
+static void like_the_emulator(void)
+{
+    std::vector<std::string> c;
+    const std::string R = "/C64RE-RAM/c64re";
+    file_tables(true);
+    g_files.clear();
+    g_dirs = { "/Usb0", "/Usb0/cores", "/Usb0/cores/trx64u", F, "/C64RE-RAM" };
+    g_media[0] = g_media[1] = "";
+    g_state = { { "set.Drive_Bus_ID", "8" }, { "set.Drive", "Enabled" }, { "hw.drive_a", "1541" } };
+    g_op_code = OPE_OK;
+    std::string crt = "C64 CARTRIDGE   " + std::string(100000, 'c'), sha = sha_hex(crt);
+    auto beg = [&](const char *name, size_t size, const char *store) {
+        return req(devrpc_upload_begin, "upload/begin", std::string("{\"name\":\"") + name + "\",\"size\":" + std::to_string(size) + ",\"sha256\":\"" + sha + "\",\"store\":" + store + "}");
+    };
+    CHECK(beg("a.crt", 5, "\"ram\"") == "error -32013 upload/begin: this device has no store \"ram\" (ping's limits.stores)");
+    CHECK(beg("a.crt", 5, "\"disk\"") == "error -32602 upload/begin: store must be \"ram\" or \"medium\"");
+    g_ram = true;
+    CHECK(ping_members().find("\"stores\":[\"ram\",\"medium\"]") != std::string::npos);
+    // the room: a cartridge three times, a disk twice, a program once, and 64 KB
+    g_ram_free = 3 * 100016 + 65535;
+    std::string full = "error -32013 upload/begin: no room in the store \"ram\" (a cartridge counts three times, a disk twice, the mounted ones too): use store \"medium\"";
+    CHECK(beg("a.crt", crt.size(), "\"ram\"") == full && g_held == 0);
+    CHECK(beg("a.d64", 174848, "\"ram\"") == full);
+    g_ram_free++;
+
+    // frames: in order into the RAM folder, progress every 32 KB and at the end
+    std::string a = beg("a.crt", crt.size(), "\"ram\"");
+    uint32_t n = number(a, "frame_id");
+    std::string id = field(a, "id");
+    CHECK(id == "u" + std::to_string(n));
+    g_notes.clear();
+    send_frame_(n + 1, 0, "other");                               // another number, too short: dropped
+    devrpc_frame((const uint8_t *)"abc", 3);
+    for (size_t o = 0; o < crt.size(); o += DEVRPC_MAX_FRAME) {
+        send_frame_(n, (uint32_t)o, crt.substr(o, DEVRPC_MAX_FRAME));
+    }
+    std::string note = "upload/progress {\"id\":\"" + id + "\",\"received\":";
+    CHECK(g_notes == (std::vector<std::string>{ note + "32768}", note + "65536}", note + "98304}", note + "100016}" }));
+    CHECK(devrpc_poll() == 1);                                    // bytes just moved: again at once
+    g_ms += 20;
+    CHECK(devrpc_poll() == 0);
+    a = end_(id);
+    std::string path = R + "/" + std::to_string(n) + "-a.crt";
+    CHECK(field(a, "path") == path && field(a, "sha256") == sha && g_files[path] == crt && g_held == 0);
+
+    // media/mount uses that hash: the file is not read past its first piece; the second mount hashes it again
+    g_fail_read_from = 16;
+    CHECK(field(req(devrpc_media_mount, "media/mount", "{\"path\":\"" + path + "\"}"), "sha256") == sha);
+    CHECK(req(devrpc_media_mount, "media/mount", "{\"path\":\"" + path + "\"}").find("error -32013") == 0);
+    g_fail_read_from = UINT64_MAX;
+
+    // a frame that does not fit ends the upload: one notification, the file gone, upload/end answers the reason, later frames dropped
+    g_ram_free = 16u << 20;
+    struct { uint32_t off; size_t len; bool fail; const char *why; } bad[] = {
+        { 5, 10, false, "a frame's offset is not the next byte" }, { 0, 16385, false, "a frame has at most 16384 bytes of the file (ping's limits.max_frame)" },
+        { 0, 2001, false, "a frame goes past the size upload/begin gave" }, { 0, 10, true, "the write failed (the store may be full)" },
+    };
+    for (auto &b : bad) {
+        a = beg("b.prg", 2000, "\"medium\"");
+        n = number(a, "frame_id");
+        id = field(a, "id");
+        g_notes.clear();
+        g_fail_write = b.fail;
+        send_frame_(n, b.off, std::string(b.len, 'x'));
+        g_fail_write = false;
+        send_frame_(n, 0, "later");
+        CHECK(g_notes == std::vector<std::string>{ "upload/failed {\"id\":\"" + id + "\",\"offset\":0,\"reason\":\"" + b.why + "\"}" });
+        CHECK(end_(id) == std::string("error -32013 upload/end: ") + b.why && end_(id + "0") == "error -32602 upload/end: no upload is open");
+        CHECK(!g_files.count(F + "/" + std::to_string(n) + "-b.prg") && g_held == 0);
+    }
+
+    // session/cart_status
+    CHECK(req(devrpc_cart_status, "session/cart_status", "{}") == "null");
+    path = R + "/3-Game.crt";
+    g_files[path] = crt;
+    g_dirs.insert(R);
+    g_media[0] = path;
+    g_crt = 32;
+    g_cart_changes++;
+    g_ms += 5000;
+    devrpc_poll();
+    a = req(devrpc_cart_status, "session/cart_status", "{}");
+    uint32_t mid = number(a, "mount_id");
+    CHECK(a == "{\"type\":\"easyflash\",\"bank\":5,\"activity\":\"idle\",\"booted\":false,\"sourceName\":\"Game.crt\",\"revision\":0,\"mount_id\":" + std::to_string(mid)
+                   + ",\"path\":\"" + path + "\"}" && mid > 5000);
+    g_exrom = 0;
+    CHECK(field(req(devrpc_cart_status, "session/cart_status", "{}"), "activity") == "read");
+    g_wr = (uint16_t)(g_wr + 65535);                              // the counter wraps
+    a = req(devrpc_cart_status, "session/cart_status", "{}");
+    CHECK(field(a, "activity") == "write" && number(a, "revision") == 65535 && number(a, "mount_id") == mid);
+    g_ms += 1200;
+    CHECK(field(req(devrpc_cart_status, "session/cart_status", "{}"), "activity") == "read");
+    g_exrom = 1;
+    g_crt = 0;
+    CHECK(field(req(devrpc_cart_status, "session/cart_status", "{}"), "type") == "normal_8k");
+    g_crt = 32;
+
+    // download/begin of the mounted cartridge: a copy of its memory, sent as frames without being asked; the copy goes at the end, the medium stays
+    g_cart_now = "C64 CARTRIDGE   saved" + std::string(20000, 's');
+    a = req(devrpc_download_begin, "download/begin", "{\"path\":\"" + path + "\",\"frames\":true}");
+    CHECK(number(a, "revision") == 65535 && number(a, "mount_id") == mid && number(a, "size") == g_cart_now.size());
+    size_t files = g_files.size();
+    g_frames.clear();
+    CHECK(devrpc_poll() == 1 && g_frames.size() == 1);            // one a pass
+    devrpc_poll();
+    CHECK(devrpc_poll() == 0 && g_frames.size() == 3);
+    devrpc_poll();
+    CHECK(g_frames.size() == 3);
+    std::string got;
+    for (auto &f : g_frames) {
+        CHECK(f.substr(0, 8) == le32(number(a, "frame_id")) + le32((uint32_t)got.size()));
+        got += f.substr(8);
+    }
+    CHECK(got == g_cart_now);
+    a = req(devrpc_download_end, "download/end", "{\"id\":\"" + field(a, "id") + "\"}");
+    CHECK(field(a, "sha256") == sha_hex(g_cart_now) && a.find("\"complete\":true") != std::string::npos && g_files.size() == files - 1 && g_files.count(path) && g_held == 0);
+    // a read that fails under way: one notification, the download ended
+    a = req(devrpc_download_begin, "download/begin", "{\"path\":\"" + path + "\",\"frames\":true}");
+    g_fail_read_from = 0;
+    g_notes.clear();
+    devrpc_poll();
+    g_fail_read_from = UINT64_MAX;
+    CHECK(g_notes == std::vector<std::string>{ "download/failed {\"id\":\"" + field(a, "id") + "\",\"offset\":0,\"reason\":\"the read failed\"}" } && g_held == 0);
+    CHECK(g_files.size() == files - 1);
+
+    // media/unmount: no copy possible (the game writes all the time, the medium is full): refused, the medium stays; discard: without one
+    g_wr_during_save = true;
+    refusals(devrpc_media_unmount, "media/unmount", {
+        { "{\"role\":\"cartridge\"}", "error -32013 media/unmount: the changed medium could not be copied: the game is writing" } });
+    g_wr_during_save = false;
+    g_fail_write = true;
+    refusals(devrpc_media_unmount, "media/unmount", {
+        { "{\"role\":\"cartridge\"}", "error -32013 media/unmount: the changed medium could not be copied: medium full" } });
+    g_fail_write = false;
+    CHECK(g_files.size() == files - 1);
+    a = req(devrpc_media_unmount, "media/unmount", "{\"role\":\"cartridge\",\"discard\":true}", &c);
+    CHECK(a.find("\"path\":null,\"revision\":65539,") != std::string::npos && c == std::vector<std::string>{ "c64.remove_cart()" });
+    // with a copy: its path and revision; it stays for the download; without room in RAM it lies on the medium
+    a = req(devrpc_media_unmount, "media/unmount", "{\"role\":\"cartridge\"}", &c);
+    CHECK(field(a, "path").find(R + "/") == 0 && g_files[field(a, "path")] == g_cart_now && number(a, "mount_id") == mid && c.size() == 1);
+    g_ram_free = 65536;
+    a = req(devrpc_media_unmount, "media/unmount", "{\"role\":\"cartridge\"}", &c);
+    CHECK(field(a, "path").find(F + "/") == 0 && g_files[field(a, "path")] == g_cart_now);
+    g_ram_free = 16u << 20;
+    // the next upload into RAM cleans both folders, the mounted file stays
+    std::string left = field(a, "path");
+    id = field(beg("c.prg", 1, "\"ram\""), "id");
+    CHECK(!g_files.count(left) && g_files.count(path));
+    req(devrpc_upload_abort, "upload/abort", "{\"id\":\"" + id + "\"}");
+
+    // the same file mounted again: another id, the revision from 0
+    g_cart_changes++;
+    a = req(devrpc_cart_status, "session/cart_status", "{}");
+    CHECK(number(a, "mount_id") != mid && number(a, "revision") == 0);
+    g_media[0] = "";
+    g_crt = -1;
+    g_cart_changes++;
+
+    // the disk: the file's time and the drive's pending write count; the time counts once more after its step of 2 s
+    path = F + "/9-disk.d64";
+    g_files[path] = std::string(174848, 'd');
+    g_media[1] = path;
+    g_state["drive.drive_a.image"] = "9-disk.d64";
+    g_state["drive.drive_a.path"] = path;
+    auto rev = [&]() { return number(req(devrpc_drive_status, "session/drive_status", "{}"), "revision"); };
+    CHECK(rev() == 0);
+    g_file_time = 78;
+    CHECK(rev() == 1 && rev() == 1);
+    g_ms += 2500;
+    CHECK(rev() == 2 && rev() == 2);
+    g_disk_pend = true;
+    devrpc_poll();
+    CHECK(rev() == 2);
+    g_disk_pend = false;
+    devrpc_poll();
+    CHECK(rev() == 3);
+    g_flush_fails = true;
+    refusals(devrpc_media_unmount, "media/unmount", {
+        { "{}", "error -32013 media/unmount: the changed medium could not be copied: The drive is still writing the disk." } });
+    g_flush_fails = false;
+    a = req(devrpc_media_unmount, "media/unmount", "{}", &c);
+    CHECK(g_files[field(a, "path")] == g_files[path] && field(a, "path") != path && number(a, "revision") == 3 && c == std::vector<std::string>{ "drive.eject(slot=\"drive_a\")" });
+    // the holder's end in the middle of a download of a mounted disk: the copy goes
+    files = g_files.size();
+    req(devrpc_download_begin, "download/begin", "{\"path\":\"" + path + "\"}");
+    CHECK(g_files.size() == files + 1);
+    devrpc_holder_gone();
+    CHECK(g_files.size() == files && g_held == 0);
+    g_media[1] = "";
+    g_ram = false;
+    g_state.clear();
+    tables(true, true);
+}
+
 int main(void)
 {
     tables(true, true);
     CHECK(ping_members() == "{\"backend\":\"c64u\",\"device\":{\"product\":\"C64 Ultimate\",\"core\":\"TRX64U\",\"core_version\":\"" TEST_CORE_VERSION "\","
                             "\"firmware_version\":\"3.14.1\",\"firmware_git\":\"abc1234\",\"video\":{\"model\":\"c64-pal\"}},"
-                            "\"limits\":{\"max_upload\":8454144,\"max_chunk\":11904}}");
+                            "\"limits\":{\"max_upload\":8454144,\"max_chunk\":11904,\"max_frame\":16384,\"stores\":[\"medium\"],\"stream_to_caller\":true}}");
 
     // what the base does not tell is null: no ops table, a base before 3.3 (no app_version, app_git), a state that answers null
     tables(false, false);
     CHECK(ping_members() == "{\"backend\":\"c64u\",\"device\":{\"product\":null,\"core\":\"TRX64U\",\"core_version\":\"" TEST_CORE_VERSION "\","
                             "\"firmware_version\":null,\"firmware_git\":null,\"video\":{\"model\":\"c64-pal\"}},"
-                            "\"limits\":{\"max_upload\":8454144,\"max_chunk\":11904}}");
+                            "\"limits\":{\"max_upload\":8454144,\"max_chunk\":11904,\"max_frame\":16384,\"stores\":[\"medium\"],\"stream_to_caller\":true}}");
     tables(true, true);
     g_board = 0;
     CHECK(ping_members().find("\"product\":null,") != std::string::npos);
@@ -1390,6 +1622,7 @@ int main(void)
     machine();
     held_path();
     input();
+    like_the_emulator();
 
     printf("test_devrpc: %d checks, %d failed\n", g_checks, g_fails);
     return g_fails ? 1 : 0;

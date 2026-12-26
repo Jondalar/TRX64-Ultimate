@@ -9,6 +9,7 @@
 #include "trx64u_ops.h"
 #include "u64cfg.h"
 #include "trx64u_lib.h"
+#include "../ring/ringmachine.h"       // g_disk_changes
 #include <string.h>
 
 // ---- the shared libraries' calls this file makes, each answering as "none there" when its library is not loaded ------------------------------------
@@ -46,6 +47,7 @@ static int drive_mount(const char *path, int mode, char *msg, int msglen)
     }
     char spec[FS_PATH_MAX + 12];
     snprintf(spec, sizeof(spec), "%s%s", mode == CBM1541_MODE_RO ? "ro " : mode == CBM1541_MODE_UNLINKED ? "unlinked " : "", path);
+    g_disk_changes++;
     return d->slot_mount(spec, msg, msglen);
 }
 // The command interface's slot (uci.set_slot_enable, then set_slot_base at $DF1C when `at_df1c`); the export ignores both unless the core has the

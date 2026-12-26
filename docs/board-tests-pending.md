@@ -306,6 +306,18 @@ Details: [U51](todo/U51.md).
 | U51-S2 | Dasselbe mit einer GMod2-CRT, die einen Spielstand hat. | Wie S1, der Spielstand ist in TRX64 da. Im Emulator nicht pruefbar. | Claude/Alex | 5 min |
 | U51-S3 | Eine Ring-Datei von TRX64 mit EasyFlash-CRT hochladen, `ringbuffer/restore`. | Das Spiel laeuft auf dem Board weiter. | Claude/Alex | 5 min |
 
+## 1j. U52: C64RE auf dem Board wie im Emulator
+
+Details: [U52](todo/U52.md).
+
+| ID | Was | Erwartet | Wer | Dauer |
+|---|---|---|---|---|
+| U52-S1 | C64RE verbinden, Bild und Ton starten. | Beides kommt sofort. | Alex | 2 min |
+| U52-S2 | Ein EasyFlash-CRT (1 MB) aus C64RE starten; `ms` von `upload/end` und `media/mount` notieren. | Das Spiel startet; die Zeiten stehen danach in der Spec (D8). | Claude/Alex | 5 min |
+| U52-S3 | Im EasyFlash-Spiel speichern, dann in C64RE auswerfen. Dasselbe mit GMod2 (EEPROM). | Der Spielstand ist in der Datei auf dem Mac und nach erneutem Start da. | Alex | 10 min |
+| U52-S4 | Diskette aus C64RE einlegen, im Spiel speichern, bei eingelegter Diskette holen. Einmal mit D81. | Der Spielstand ist in der Datei auf dem Mac, die Diskette bleibt drin. | Alex | 5 min |
+| U52-S5 | Nach S4 den Core neu starten. | Laufwerk leer, keine Fehlermeldung. | Alex | 2 min |
+
 ## 2. Echte Carts am Port (T16 Abschlusssession, T57 B1-B10)
 
 Skript: `tests/cart/t16_session.sh plan | all --write | run --cart X --stages full --write`, Doku T16-board-session.md ("Final session").

@@ -9,6 +9,8 @@
 #include "trx64u_ops.h"
 #include "u64cfg.h"
 #include "trx64u_lib.h"
+#include "../ring/ringmachine.h"       // g_cart_changes, g_disk_changes
+#include "../monitor/devboard.h"       // DEVBOARD_RAM_VOLUME
 #include <stdio.h>
 #include <string.h>
 #include <strings.h>
@@ -707,7 +709,9 @@ static int cart_run(const char *path, char *msg, int msglen)
         snprintf(msg, msglen, "No cartridge library: the cartridge cannot be started");
         return 1;
     }
-    if (k->run(path, msg, msglen)) {
+    int rc = k->run(path, msg, msglen);
+    g_cart_changes++;
+    if (rc) {
         return 1;
     }
     forget_program();
@@ -723,7 +727,9 @@ static int cart_remove(char *msg, int msglen)
         snprintf(msg, msglen, "No cartridge library");
         return -1;
     }
-    if (k->remove(msg, msglen)) {
+    int rc = k->remove(msg, msglen);
+    g_cart_changes++;
+    if (rc) {
         return 1;
     }
     g_st.program[0] = 0;
@@ -784,12 +790,17 @@ int c64_hook_slot_spec(int slot, char *buf, int n)
 
 int c64_hook_slot_mount(int slot, const char *spec, char *msg, int msglen)
 {
+    // A medium C64RE kept in RAM (monitor/devboard.cc) is gone after a start: the stored mount leaves the slot empty, without a notice.
+    if ((ctx_state() & CTX_MEDIA_RESTORING) && strstr(spec, "/" DEVBOARD_RAM_VOLUME "/")) {
+        return 0;
+    }
     if (slot == SLOT_DRIVE_A) {
         const Cbm1541Api *d = X_GET(X_DRIVE, Cbm1541Api, slot_mount);
         if (!d) {
             snprintf(msg, msglen, "This machine has no drive A");
             return 1;
         }
+        g_disk_changes++;
         return d->slot_mount(spec, msg, msglen);
     }
     if (slot == SLOT_CART) {

@@ -74,7 +74,7 @@ static int f_close(int h)
     }
     return 0;
 }
-static int f_peer(int, char *buf, int len) { snprintf(buf, (size_t)len, "192.0.2.2"); return 0; }
+static int f_peer(int, char *buf, int len) { snprintf(buf, (size_t)len, "192.0.2.2:49152"); return 0; }
 static void f_announce(uint16_t) { }
 static bool f_token_ok(const char *t) { g_token_calls++; return !strcmp(t, GOOD); }
 static void *f_malloc(uint32_t n) { return malloc(n); }
@@ -104,6 +104,8 @@ void rpc_client_gone(int) { }
 }
 static int g_gone;
 extern "C" void devrpc_holder_gone(void) { g_gone++; }
+static std::vector<std::string> g_bin;                          // U52 D3: the binary frames' payloads
+extern "C" void devrpc_frame(const uint8_t *p, int len) { g_bin.push_back(std::string((const char *)p, (size_t)len)); }
 
 // ---- a client ---------------------------------------------------------------------------------------------------------------------------------
 static std::string upgrade(const std::string &target)
@@ -111,10 +113,10 @@ static std::string upgrade(const std::string &target)
     return "GET " + target + " HTTP/1.1\r\nHost: board\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
            "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n";
 }
-static std::string frame(const std::string &text)                   // a masked text frame, as a client must send it
+static std::string frame(const std::string &text, int first = 0x81)  // a masked frame (text, the last of its message), as a client must send it
 {
     std::string f;
-    f += (char)0x81;
+    f += (char)first;
     if (text.size() < 126) {
         f += (char)(0x80 | text.size());
     } else {
@@ -380,32 +382,32 @@ int main(void)
     // the busy refusal names the holder: by its address without client=, by client= and its address with it
     g_gated = false;
     session("/?av=0", {}, &h);
-    CHECK(busy_reason() == "port 4312 is held by 192.0.2.2 (trxmon serves one RPC connection at a time)");
+    CHECK(busy_reason() == "port 4312 is held by 192.0.2.2:49152 (trxmon serves one RPC connection at a time)");
     CHECK(monsrv_has_client());
     hang_up(h);
     g_gated = true;
-    CHECK(named("&client=emu") == "port 4312 is held by emu (192.0.2.2) (trxmon serves one RPC connection at a time)");
+    CHECK(named("&client=emu") == "port 4312 is held by emu (192.0.2.2:49152) (trxmon serves one RPC connection at a time)");
     // none, or an empty one: the address; URL-decoded ('+' a space), every character outside A-Za-z0-9._- made '_', an escape without two hex digits
     // kept as its characters; a quote, a backslash and a newline never reach the JSON; at most 31 kept
-    CHECK(has(named(""), "held by 192.0.2.2 ("));
-    CHECK(has(named("&client="), "held by 192.0.2.2 ("));
-    CHECK(has(named("&client=C64RE%20main+1"), "held by C64RE_main_1 (192.0.2.2)"));
-    CHECK(has(named("&client=a%2Fb%2.c%41%4"), "held by a_b_2.cA_4 (192.0.2.2)"));
-    CHECK(has(named("&client=%22%5C%0Aq"), "held by ___q (192.0.2.2)"));
+    CHECK(has(named(""), "held by 192.0.2.2:49152 ("));
+    CHECK(has(named("&client="), "held by 192.0.2.2:49152 ("));
+    CHECK(has(named("&client=C64RE%20main+1"), "held by C64RE_main_1 (192.0.2.2:49152)"));
+    CHECK(has(named("&client=a%2Fb%2.c%41%4"), "held by a_b_2.cA_4 (192.0.2.2:49152)"));
+    CHECK(has(named("&client=%22%5C%0Aq"), "held by ___q (192.0.2.2:49152)"));
     CHECK(named("&client=0123456789012345678901234567890123456789") ==
-          "port 4312 is held by 0123456789012345678901234567890 (192.0.2.2) (trxmon serves one RPC connection at a time)");    // 31 of 40
+          "port 4312 is held by 0123456789012345678901234567890 (192.0.2.2:49152) (trxmon serves one RPC connection at a time)");    // 31 of 40
     // client= first in the query
     {
         int hh = dial();
         put(hh, upgrade("/?client=first&av=0&t=" + std::string(GOOD)));
         CHECK(seen(hh).texts.empty());
-        CHECK(has(busy_reason(), "held by first (192.0.2.2)"));
+        CHECK(has(busy_reason(), "held by first (192.0.2.2:49152)"));
         hang_up(hh);
     }
     // a holder still in its handshake (accepted, no upgrade yet): named by its address
     {
         int hh = dial();
-        CHECK(has(busy_reason(), "held by 192.0.2.2 ("));
+        CHECK(has(busy_reason(), "held by 192.0.2.2:49152 ("));
         hang_up(hh);
         CHECK(!monsrv_has_client());
     }
@@ -459,6 +461,30 @@ int main(void)
     r = session(q, { "monitor/exec" }, &h);
     CHECK(r.size() == 1);
     hang_up(h);
+    monsrv_stop();
+
+    // U52: binary frames between requests, one split over many reads, handed on whole and in order; the peer's address without its port; a binary frame
+    // to the client; a binary message in parts is refused
+    tables(true);
+    monsrv_start();
+    CHECK(!strcmp(monsrv_peer_ip(), ""));
+    session("/?av=0", {}, &h);
+    CHECK(!strcmp(monsrv_peer_ip(), "192.0.2.2"));
+    g_rpc.clear();
+    std::string big(16392, 'b');
+    for (size_t i = 0; i < big.size(); i++) {
+        big[i] = (char)(i * 13);
+    }
+    std::string wire = frame(big, 0x82) + call("a") + frame("tail", 0x82) + call("b");
+    for (size_t i = 0; i < wire.size(); i += 1460) {
+        put(h, wire.substr(i, 1460));
+    }
+    CHECK(g_bin == (std::vector<std::string>{ big, "tail" }) && g_rpc.size() == 2 && monsrv_has_client());
+    g_c[h].out.clear();
+    srv_send_bin(big.data(), 8200);
+    CHECK(g_c[h].out == std::string("\x82\x7e\x20\x08", 4) + big.substr(0, 8200));
+    put(h, frame("part", 0x02));
+    CHECK(!monsrv_has_client() && g_bin.size() == 2);
     monsrv_stop();
 
     printf("test_monsrv_gate: %d checks, %d failed\n", g_checks, g_fails);

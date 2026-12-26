@@ -437,7 +437,9 @@ static int op_serve(CoreCtx *, const OpArgs &, OpOut &o)
     o.msg[0] = 0;
     if (engine_try()) {
         mon_serve();
-        devrpc_poll();                          // the taps of session/type that wait (U46 §3.2), a power off that session/power answered (§3.5)
+        // the taps of session/type that wait (U46 §3.2), a power off that session/power answered (§3.5), a download's next frame and the media's write
+        // counts (U52); while a transfer runs the base calls again without the pause of period_ms
+        o.more = devrpc_poll();
         engine_give();
     }
     return OPE_OK;
