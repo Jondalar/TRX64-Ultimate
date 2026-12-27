@@ -2,7 +2,7 @@
 
 Date: 2026-10-04
 
-Status: Accepted (supersedes [ADR-0004](0004-m1-release-candidate-internal-testers.md))
+Status: Superseded by [ADR-0072](0072-both-fpga-parts-vivado-on-hetzner.md) for the 100T (supersedes [ADR-0004](0004-m1-release-candidate-internal-testers.md))
 
 ## Context
 

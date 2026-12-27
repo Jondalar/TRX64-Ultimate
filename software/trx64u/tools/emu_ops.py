@@ -98,6 +98,7 @@ CORE_ROMS = (("basic.901226-01.bin", "basic.bin"), ("kernal.901227-03.bin", "ker
 # --icap: the ICAP loader our bitstream answers with (ultimate_sys.vhd), so that with the hand-over page the base takes the board for a MultiCore one, as when
 # the host starts the core: its settings beside the core, no Temp disk
 BOARD = ["--board", "c64u", "--caps", "25E40A02", "--trx-io", "on", "--icap"]
+CAPS = {"xc7a50t": "25E40A02", "xc7a100t": "35E40A02"}      # the FPGA type is the top nibble (2, 3); the .cor's manifest names the part
 COR_MAGIC = b"TRXCOR01"
 HEAP_MAGIC = b"TRXHEAP:"
 WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
@@ -2709,7 +2710,8 @@ def run(args, work, state):
     img71 = t56_files(roms, stick)
     u47_scrub_files(stick)
 
-    base = [args.ue2emu, "run"] + BOARD + ["--firmware", image, "--roms", roms, "--c64-roms", roms]
+    board = [CAPS.get(man.get("fpga"), x) if x == CAPS["xc7a50t"] else x for x in BOARD]
+    base = [args.ue2emu, "run"] + board + ["--firmware", image, "--roms", roms, "--c64-roms", roms]
     sd = make_sd(base, work)
 
     ctl_port, rest_port, mon_port = free_ports(3)

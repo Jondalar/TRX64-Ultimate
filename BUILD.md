@@ -11,12 +11,13 @@
 
 ## Build and load
 
-- Every push runs the pipeline of `.gitea/workflows/pipeline.yml` on Gitea's runners, one stage after the other
-  (`docs/specs/T31-ci-pipeline.md`): lint, the XC7A50T bitstreams, package, then sims and cor (`trx64u.cor`).
-  The 100T (Elite II) stage `bit-ue2` is commented out in `pipeline.yml` since 2026-10-16 (no Elite II at home).
-  A push that changes nothing that goes into a bitstream gets the last good one (`ci/bitstream.sh`). The stages are
-  `ci/*.sh`; `ci/lint.sh` and `ci/sims.sh` run the same way on the Mac. The result is the generic package
-  `trx64-ultimate` (`<branch>-<sha>` and `<branch>-latest`): bitstreams, reports, `manifest.json`, `trx64u_<sha>.cor`.
+- Every push runs `.github/workflows/pipeline.yml` (`matrix.yml` holds its jobs): lint, the bitstreams, the core, the emulator. A push that changes
+  nothing that goes into a bitstream takes the last good ones from the builds repository (`ci/keys.sh` names them). Missing ones are built by Vivado on
+  a rented Hetzner server, the XC7A50T first, then the XC7A100T (`docs/specs/U54-both-fpga-parts.md`). The result is `trx64u.cor` and
+  `trx64u_100T.cor`. The steps are `ci/*.sh`; `ci/lint.sh` and `ci/sims.sh` run the same way on the Mac.
+- A fork has no Hetzner server: build the bitstreams with your own Vivado 2024.1, `ci/bitstream.sh c64u` and `ci/bitstream.sh c64u_100t`, and pack them with
+  `software/trx64u/pack_cor.sh --bit ... --bit-100t ...`.
+- `.gitea/workflows` is the old pipeline; it starts by hand only.
 - The Gideon-app line (`ultimate.app`, the `.cfw`/`.ue2` update files, `trx64g.cor`) is not built here since U20 A5
   (D13): the Gitea branch `gideon-app` keeps the firmware submodule and builds them by hand (its pipeline has no push
   trigger).

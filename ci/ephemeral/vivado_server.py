@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""U27 (docs/specs/U27-vivado-hetzner-switch.md): the Hetzner Cloud server the bitstream's Vivado runs on when VIVADO_HOST=hetzner. One server per
+"""U27 (docs/specs/U27-vivado-hetzner-switch.md): the Hetzner Cloud server the bitstreams' Vivado runs on. One server per
 repository (D3), one normal (not ephemeral) runner on it with one random label; a server lives until minute 55 of its paid hour, counted from its
 creation, and further runs in that window take it again (D2). Hetzner bills every started hour.
 
@@ -66,7 +66,7 @@ GUARD_AFTER_S = 2 * 60
 DECIDE_S = 60
 FRESH_LEASE_S = 3 * 60
 BOOT_S = 15 * 60
-CAP_MARGIN_S = 75 * 60
+CAP_MARGIN_S = 265 * 60      # longer than job hz_vivado may take (matrix.yml, 260 min: both FPGA parts, U54)
 CONFIRM_S = 5
 RECHECK_S = 10
 MAX_WRITE_GAP_S = 3
@@ -753,7 +753,7 @@ def cmd_keep(a, t):
         return 0
 
     awaited = wait_own
-    log("keeper of run %s (Vivado host %s, event %s); its own start job: %s" % (me, a.host or "builder", a.event, "awaited" if wait_own else "none"))
+    log("keeper of run %s (Vivado host %s, event %s); its own start job: %s" % (me, a.host or "none", a.event, "awaited" if wait_own else "none"))
     closer = Closer(w, log)
     seen = set()        # (server, lease) pairs already reported
     while True:
@@ -874,7 +874,7 @@ def main(argv=None):
     p = sub.add_parser("lease")
     p.add_argument("--repo", required=True)
     p.add_argument("--run", required=True)
-    p.add_argument("--cap-minutes", type=int, default=360)
+    p.add_argument("--cap-minutes", type=int, default=540)
     p.add_argument("--outputs")
     p = sub.add_parser("attach")
     p.add_argument("--repo", required=True)

@@ -1,6 +1,6 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Pack trx64u.cor (U18) and check it. From the pinned SDK (sdk.pin): the base archive the app is linked from and its tools; from here: c64_basic's TOML A
+# Pack trx64u.cor (U18) and, with --bit-100t, trx64u_100T.cor beside it (U54: the same app, linked once, with the XC7A100T's bitstream), and check them. From the pinned SDK (sdk.pin): the base archive the app is linked from and its tools; from here: c64_basic's TOML A
 # (gateware/c64_basic.toml), the app's TOML B (app/toml_b.toml) with our libraries' sources, the sub-app TREX CRT (build.sh), our two TOMLs
 # (base/menu.toml, base/desc.toml), the icon (base/icon.rgb565) and a c64_basic bitstream.
 # Nothing of the firmware submodule (U20 A2, A3).
@@ -24,9 +24,10 @@
 #    The SDK's link step makes no operation table: app_build.py generates appsizes.h, the driver table, the library table (libtab_table.cc) and io.ld,
 #    and the operations are registered at run time by the code that table names (our libraries' entries among it), so the app's list is measured by
 #    running it. The Gitea stage cor runs only the first check; the GitHub matrix runs the second in its emulator job (ci/lane.sh core:trx64u emu, U20 B).
-#   software/trx64u/pack_cor.sh --bit <c64_basic.bit> --bit-commit <commit8> --version <v> [--out <file>] [--no-build] [--emu <ue2emu>]
-# --bit is the c64_basic.bit of a commit: the Gitea CI package <branch>-<commit8> (.../api/packages/TREX/generic/trx64-ultimate/...) or, on
-# GitHub, the builder's release fw-bit-c64u-<key> that ci/fetch_bits.sh restores (U20 B); --bit-commit names that commit. --no-build packs the sub-app already in build/ (the app is always linked; make redoes only what changed).
+#   software/trx64u/pack_cor.sh --bit <c64_basic.bit> [--bit-100t <c64_basic.bit>] --bit-commit <commit8> --version <v> [--out <file>] [--no-build]
+#                                [--emu <ue2emu>]
+# The part of a bitstream is read from its header (tools/cor_part.py); --bit takes either part. --bit is the c64_basic.bit of a commit: the Gitea CI package <branch>-<commit8> (.../api/packages/TREX/generic/trx64-ultimate/...) or, on
+# GitHub, the releases fw-bit-c64u-<key> and fw-bit-c64u_100t-<key> that ci/fetch_bits.sh restores (U20 B); --bit-commit names that commit. --no-build packs the sub-app already in build/ (the app is always linked; make redoes only what changed).
 # Default --out: build/cor/trx64u.cor. Needs the SDK unpacked (fetch_sdk.sh). Where riscv32-unknown-elf-g++ is missing it runs itself in
 # u64-build-env, as build.sh does (the bitstream is copied into build/cor/in/ first so that the container sees it), and the emulator check runs here after it.
 set -eu
@@ -35,10 +36,11 @@ ROOT="$(cd "$HERE/../.." && pwd)"
 pin() { sed -n "s/^$1=//p" "$HERE/sdk.pin"; }
 SDK="$HERE/.sdk/trx64-sdk-$(pin sdk_version)"
 
-BIT= BITC= VER= OUT="$HERE/build/cor/trx64u.cor" BUILD=yes EMU=
+BIT= BIT100= BITC= VER= OUT="$HERE/build/cor/trx64u.cor" BUILD=yes EMU=
 while [ $# -gt 0 ]; do
     case "$1" in
         --bit) BIT="$2"; shift 2 ;;
+        --bit-100t) BIT100="$2"; shift 2 ;;
         --bit-commit) BITC="$2"; shift 2 ;;
         --version) VER="$2"; shift 2 ;;
         --out) OUT="$2"; shift 2 ;;
@@ -48,12 +50,20 @@ while [ $# -gt 0 ]; do
     esac
 done
 if [ -z "$BIT" ] || [ -z "$BITC" ] || [ -z "$VER" ]; then
-    echo "usage: pack_cor.sh --bit <c64_basic.bit> --bit-commit <commit8> --version <v> [--out <file>] [--no-build] [--emu <ue2emu>]" >&2
+    echo "usage: pack_cor.sh --bit <c64_basic.bit> [--bit-100t <c64_basic.bit>] --bit-commit <commit8> --version <v> [--out <file>] [--no-build] [--emu <ue2emu>]" >&2
     exit 2
 fi
 # the version becomes a C string in devrpc.cc's corever.h (below): characters of a version only
 case "$VER" in *[!A-Za-z0-9.+_-]*) echo "pack_cor.sh: --version $VER: only A-Za-z0-9 . + _ - (it is built into the app as a C string)" >&2; exit 2 ;; esac
 [ -f "$BIT" ] || { echo "pack_cor.sh: no bitstream $BIT" >&2; exit 1; }
+OUT100="${OUT%.cor}_100T.cor"
+if [ -n "$BIT100" ]; then
+    [ -f "$BIT100" ] || { echo "pack_cor.sh: no bitstream $BIT100" >&2; exit 1; }
+    for x in "xc7a50t $BIT" "xc7a100t $BIT100"; do
+        p="$(python3 -I "$HERE/tools/cor_part.py" part "${x#* }")"
+        [ "$p" = "${x%% *}" ] || { echo "pack_cor.sh: ${x#* } is of the $p, not the ${x%% *}" >&2; exit 1; }
+    done
+fi
 [ -z "$EMU" ] || [ -x "$EMU" ] || { echo "pack_cor.sh: no emulator $EMU" >&2; exit 1; }
 sh "$HERE/build.sh" --check
 # the second check of the operations: what the running app registers against the list (tools/emu_ops.py starts and stops ue2emu itself)
@@ -64,13 +74,16 @@ emu_check() {
 if ! command -v riscv32-unknown-elf-g++ >/dev/null 2>&1; then
     mkdir -p "$HERE/build/cor/in" "$(dirname "$OUT")"
     cp "$BIT" "$HERE/build/cor/in/c64_basic.bit"
+    B100=
+    [ -z "$BIT100" ] || { cp "$BIT100" "$HERE/build/cor/in/c64_basic_100t.bit"; B100="--bit-100t /trx/software/trx64u/build/cor/in/c64_basic_100t.bit"; }
     OUTD="$(cd "$(dirname "$OUT")" && pwd)"
     case "$OUTD" in "$ROOT"/*) ;; *) echo "pack_cor.sh: --out must be inside $ROOT for the container" >&2; exit 2 ;; esac
     NB=; [ "$BUILD" = no ] && NB=--no-build
     container run --rm --name "trx64u-pack-$$" --rosetta --arch amd64 -v "$ROOT:/trx" -w /trx u64-build-env \
         sh /trx/software/trx64u/pack_cor.sh --bit /trx/software/trx64u/build/cor/in/c64_basic.bit --bit-commit "$BITC" \
-        --version "$VER" --out "/trx/${OUTD#"$ROOT"/}/$(basename "$OUT")" $NB
+        --version "$VER" --out "/trx/${OUTD#"$ROOT"/}/$(basename "$OUT")" $NB $B100
     [ -z "$EMU" ] || emu_check "$OUTD/$(basename "$OUT")"
+    if [ -n "$EMU" ] && [ -n "$BIT100" ]; then emu_check "$OUTD/$(basename "$OUT100")"; fi
     exit 0
 fi
 
@@ -126,13 +139,15 @@ for f in trex_crt; do
 done
 
 mkdir -p "$(dirname "$OUT")"
-python3 -I "$SDK/tools/cor_pack.py" pack-large -o "$OUT" --id trx64u --name TRX64U --version "$VER" \
+pack() {   # pack <bitstream> <.cor>
+BIT="$1" OUT="$2"
+python3 -I "$HERE/tools/cor_part.py" "$SDK/tools/cor_pack.py" pack-large -o "$OUT" --id trx64u --name TRX64U --version "$VER" \
     --bit "$BIT" --app "$A/app.bin" --heap 0 --sizes "$TB" --icon "$HERE/base/icon.rgb565" \
     --desc "$HERE/base/menu.toml" --desc "$HERE/base/desc.toml" \
     --files "$F" --ops "$HERE/base/ops_trx64u.txt" --bit-commit "$BITC" --app-commit "$(pin source_commit)" > "$A/pack.log" 2>&1 \
     || { cat "$A/pack.log" >&2; exit 1; }
 cat "$A/pack.log"
-python3 -I "$SDK/tools/cor_pack.py" check "$OUT" > /dev/null
+python3 -I "$HERE/tools/cor_part.py" "$SDK/tools/cor_pack.py" check "$OUT" > /dev/null
 
 # P4-1: the heap the packer reported is what is left behind the image: the region end and the reserve from the image's heap record, E from the ELF
 E="$(riscv32-unknown-elf-nm "$A/app.elf" | sed -n 's/^\([0-9a-f]*\) [A-Za-z] _end$/\1/p')"
@@ -150,5 +165,12 @@ if heap != top - aligned:
 print("heap = 0x%X - align16(E) = 0x%X - 0x%X = 0x%X (%d bytes); E = _end = 0x%X" % (top, top, aligned, heap, heap, end))
 PY
 SUM="$(sha256sum "$OUT" 2>/dev/null || shasum -a 256 "$OUT")"
-echo "trx64u.cor: $OUT, $(wc -c < "$OUT" | tr -d ' ') bytes, sha256 ${SUM%% *}, checked"
+echo "$(basename "$OUT"): $OUT, $(wc -c < "$OUT" | tr -d ' ') bytes, sha256 ${SUM%% *}, checked"
 [ -z "$EMU" ] || emu_check "$OUT"
+}
+OUT50="$OUT"
+pack "$BIT" "$OUT50"
+if [ -n "$BIT100" ]; then
+    pack "$BIT100" "$OUT100"
+    python3 -I "$HERE/tools/cor_part.py" same-app "$OUT50" "$OUT100"
+fi

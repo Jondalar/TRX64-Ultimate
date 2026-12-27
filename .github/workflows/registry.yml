@@ -1,9 +1,9 @@
 name: Registry
 
 # U39 (MultiCore T239.4.5 D13; Alex 2026-12-14: only releases go into the registry, no pre-release): when a release of this repository is
-# published (tools/release_trx64u.sh, with a person's token: a release made with GITHUB_TOKEN starts no workflow), its trx64u.cor goes to the
+# published (tools/release_trx64u.sh, with a person's token: a release made with GITHUB_TOKEN starts no workflow), its trx64u.cor and trx64u_100T.cor go to the
 # registry of MultiCore cores through the registry's one publish workflow, pinned to a commit. That workflow checks out its own code at the
-# pinned commit, reads trx64u.cor and SHA256SUMS of the release, refuses a pre-release, writes and signs cores/trx64u.toml and opens the
+# pinned commit, reads the .cor files and SHA256SUMS of the release (one entry with a table per FPGA part, U54), refuses a pre-release, writes and signs cores/trx64u.toml and opens the
 # pull request as the organization's App (trx64-mc-publisher). The .cor's version must be SemVer (U38). By hand: workflow_dispatch with the
 # tag of a published release. The release and the project default to this repository. Secrets by name: `secrets: inherit` does not reach a
 # workflow of another owner. The pin must be in the repository's allowed actions, or GitHub refuses the run at its start.
@@ -25,7 +25,7 @@ jobs:
     if: ${{ github.event_name == 'workflow_dispatch' || !github.event.release.prerelease }}
     permissions:
       contents: read
-    uses: trx64-mc/registry/.github/workflows/publish-entry.yml@2a65fdb24316138cc145cf82806926863e7ccc28
+    uses: trx64-mc/registry/.github/workflows/publish-entry.yml@7f5718379e6a396ea02e1c0575c48f5a33a84e06
     with:
       release: ${{ github.event.release.tag_name || inputs.tag }}
       maintainer: Jondalar

@@ -119,7 +119,9 @@ The TODO.md table is an overview only; the row detail lives here (convention at 
 
 T53: UE2 build (XC7A100T) as a second CI bitstream
 
-Milestone M1, status ✖. Open (one line, as in the TODO table): – (dropped)
+Milestone M1, status ✖. Open (one line, as in the TODO table): – (taken up by U54)
+
+**Taken up again by [U54](U54-both-fpga-parts.md) (Alex, 2026-12-27; [ADR-0072](../adr/0072-both-fpga-parts-vivado-on-hetzner.md)).**
 
 Decisions: [ADR-0015 No 100T and no public release; T53 dropped](../adr/0015-no-100t-no-public-release.md); [ADR-0004 M1 release candidate for TREX-internal testers](../adr/0004-m1-release-candidate-internal-testers.md).
 

@@ -2,17 +2,18 @@ name: Matrix
 run-name: "matrix @${{ github.event.pull_request.head.sha || github.sha }}"
 
 # U20 B (MultiCore T239.5 D8-D10, copied in their form): the pipeline as a matrix. The lanes from top to bottom: the tree checks and the dispatcher of every
-# push (tree), the bitstream (bits:c64_basic: the entry c64u-<key>, every designs/*/build.tcl, built by the builder), the core (core:trx64u: our
+# push (tree), the bitstreams (bits:c64_basic: the entries of ci/keys.sh, one per FPGA part), the core (core:trx64u: our
 # libraries linked with MultiCore's SDK into trx64u.cor). The thirteen steps from left to right (1 lint, 2 unit tests, 3 what has changed, 4 comparison,
 # 5 what must be in it, 6 build, 7 complete and fits, 8-10 tests, 11 package, 12 emulator tests, 13 deliver); a lane leaves a step empty when it does
 # not have it (ci/lane.sh names which). No SDK lane (we take MultiCore's SDK by its pin, sdk.pin sdk_release, D11), no host lane, no DFX lanes.
-# ci/dispatch.py decides what this push has to do; ci/lane.sh runs one step of one lane. Called by pipeline.yml, whose runs the builder serves.
-# U27 (docs/specs/U27-vivado-hetzner-switch.md): where Vivado runs is the repository variable VIVADO_HOST (builder, the default, or hetzner; the
-# workflow "Vivado: Builder oder Hetzner" sets it). With hetzner the builder's work order is empty and the jobs hz_start, hz_vivado and hz_publish
-# build the missing entries on the repository's Hetzner server and publish them in the builder's form; the bitstream job then fetches them as
-# always. U43 (docs/specs/U43-fork-prs-one-path.md): a fork's pull request builds no gateware anywhere (GitHub gives its run no secret, so no Hetzner,
-# and no fork code on the builder either): lint, sims, and the bitstream, core and emulator lanes only when its entry is released already. Its
-# bitstream is built after the maintainer has read it and pushed its commit to a branch of this repository: that push is an ordinary run.
+# ci/dispatch.py decides what this push has to do; ci/lane.sh runs one step of one lane. Called by pipeline.yml.
+# U54 (docs/specs/U54-both-fpga-parts.md): two bitstreams from one commit, the entries c64u-<key> (XC7A50T) and c64u_100t-<key> (XC7A100T), and two .cor
+# files. Vivado runs on a rented Hetzner server and nowhere else (U27: the jobs hz_start, hz_vivado, hz_publish build the missing entries, the
+# XC7A50T first, then the XC7A100T on the same server, and publish them; the bitstream job then fetches them).
+# U43 (docs/specs/U43-fork-prs-one-path.md): a fork's pull request builds no gateware (GitHub gives its run no secret, so no Hetzner):
+# lint, sims, and the bitstream, core and emulator lanes only when its entries are released already. Its
+# bitstreams are built after the maintainer has read it and pushed its commit to a branch of this repository: that push is an ordinary run. A fork's
+# own runs (no variable EPH_APP_ID, so no Hetzner server) do the same.
 permissions:
   contents: read
 
@@ -26,7 +27,7 @@ on:
         required: false
 
 jobs:
-  # Every push: the plan, the lanes and steps of this push (ci/dispatch.py, the matrix in the summary), the work order of the builder (ci/order.py)
+  # Every push: the plan, the lanes and steps of this push (ci/dispatch.py, the matrix in the summary), the bitstreams that are missing (ci/order.py)
   dispatch:
     name: Dispatcher (what this push has to do)
     runs-on: ubuntu-latest
@@ -62,27 +63,24 @@ jobs:
         run: |
           echo "CI_HANDOFF=$RUNNER_TEMP/handoff" >> "$GITHUB_ENV"
           mkdir -p "$RUNNER_TEMP/handoff"
-      # U27 D1: the first lines of the run's summary say where Vivado runs and how to switch it
-      - name: Where Vivado runs (the repository variable VIVADO_HOST)
+      # the first lines of the run's summary say where Vivado runs
+      - name: Where Vivado runs
         id: host
         env:
-          VIVADO_HOST_VAR: ${{ vars.VIVADO_HOST }}
+          EPH_APP_ID: ${{ vars.EPH_APP_ID }}
           EVENT: ${{ github.event_name }}
         run: |
           set -eu
-          case "$VIVADO_HOST_VAR" in
-            '' | builder) host=builder; why="VIVADO_HOST is ${VIVADO_HOST_VAR:-not set}" ;;
-            hetzner) host=hetzner; why="VIVADO_HOST is hetzner" ;;
-            *) host=builder; why="VIVADO_HOST is '$VIVADO_HOST_VAR', neither builder nor hetzner"; echo "::warning::$why: the builder builds" ;;
-          esac
-          # U43: a fork's pull request (pipeline.yml runs the matrix for no other pull request) builds no gateware anywhere
+          host=hetzner; why="a rented server"
+          # U43: a fork's pull request (pipeline.yml runs the matrix for no other pull request) builds no gateware
           if [ "$EVENT" = pull_request ]; then
             host=none; why="a fork's pull request builds no gateware: its commit is built once the maintainer pushes it to a branch of this repository"
+          elif [ -z "$EPH_APP_ID" ]; then
+            host=none; why="this repository has no Hetzner server set up (the variable EPH_APP_ID); build on your own machine: BUILD.md"
           fi
           echo "vivado_host=$host" >> "$GITHUB_OUTPUT"
-          case "$host" in hetzner) name="Hetzner (a rented server)" ;; none) name="none in this run" ;; *) name="the builder (our machine)" ;; esac
           {
-            echo "**Vivado: $name** ($why) · umschalten: Actions → Vivado: Builder oder Hetzner"
+            echo "**Vivado: $host** ($why)"
             echo
           } >> "$GITHUB_STEP_SUMMARY"
           echo "Vivado host of this run: $host ($why)"
@@ -98,26 +96,23 @@ jobs:
           python3 ci/dispatch.py --plan-out "$CI_HANDOFF/plan.json" --tier "$tier" > "$CI_HANDOFF/dispatch.out"
           cat "$CI_HANDOFF/dispatch.out" >> "$GITHUB_OUTPUT"
           cat "$CI_HANDOFF/dispatch.out"
-      - name: Work order (the bitstream entries the builder builds; none when Vivado runs on Hetzner or in a fork's pull request)
+      - name: The bitstreams of this commit that are missing
         id: order
         env:
           GH_TOKEN: ${{ github.token }}
-          PLAN_JSON_FILE: ${{ env.CI_TEMP }}/handoff/plan.json
-          WORK_ORDER_OUT: ${{ env.CI_TEMP }}/handoff/work-order.json
-          ORDER_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
-          ORDER_HOST: ${{ steps.host.outputs.vivado_host }}
+          HOST: ${{ steps.host.outputs.vivado_host }}
         run: |
           set -eu
           # into a file first: a failing ci/order.py fails this step (a pipe into tee would hide its exit code)
           python3 ci/order.py > "$CI_HANDOFF/order.out"
           cat "$CI_HANDOFF/order.out"
           missing=$(sed -n 's/^missing=//p' "$GITHUB_OUTPUT" | tail -1)
+          what="$(sed -n 's/^bitstreams: //p' "$CI_HANDOFF/order.out")"
           {
-            if [ "$missing" = true ] && [ "$ORDER_HOST" = none ]; then
-              echo "No Vivado in a fork's pull request: $(sed -n 's/^work order: //p' "$CI_HANDOFF/order.out"). The bitstream, core and emulator lanes run"
-              echo "once the maintainer has read the change and pushed its commit to a branch of this repository (U43)."
-            elif [ "$missing" = true ]; then echo "Vivado builds for this commit: $(sed -n 's/^work order: //p' "$CI_HANDOFF/order.out")"
-            else echo "Vivado is not needed for this commit: $(ci/keys.sh) is released already."; fi
+            if [ "$missing" = true ] && [ "$HOST" = none ]; then
+              echo "No Vivado in this run: $what. The bitstream, core and emulator lanes run once the bitstreams are released."
+            elif [ "$missing" = true ]; then echo "Vivado builds for this commit: $what"
+            else echo "Vivado is not needed for this commit: $(ci/keys.sh | tr '\n' ' ')are released already."; fi
             echo
           } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02   # v4.6.2
@@ -126,17 +121,11 @@ jobs:
           path: ${{ env.CI_TEMP }}/handoff/plan.json
           retention-days: 3
           if-no-files-found: error
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02   # v4.6.2
-        with:
-          name: work-order
-          path: ${{ env.CI_TEMP }}/handoff/work-order.json
-          retention-days: 3
-          if-no-files-found: error
 
-  # MultiCore T239.1 D14: Alex's click for a commit the builder does not build by itself (the builder reads the approval through the API); never for a
+  # MultiCore T239.1 D14: Alex's click before a rented server builds a commit that he did not push himself; never for a
   # fork's pull request (U43: vivado_host none, nothing to approve)
   approve:
-    name: Approve the builder's work (environment vivado)
+    name: Approve the Vivado builds (environment vivado)
     needs: dispatch
     if: >-
       ${{ needs.dispatch.outputs.missing == 'true' && needs.dispatch.outputs.vivado_host != 'none'
@@ -145,9 +134,9 @@ jobs:
     environment: vivado
     timeout-minutes: 5
     steps:
-      - run: echo "approved; the builder builds the missing keys of this commit"
+      - run: echo "approved; the Hetzner server builds the missing bitstreams of this commit"
 
-  # U27: the repository's Hetzner server for the missing entries (VIVADO_HOST=hetzner): taken again when its paid hour has room
+  # U27: the repository's Hetzner server for the missing entries: taken again when its paid hour has room
   # (ci/ephemeral/vivado_server.py lease), else made from the Vivado snapshot with one runner (ci/ephemeral/user-data-runner.sh); pipeline.yml's
   # job vivado_server keeps and deletes it. Only for a push of Alex's account or after the approval at `vivado` (the job approve), never for a
   # pull request. Secrets: HCLOUD_TOKEN and the App's installation token (runner registrations of this repository), never printed; the server
@@ -163,11 +152,12 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     env:
-      # dedicated vCPUs (F-b: CCX23 1.5 times the builder's time, CCX33 1.3 times); CCX23 first: two repositories' servers fit the project's 8
+      # dedicated vCPUs (CCX23: 4, CCX33: 8); the project's limit is 16, over all repositories
       EPH_TYPES: ccx23 ccx33
       EPH_LOCATIONS: nbg1 fsn1
-      # the server powers itself off this long after boot (the last resort; vivado_server.py takes none within 75 min of it)
-      EPH_CAP_MINUTES: '360'
+      # the server powers itself off this long after boot (the last resort; vivado_server.py takes none within 265 min of it: job
+      # hz_vivado may take 260)
+      EPH_CAP_MINUTES: '540'
     outputs:
       label: ${{ steps.attach.outputs.label }}
       server_id: ${{ steps.attach.outputs.server_id }}
@@ -278,13 +268,17 @@ jobs:
   # U27: Vivado on the server's runner. The documented exception to the rule "every runs-on is a GitHub-hosted image" (tools/check_workflows.py
   # rule 6, EXCEPTIONS): it runs on the runner whose only label is the random one hz_start returns (no self-hosted, OS or architecture label, so
   # a fork's queued job never matches it), only after hz_start (a push of Alex's account or the approval), never for a pull request; the
-  # runner's job-started hook refuses any job but a push or dispatch run of pipeline.yml. No secret. The entry goes to the artifact hetzner-bits.
+  # runner's job-started hook refuses any job but a push or dispatch run of pipeline.yml. No secret. Each entry goes to an artifact of its own,
+  # hetzner-bits-<board>. The XC7A50T is built first (U54): when the XC7A100T fails after it, the finished one is published all the same.
   hz_vivado:
-    name: "Vivado on Hetzner: build (ci/bitstream.sh c64u)"
+    name: "Vivado on Hetzner: build (ci/bitstream.sh, both FPGA parts)"
     needs: [dispatch, hz_start]
     if: ${{ !cancelled() && needs.hz_start.result == 'success' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') }}
     runs-on: ['${{ needs.hz_start.outputs.label }}']
-    timeout-minutes: 150     # c64_basic of today needs two place/route passes: 56 min on a CCX23; a parity build doubles the job
+    timeout-minutes: 260     # two parts: one with two place/route passes takes 56 min on a CCX23; a parity build adds one
+    outputs:
+      c64u: ${{ steps.c64u.outcome }}
+      c64u_100t: ${{ steps.c64u_100t.outcome }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683   # v4.2.2
         with:
@@ -297,8 +291,8 @@ jobs:
           systemctl list-timers --all --no-pager 2> /dev/null | grep -E 'apt|NEXT' || true
           for u in $(systemctl list-units --plain --no-legend 'actions.runner.*' | awk '{ print $1 }'); do systemctl show -p Id,ActiveEnterTimestamp,NRestarts "$u"; done
           grep -h -E '^(Start-Date|Commandline|Requested-By|End-Date)' /var/log/apt/history.log 2> /dev/null | tail -20 || true
-      # the environment check: when ci/ephemeral/parity.txt names a commit and its entry (one the builder has published), that tree is built
-      # first and compared with the builder's release (ci/ephemeral/vivado_build.sh --parity); its verdict does not stop this commit's build
+      # the environment check: when ci/ephemeral/parity.txt names a commit and its entry (a published one), that tree is built
+      # first and compared with the release (ci/ephemeral/vivado_build.sh --parity); its verdict does not stop this commit's build
       - name: Parity build (ci/ephemeral/parity.txt)
         id: parity
         continue-on-error: true
@@ -315,12 +309,26 @@ jobs:
             ${{ runner.temp }}/parity.*/tree/designs/*/build/vivado.log
           retention-days: 7
           if-no-files-found: ignore
-      - name: Vivado (every designs/*/build.tcl, in vivado-env:2024.1)
-        run: ci/ephemeral/vivado_build.sh "$RUNNER_TEMP/hetzner-bits"
+      - name: Vivado, XC7A50T (every designs/*/build.tcl)
+        id: c64u
+        if: ${{ contains(needs.dispatch.outputs.entries, '"c64u-') }}
+        run: ci/ephemeral/vivado_build.sh "$RUNNER_TEMP/hetzner-bits-c64u" c64u
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02   # v4.6.2
+        if: ${{ steps.c64u.outcome == 'success' }}
         with:
-          name: hetzner-bits
-          path: ${{ runner.temp }}/hetzner-bits
+          name: hetzner-bits-c64u
+          path: ${{ runner.temp }}/hetzner-bits-c64u
+          retention-days: 3
+          if-no-files-found: error
+      - name: Vivado, XC7A100T (designs/c64_basic)
+        id: c64u_100t
+        if: ${{ contains(needs.dispatch.outputs.entries, '"c64u_100t-') }}
+        run: ci/ephemeral/vivado_build.sh "$RUNNER_TEMP/hetzner-bits-c64u_100t" c64u_100t
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02   # v4.6.2
+        if: ${{ steps.c64u_100t.outcome == 'success' }}
+        with:
+          name: hetzner-bits-c64u_100t
+          path: ${{ runner.temp }}/hetzner-bits-c64u_100t
           retention-days: 3
           if-no-files-found: error
       # a failed build leaves its Vivado log and reports only in the checkout, which the next job on this server cleans; there is no shell on the
@@ -333,15 +341,17 @@ jobs:
           path: |
             designs/*/build/vivado.log
             designs/*/build/*.rpt
+            designs/*/build_100t/vivado.log
+            designs/*/build_100t/*.rpt
           retention-days: 7
           if-no-files-found: ignore
 
-  # U27: the release <prefix>bit-<entry> in the builds repository, in the builder's form (ci/publish_bits.py checks the entry first: this tree's
-  # key, this commit, every design's bitstream, timing met). GitHub-hosted, with the App's installation token for the builds repository only.
+  # U27: the release <prefix>bit-<entry> in the builds repository, per built entry (ci/publish_bits.py checks it first: this tree's
+  # key, this commit, every design's bitstream, timing met). It runs too when only one of the two parts was built. GitHub-hosted, with the App's installation token for the builds repository only.
   hz_publish:
     name: "Vivado on Hetzner: publish (the release in the builds repository)"
     needs: [dispatch, hz_vivado]
-    if: ${{ !cancelled() && needs.hz_vivado.result == 'success' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') }}
+    if: ${{ !cancelled() && (needs.hz_vivado.outputs.c64u == 'success' || needs.hz_vivado.outputs.c64u_100t == 'success') && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -351,7 +361,8 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093   # v4.3.0
         with:
-          name: hetzner-bits
+          pattern: hetzner-bits-*
+          merge-multiple: true
           path: ${{ runner.temp }}/hetzner-bits
       # U31: the key of ci/keys.sh (ci/publish_bits.py checks the entries against it) needs the pinned code-hash libraries (ci/code_hash.py);
       # this GitHub-hosted job has no image that carries them
@@ -372,7 +383,7 @@ jobs:
         env:
           BUILDS_TOKEN: ${{ steps.app.outputs.token }}
           ENTRIES: ${{ needs.dispatch.outputs.entries }}
-        run: python3 -I ci/publish_bits.py --dir "$RUNNER_TEMP/hetzner-bits" --sha "$GITHUB_SHA" --entries "$ENTRIES"
+        run: python3 -I ci/publish_bits.py --dir "$RUNNER_TEMP/hetzner-bits" --sha "$GITHUB_SHA" --entries "$ENTRIES" --present
 
   # 1 Lint, one leg per lane (MultiCore T239.5 D7): tree, bits:c64_basic, core:trx64u (ci/lint.sh <group>)
   lint:
@@ -469,20 +480,19 @@ jobs:
           read -ra benches <<< "$BENCHES"
           ci/sims.sh -t "$TIER" "${benches[@]}"
 
-  # the bitstream lane - 3 key, 6 Vivado (the builder, while this job waits at the environment bitstreams; U27: or the hz_* jobs, which this job
-  # needs, and then the environment bitstreams-hetzner, which waits for nothing: the builder may be off), 7 report, 11 keep (the entry restored
+  # the bitstream lane - 3 key, 6 Vivado (the hz_* jobs, which this job needs), 7 report, 11 keep (the entries restored
   # from the builds repository, D40: GitHub's cache first), 13 to the lanes (the artifact bits-<lane>). U34: it does not wait for the benches.
   bits:
     name: "Bitstream ${{ matrix.bits }}: key, Vivado (${{ needs.dispatch.outputs.vivado_host }}), report"
-    needs: [dispatch, approve, hz_publish]
-    # U43: in a fork's pull request (vivado_host none) only when its entry is released already: then it fetches it, through bitstreams-hetzner (no gate,
-    # no secret); else it, the core and the emulator lane do not run
+    needs: [dispatch, approve, hz_vivado, hz_publish]
+    # U43: without Vivado (vivado_host none) only when its entries are released already: then it fetches them;
+    # else it, the core and the emulator lane do not run. A run whose Vivado failed for one part stops here too (U54: both parts or none)
     if: >-
       ${{ !cancelled() && needs.dispatch.result == 'success' && needs.approve.result != 'failure' && needs.approve.result != 'cancelled'
       && (needs.dispatch.outputs.vivado_host != 'none' || needs.dispatch.outputs.missing != 'true')
-      && (needs.dispatch.outputs.vivado_host != 'hetzner' || needs.dispatch.outputs.missing != 'true' || needs.hz_publish.result == 'success') }}
+      && (needs.dispatch.outputs.vivado_host != 'hetzner' || needs.dispatch.outputs.missing != 'true'
+      || (needs.hz_vivado.result == 'success' && needs.hz_publish.result == 'success')) }}
     runs-on: ubuntu-latest
-    environment: ${{ needs.dispatch.outputs.vivado_host == 'builder' && 'bitstreams' || 'bitstreams-hetzner' }}
     container:
       image: ghcr.io/jondalar/trx64u-build@sha256:706a976b56de400970d5af3bac9358d063c1d87defe6a3630d3ed26c5bae0c08
     timeout-minutes: 40
@@ -516,12 +526,12 @@ jobs:
         run: |
           set -eu
           ci/lane.sh "$LANE" key
-          echo "entry=$(ci/fetch_bits.sh --names)" >> "$GITHUB_OUTPUT"
+          echo "entry=$(ci/fetch_bits.sh --names | paste -sd- -)" >> "$GITHUB_OUTPUT"
       - uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684   # v4.2.3
         with:
           path: ${{ env.CI_TEMP }}/bit
           key: bit-${{ steps.key.outputs.entry }}
-      - name: 6 Vivado (the builder or Hetzner) and 11 keep (the entry from the builds repository)
+      - name: 6 Vivado and 11 keep (the entries from the builds repository)
         env:
           GH_TOKEN: ${{ github.token }}
         run: ci/lane.sh "$LANE" fetch
@@ -590,9 +600,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}   # fetch_sdk.sh --release: the builds repository's API, as the Lint step
         run: ci/lane.sh "$LANE" build
-      - name: 11 Package (the app linked with the TOML A and B, symbol check, the .cor with this commit's bitstream, its ops and heap checks)
+      - name: 11 Package (the app linked with the TOML A and B, symbol check, one .cor per FPGA part with this commit's bitstreams, their ops and heap checks)
         run: ci/lane.sh "$LANE" package
-      - name: 13 Deliver (the .cor, the sub-apps it carries, its app's ELF, deliver.json)
+      - name: 13 Deliver (the two .cor files, the sub-apps they carry, its app's ELF, deliver.json)
         run: ci/lane.sh "$LANE" deliver
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02   # v4.6.2
         with:

@@ -1,29 +1,18 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
 # PROVENANCE: TRX64U-MultiCore ci/order.py (t239.3 d9ddadeb1; Alex Damhuis' code in both repositories), U20 B.
-# Changed here: one entry (c64u-<key>), no lanes of cores, our tag prefix (ci/pkg.env BUILDS_TAG_PREFIX).
-"""U20 B (MultiCore T239.1 D11, D13, D19): the work order. The dispatcher job asks which gateware entries this run needs and which of them the builds
-repository does not hold yet.
+# Changed here: our entries (ci/keys.sh), no lanes, our tag prefix (ci/pkg.env BUILDS_TAG_PREFIX); no work order: no builder serves this repository (U54).
+"""Which gateware entries this run needs and which of them the builds repository does not hold yet (the dispatcher job of matrix.yml).
 
   ci/order.py
-    env  PLAN_JSON_FILE   the run's plan.json (ci/dispatch.py; checked to be one)
-         WORK_ORDER_OUT   where work-order.json goes
-         GITHUB_OUTPUT    gets `missing=true|false` and `entries=<JSON list of the missing entries>` (optional)
+    env  GITHUB_OUTPUT    gets `missing=true|false` and `entries=<JSON list of the missing entries>` (optional)
          GH_TOKEN         optional: only lifts the rate limit of the read (the builds repository is public)
          MC_BUILDS_REPO, BUILDS_TAG_PREFIX   default from ci/pkg.env; BUILDS_API default https://api.github.com
-         ORDER_SHA        the commit of the run (default: HEAD of the checkout)
          ORDER_KEYS       a file with the entry names instead of ci/keys.sh (tests)
-         ORDER_HOST       where Vivado runs for this run (U27, the dispatcher's decision from the repository variable VIVADO_HOST):
-                          builder (default), hetzner or none. With hetzner the builder's work order is empty (it builds nothing for this run)
-                          and GITHUB_OUTPUT's `entries` names what the Hetzner jobs build. none (U43: a fork's pull request) builds nowhere:
-                          the order is empty, and the outputs still say what is missing (the bitstream job then does not run).
 
-The entries are the names ci/keys.sh prints (c64u-<16 hex>); the release of an entry is <BUILDS_TAG_PREFIX>bit-<entry>. An entry is missing when that
-release does not exist or is still a draft. work-order.json is {"version": 1, "sha": ..., "lanes": [...], "entries": [...]}: entries lists the missing
-ones in the order of ci/keys.sh (the builder reads nothing else), lanes the matrix lanes that wait for them (bits:c64_basic). An empty list means no
-gateware is built for this run by the builder: none is missing, (U27) Vivado runs on Hetzner for this run, or (U43) the run is a fork's pull request,
-which builds no gateware. Every run needs every entry: the core
-lane packs its .cor with the bitstream of this commit.
+The entries are the names ci/keys.sh prints (c64u-<16 hex>, c64u_100t-<16 hex>: one per FPGA part, U54); the release of an entry is
+<BUILDS_TAG_PREFIX>bit-<entry>. An entry is missing when that release does not exist or is still a draft. Every run needs every entry: the core
+lane packs its two .cor files with the bitstreams of this commit.
 """
 import json
 import os
@@ -35,9 +24,7 @@ import urllib.parse
 import urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-ROOT = os.path.dirname(HERE)
-ENTRY = re.compile(r"^(c64u)-([0-9a-f]{16})$")
-LANE = {"c64u": "bits:c64_basic"}
+ENTRY = re.compile(r"^(c64u|c64u_100t)-([0-9a-f]{16})$")
 
 
 class OrderError(Exception):
@@ -100,38 +87,13 @@ class Releases:
 
 
 def main():
-    plan = os.environ.get("PLAN_JSON_FILE", "")
-    out = os.environ.get("WORK_ORDER_OUT", "")
-    if not plan or not out:
-        raise OrderError("PLAN_JSON_FILE and WORK_ORDER_OUT are needed")
-    try:
-        if json.load(open(plan)).get("version") != 1:
-            raise ValueError("version")
-    except (OSError, ValueError, AttributeError):
-        raise OrderError("%s is no plan.json" % plan)
-    sha = os.environ.get("ORDER_SHA") or subprocess.run(["git", "-C", ROOT, "rev-parse", "HEAD"], capture_output=True, text=True, check=True).stdout.strip()
     pkg = env_file(os.path.join(HERE, "pkg.env"))
     repo = os.environ.get("MC_BUILDS_REPO") or pkg["MC_BUILDS_REPO"]
     prefix = os.environ.get("BUILDS_TAG_PREFIX", pkg["BUILDS_TAG_PREFIX"])
     names = entry_names()
     rel = Releases(os.environ.get("BUILDS_API", "https://api.github.com"), repo, os.environ.get("GH_TOKEN", ""))
     missing = [n for n in names if not rel.published(prefix + "bit-" + n)]
-    host = os.environ.get("ORDER_HOST") or "builder"
-    if host not in ("builder", "hetzner", "none"):
-        raise OrderError("ORDER_HOST is %r, not builder, hetzner or none" % host)
-    order = missing if host == "builder" else []
-    lanes = []
-    for n in order:
-        ln = LANE[ENTRY.match(n).group(1)]
-        if ln not in lanes:
-            lanes.append(ln)
-    with open(out, "w") as f:
-        json.dump({"version": 1, "sha": sha, "lanes": lanes, "entries": order}, f, indent=2)
-    print("work order: %d of %d needed entries are missing: %s" % (len(missing), len(names), " ".join(missing) or "none"))
-    if host == "hetzner":
-        print("Vivado runs on Hetzner for this run: the builder's work order is empty")
-    if host == "none":
-        print("No Vivado in this run (a fork's pull request): the builder's work order is empty")
+    print("bitstreams: %d of %d needed entries are missing: %s" % (len(missing), len(names), " ".join(missing) or "none"))
     if os.environ.get("GITHUB_OUTPUT"):
         with open(os.environ["GITHUB_OUTPUT"], "a") as f:
             f.write("missing=%s\n" % ("true" if missing else "false"))
