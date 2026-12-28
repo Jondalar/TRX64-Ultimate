@@ -276,6 +276,14 @@ Karte beschreibt den Flash aus dem C64. Nicht einzeln gemeldet: Start der gedump
 | U48-S4 | **Neuer Bitstream** (Port-Fix), ohne Tool: das Programm auf der Karte in ihren Flash schreiben lassen, dann aus- und einschalten. | Schreiben laeuft durch, die Daten sind nach dem Einschalten noch da. | Mike | 5 min |
 | U48-S3 | **Neuer Bitstream**, erst nach S2 und S4: die gedumpte `.crt` zurueckschreiben, F5. | "Write complete", "All banks verified OK"; die Karte startet. **Loescht die Karte**, der Dump muss vorher gesichert sein. | Mike | 30 min |
 
+## 1k. U53: SID-Typ im Sockel bleibt gespeichert
+
+Braucht eine `.cor` mit U53 und einen SID im Sockel; der Fall mit dem abgeschalteten Sockel nur mit einem 6581.
+
+| ID | Was | Erwartet | Wer | Dauer |
+|---|---|---|---|---|
+| U53-S1 | Core starten, den Sockel des 6581 einschalten, Einstellungen speichern, Core neu starten. | Beim ersten Start "SID changed. Please review settings" und der Sockel ist aus. Beim zweiten Start keine Meldung, der Sockel bleibt an. | Alex | 5 min |
+
 ## 1g. U49: trx64u ohne Gideons REST-Routen (Issue #69, SDK 0.8.1)
 
 Den Core des CI-Laufs starten. Details: [U49](todo/U49.md).

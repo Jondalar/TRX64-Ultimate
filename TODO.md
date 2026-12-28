@@ -161,6 +161,7 @@ ring, Timewarp, monitor and SID sockets, with Gideon's app until the generic cor
 | U52 | 🔨 | C64RE on the board like on the emulator: media into RAM, saves fetched, cartridge status, picture and sound over the open connection; nothing changed in MultiCore | Built 2026-12-26, host tests and ue2emu passed; open: board test | [U52](docs/todo/U52.md) |
 | U51 | 🔨 | Ring files (`.c64rering`) that TRX64 loads, and `download/*` over the RPC (C64RE without FTP) | Built 2026-12-25, checked in ue2emu and against TRX64 0.14.11; open: board test | [U51](docs/todo/U51.md) |
 | U50 | 🔨 | Snapshot and ring files over the RPC and in the monitor (`snapshot/dump`, `undump`, `ringbuffer/*`) failed with "Out of memory" | Built 2026-12-25: the monitor's memory budget covers them; emulator run has the check; open: board test | [U50](docs/todo/U50.md) |
+| U53 | 🔨 | A 6581 in a SID socket was switched off again at every start: the settings refused the key the detected type is kept under | Fixed 2026-12-26, checked in ue2emu with an ARMSID; open: board test with a 6581 | [U53](docs/todo/U53.md) |
 | U49 | 🔨 | trx64u without the Ultimate's REST routes; the RPC, `/v1/ui`, `ops`, `state`, `events`, `report`, `info` stay (issue #69, Alex) | Built 2026-12-25 (SDK 0.8.1, `no_ultimate_rest`), emulator run passed; the old board tests moved to the RPC or removed; open: board test | [U49](docs/todo/U49.md) |
 | T69 | ❌ | SID filter profiles for reSID8 | – (won't do) | [T69](docs/todo/T69.md) |
 
