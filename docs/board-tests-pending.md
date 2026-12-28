@@ -378,7 +378,7 @@ Nicht in dieser Session / nicht moeglich: B11 (EF3, entschieden raus), B12 (Gide
 | T35 / T58 | Datasette, Tapecart, Userport, Freeze-Menue ohne HDMI | T58 (Tape-Port im Core) **nicht gebaut**; Mikes Tapecart kommt Mittwoch 2026-10-07. T35 ist zurueckgestellt. |
 | T37 | SID-Sockets | Build-Trial t37-sockets (Lauf 834) am Board 2026-10-15: SIDKick Pico erkannt; Panorama per Gehoer erledigt (Klinke und HDMI links bei Sockel 1 "Left 3", wie Gideon). ADC-Zuordnung (SOCK_SWAP) mit dem Pico nicht messbar (gleiches Signal auf beiden Pins); braucht echten SID. |
 | T47 | Paddles / Maus / WASD-Joystick / Port-Swap | Entfaellt bis auf weiteres (Alex 2026-10-09, Extra). |
-| T53 | UE2 (Mike/Till) | Dropped (kein 100T). |
+| U54 | Board mit XC7A100T (C64C Ultimate, C77) | `trx64u_100T.cor` als `trx64u.cor` auf die Karte, MultiCore ab 0.4.0: startet, Bild, Ton, Laufwerk, Netzwerk. Kein solches Board hier. |
 | T40 | Till's Eyoyo-Monitor | Nicht verfuegbar. |
 | T16 | GMod4 | Keine Hardware. (EF3: siehe EF3-EMU in 1 und EF3-Zusatz in 2.) |
 | T49 / T50 | Update-Pakete, T+R+X-Unlock | T49 gebaut, Board-Stufen B0-B3 und T49-RESTORE: siehe Gruppe 1; T50 mit offenem Gate nicht noetig. |

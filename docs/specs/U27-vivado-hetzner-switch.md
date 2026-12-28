@@ -10,6 +10,9 @@ Hetzner, published as `fw-bit-c64u-3db636b51bf15e4f` in the builder's form, fetc
 (shared with TRX64-Ultimate-Kawari, D3); the GitHub App `trx64-hetzner-vivado` (installed on TRX64-Ultimate, TRX64-Ultimate-Kawari,
 trx64mc-builds).
 **Number:** U27 (registry: the TODO table in `TODO.md`).
+**Changed by [U54](U54-both-fpga-parts.md) (2026-12-27):** the switch (D1), the builder and its work order are gone: Vivado runs on Hetzner or not at
+all, for both FPGA parts. Where this text says "with `builder`" or names `VIVADO_HOST`, the environment `bitstreams` or `vivado-host.yml`, it is history.
+The server's cap is 540 min, the margin before it 265 min, the job 260 min; the project's limit is 16 dedicated vCPUs.
 **Supersedes:** U20 D26 ("one server per build") and D27 ("the pipeline's Vivado stays on the builder"; its "later spec" is this one).
 
 ## 1. Origin (Alex, 2026-12-01, through the TRX64U-FW session)

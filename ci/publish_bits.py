@@ -1,14 +1,16 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""U27: the release of a bitstream entry built by Vivado on Hetzner, in exactly the form the builder publishes (its publish step, read 2026-12-01):
+"""U27: the release of a bitstream entry built by Vivado on Hetzner:
 tag and name <BUILDS_TAG_PREFIX>bit-<entry> in the builds repository, a pre-release (not a draft, not latest) on the repository's default branch,
 the body below, one asset per file of the entry (the bitstreams, key, from, wns.txt), the reports (*.rpt, *.log, *.log.gz, *.steps.txt) in one
 reports.tar.gz (plain members, mode 644, owner 0, time 0, in name order), and SHA256SUMS over every other asset in name order. ci/fetch_bits.py
-takes such a release as it takes the builder's.
+reads it.
 
-  ci/publish_bits.py --dir DIR --sha FULL-SHA --entries JSON
+  ci/publish_bits.py --dir DIR --sha FULL-SHA --entries JSON [--present]
     DIR       the artifact of job hz_vivado: DIR/<entry>/ per entry (ci/ephemeral/vivado_build.sh)
     --entries the dispatcher's list of missing entries (ci/order.py `entries`); every one must be a name ci/keys.sh prints for this tree
+    --present entries without a directory in DIR are named and left out (U54: the XC7A100T is built after the XC7A50T, and a build that fails there
+              does not throw the finished one away); at least one must be there
     env  BUILDS_TOKEN   an installation token of the GitHub App with Contents: write on the builds repository
          MC_BUILDS_REPO, BUILDS_TAG_PREFIX   default from ci/pkg.env; PUBLISH_API default https://api.github.com (tests)
          BITS_KEYS      a file with the entry names, instead of ci/keys.sh (tests); BITS_DESIGNS the design names, instead of designs/*/build.tcl
@@ -16,9 +18,9 @@ takes such a release as it takes the builder's.
 The files of an entry come from a machine that ran the commit's code, so nothing is taken before it passed: plain files with names GitHub keeps,
 no link, no directory; `key` is the entry's key and `from` this commit's abbreviated hash (git's --short=8; each with a newline, as
 ci/bitstream.sh writes them);
-one non-empty <design>.bit per designs/*/build.tcl and no other bitstream; wns.txt one line per design, a number not below zero or `none`.
+one non-empty <design>.bit per designs/*/build.tcl (c64u_100t: c64_basic.bit alone, ci/bitstream.sh) and no other bitstream; wns.txt one line per design, a number not below zero or `none`.
 The release is made as a draft, every upload's digest compared with the file, SHA256SUMS last, then published (a published release is immutable).
-A release that is published already (the builder, or an earlier run) is left as it is; when publishing fails and the release is found published
+A release that is published already (an earlier run) is left as it is; when publishing fails and the release is found published
 afterwards, that one stands. Any other failure deletes the draft.
 """
 import argparse
@@ -38,7 +40,7 @@ ROOT = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
 import publish_release as pr  # noqa: E402  (the API client and the upload of the fw- pre-release, one source)
 
-ENTRY = re.compile(r"^(c64u)-([0-9a-f]{16})$")
+ENTRY = re.compile(r"^(c64u|c64u_100t)-([0-9a-f]{16})$")
 NAME_OK = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._+-]{0,99}$")
 REPORT_SUFFIXES = (".rpt", ".log", ".log.gz", ".steps.txt")
 BODY = "Cache entry `%s`, built from `%s` of the source repository.\n\nSHA256SUMS lists every asset; GitHub shows the same digests."
@@ -202,6 +204,7 @@ def main(argv=None):
     ap.add_argument("--dir", required=True)
     ap.add_argument("--sha", required=True)
     ap.add_argument("--entries", required=True)
+    ap.add_argument("--present", action="store_true")
     a = ap.parse_args(argv)
     if not re.match(r"^[0-9a-f]{40}$", a.sha):
         raise BitsError("--sha wants the full commit")
@@ -212,17 +215,24 @@ def main(argv=None):
     if not isinstance(entries, list) or not entries:
         raise BitsError("--entries names no entry")
     ours = keys()
-    names = designs()
+    names = {"c64u": designs(), "c64u_100t": ["c64_basic"]}      # what ci/bitstream.sh builds per part
     repo = os.environ.get("MC_BUILDS_REPO") or pkg["MC_BUILDS_REPO"]
     prefix = os.environ.get("BUILDS_TAG_PREFIX", pkg["BUILDS_TAG_PREFIX"])
     token = os.environ.get("BUILDS_TOKEN", "")
     if not token:
         raise BitsError("BUILDS_TOKEN is not set")
     api = pr.Api(os.environ.get("PUBLISH_API", "https://api.github.com"), token)
+    if a.present:
+        gone = [e for e in entries if not os.path.isdir(os.path.join(a.dir, str(e)))]
+        if len(gone) == len(entries):
+            raise BitsError("%s holds none of the entries %s" % (a.dir, " ".join(map(str, entries))))
+        for e in gone:
+            print("publish_bits: %s was not built: left out" % e)
+        entries = [e for e in entries if e not in gone]
     for e in entries:
         if not isinstance(e, str) or not ENTRY.match(e) or e not in ours:
             raise BitsError("%r is not an entry of this tree (ci/keys.sh: %s)" % (str(e)[:60], " ".join(ours)))
-        assets, reports, wns = collect(e, os.path.join(a.dir, e), a.sha, names)
+        assets, reports, wns = collect(e, os.path.join(a.dir, e), a.sha, names[ENTRY.match(e).group(1)])
         print("publish_bits: %s from %s: %s; WNS %s" % (e, a.sha[:8], ", ".join(n for n, _ in assets), ", ".join("%s %s" % kv for kv in sorted(wns.items()))))
         publish(api, repo, prefix + "bit-" + e, e, a.sha, assets, reports)
     return 0

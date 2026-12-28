@@ -14,7 +14,7 @@ name: Ephemeral Vivado (U20 F-b)
 # random label, the server goes in job stop, by a later start's sweep or by its own power-off cap.
 # Secrets by name only, never printed: HCLOUD_TOKEN and the GitHub App's key (EPH_APP_KEY, with EPH_APP_ID: an installation token of this
 # repository with Administration: write, U27; it replaced the 7-day token RUNNER_REG_TOKEN), in start and stop. Jobs work and report get none.
-# U27: the pipeline's Vivado can run on Hetzner itself (VIVADO_HOST=hetzner, matrix.yml); this workflow stays the measuring tool (warm and cold
+# U27: the pipeline's Vivado runs on Hetzner too (matrix.yml); this workflow stays the measuring tool (warm and cold
 # builds, compared with the builder's). Its servers carry role=vivado-build and its sweep names that role: the pipeline's server (role
 # vivado-runner) is never touched here. Both take dedicated vCPUs of the same project (limit 8).
 #

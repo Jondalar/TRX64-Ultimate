@@ -1,9 +1,11 @@
 # TRX64 Ultimate
 
-A C64 core for the Ultimate 64 Elite II board and the Commodore 64 Ultimate (Artix-7 XC7A50T): its own FPGA
+A C64 core for the Ultimate 64 Elite II board and the Commodore 64 Ultimate: its own FPGA
 bitstream plus its application, in one file, `trx64u.cor`.
 
-**Not supported for now:** the new C64C Ultimate and the C77, with the Artix-7 XC7A100T. We are working on it.
+**Two FPGA parts, two files:** `trx64u.cor` is for boards with the Artix-7 XC7A50T, `trx64u_100T.cor` for those with the XC7A100T (the new C64C
+Ultimate and the C77). The 100T file is **not tested on a board yet**. On the card the file is named `trx64u.cor` on both; MultiCore's host
+refuses one for the other part.
 
 It runs only as a core of my [MultiCore project](https://github.com/Jondalar/TRX64U-MultiCore), not on its own: MultiCore's host
 installs, starts and updates it, and its releases carry `trx64u.cor`. There is no stand-alone firmware, no `.cfw` and

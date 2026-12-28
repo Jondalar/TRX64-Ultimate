@@ -49,13 +49,17 @@ check() { # check <name> <command...>
   local name="$1"; shift
   if "$@"; then echo "ok   $name"; else echo "FAIL $name"; fails+=("$name"); fi
 }
-# ci/keys.sh (the builder's names, U20 A7) prints exactly the gateware key the Gitea bitstream stage computes for the same part
+# ci/keys.sh prints the entry of each FPGA part (U54), exactly the gateware key ci/bitstream.sh computes for the same part
 keys_agree() {
-  local part k
-  part="$(sed -n 's/^  c64u) part=\([^;]*\);.*/\1/p' ci/bitstream.sh)"
+  local part k b want=""
   k="$(ci/keys.sh)" || return 1
-  echo "    $k (part $part)"
-  [ "$k" = "c64u-$(env -u TRX_SID -u T16_SLOT -u TRX_FEATURES bash -c '. ci/lib.sh; gateware_key "$1"' _ "$part")" ]
+  for b in c64u c64u_100t; do
+    part="$(sed -n "s/^  $b) part=\([^;]*\);.*/\1/p" ci/bitstream.sh)"
+    echo "    $b: part $part"
+    want+="$b-$(env -u TRX_SID -u T16_SLOT -u TRX_FEATURES bash -c '. ci/lib.sh; gateware_key "$1"' _ "$part")"$'\n'
+  done
+  printf '%s\n' "$k"
+  [ "$k"$'\n' = "$want" ]
 }
 
 if group_has tree; then
@@ -67,13 +71,6 @@ check "ruff" bash -c 'git ls-files -- "*.py" | xargs ruff check --no-cache --sel
 
 check "select.sh" bash -c '
   t() { [ "$(env -i HOME="$HOME" PATH="$PATH" CI_MSG= "${@:2}" ci/select.sh $1)" = "$EXPECT" ]; }
-  EXPECT=no  t ue2 GITHUB_REF_NAME=main GITHUB_EVENT_NAME=push &&
-  EXPECT=no  t ue2 GITHUB_REF_NAME=main GITHUB_EVENT_NAME=workflow_dispatch UE2_INPUT=false &&
-  EXPECT=yes t ue2 GITHUB_REF_NAME=main GITHUB_EVENT_NAME=workflow_dispatch UE2_INPUT=true &&
-  EXPECT=yes t ue2 GITHUB_REF_NAME=main GITHUB_EVENT_NAME=workflow_call UE2_INPUT=true &&
-  EXPECT=no  t ue2 GITHUB_REF_NAME=main GITHUB_EVENT_NAME=workflow_call UE2_INPUT= &&
-  EXPECT=yes t ue2 GITHUB_REF_NAME=v1.0 GITHUB_REF_TYPE=tag GITHUB_EVENT_NAME=push &&
-  EXPECT=yes t ue2 GITHUB_REF_NAME=release/1 GITHUB_EVENT_NAME=push &&
   EXPECT=1   t sims-tier GITHUB_REF_NAME=t40 GITHUB_EVENT_NAME=push &&
   EXPECT=2   t sims-tier GITHUB_REF_NAME=main GITHUB_EVENT_NAME=push &&
   EXPECT=2   t sims-tier GITHUB_REF_NAME=integ-m1 GITHUB_EVENT_NAME=push &&

@@ -2,7 +2,7 @@
 
 TRX64 Ultimate does not install on its own. It is the core `trx64u` of
 [TRX64U-MultiCore](https://github.com/Jondalar/TRX64U-MultiCore): one file, `trx64u.cor`, which MultiCore's host
-starts on the C64 Ultimate and the Ultimate 64 Elite II (Artix-7 XC7A50T). This repository builds no installer and no
+starts on the C64 Ultimate and the Ultimate 64 Elite II (Artix-7 XC7A50T; for boards with the XC7A100T the release has `trx64u_100T.cor`, not tested on a board yet). This repository builds no installer and no
 update file: no `.cfw`, no `.ue2`, no updater.
 
 Installing, updating and going back are MultiCore's, and its manual is the guide:

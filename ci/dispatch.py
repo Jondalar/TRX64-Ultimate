@@ -66,7 +66,7 @@ def matrix(sims, runners):
     """The rows of this run: (lane, {step number: what runs there})."""
     rows = [("Every push (tree)", {1: "tree checks", 3: "dispatcher"})]
     for b in BITS:
-        rows.append(("Bitstream " + b, {1: "lint", 2: "sims (%d runners, beside Vivado)" % runners if b in sims else "sims on demand", 3: "key", 6: "Vivado (builder)", 7: "report",
+        rows.append(("Bitstream " + b, {1: "lint", 2: "sims (%d runners, beside Vivado)" % runners if b in sims else "sims on demand", 3: "key", 6: "Vivado (both FPGA parts)", 7: "report",
                                         11: "keep", 13: "to the lanes"}))
     for c in CORES:
         rows.append((c, {1: "lint (reverse lint)", 3: "changed", 6: "build (SDK release, libraries)",

@@ -1,16 +1,13 @@
 name: Pipeline
 
 # U20 B (MultiCore T239.1, T239.5): the pipeline of this repository on GitHub. Its work is the matrix (matrix.yml: the dispatcher, lint per lane, the
-# benches on demand, the bitstream from the builder, the core trx64u, the emulator); a push to main or a v* tag then makes the pre-release of
+# benches on demand, the bitstreams for both FPGA parts, the core trx64u, the emulator); a push to main or a v* tag then makes the pre-release of
 # trx64u.cor and its two sub-apps in the builds repository (job prerelease, environment `builds`). CI never makes a release: Alex tags,
 # tools/release_trx64u.sh publishes (and its publish starts registry.yml, U39).
-# The builder (U20 D9: MultiCore's builder, serving N repositories) watches the runs of this file: it reads the work order of the dispatcher,
-# builds the missing bitstream entry and releases the environment `bitstreams`, where the bitstream job waits without a runner.
 # Pushes of this repository's branches run on `push`; a pull request from a fork runs on `pull_request` (a pull request from a branch of this
 # repository is the push's run). U43: a fork's run builds no gateware; the maintainer pushes its commit to a branch here (contrib/pr-<n>-<sha8>). A documentation-only push starts no run. scratch/** branches carry the experiments with workflows of their own
 # (U20 F: scratch/ephemeral-*; the nightly's scratch/nightly/**), not this pipeline.
-# U27: where the bitstream's Vivado runs is the repository variable VIVADO_HOST (builder or hetzner; the workflow "Vivado: Builder oder Hetzner"
-# sets it); job vivado_server keeps and deletes the Hetzner server (docs/specs/U27-vivado-hetzner-switch.md).
+# U54: Vivado runs on a rented Hetzner server; job vivado_server keeps and deletes it (docs/specs/U27-vivado-hetzner-switch.md).
 # Gitea runs .gitea/workflows only while that directory exists (Gitea's Actions read the first directory of WORKFLOW_DIRS that a commit has,
 # .gitea/workflows before .github/workflows): this file runs on GitHub alone.
 on:
@@ -55,11 +52,11 @@ jobs:
       HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
       EPH_APP_KEY: ${{ secrets.EPH_APP_KEY }}
 
-  # The pre-release of a push to main or a v* tag (U20 D10, D12, D22): trx64u.cor, trex_crt.u2a and their manifest.json under
-  # <prefix><branch>-<sha8> in the builds repository; MultiCore's runners take the two files from there (base 4.0: the online search is linked into the app). The environment `builds` lets only those refs in; the job runs the commit's own scripts with the token
+  # The pre-release of a push to main or a v* tag (U20 D10, D12, D22; U54): trx64u.cor (XC7A50T), trx64u_100T.cor, trex_crt.u2a and their manifest.json under
+  # <prefix><branch>-<sha8> in the builds repository; MultiCore's runners take them from there (base 4.0: the online search is linked into the app). The environment `builds` lets only those refs in; the job runs the commit's own scripts with the token
   # of that environment, so the push must be one of Alex's (rulesets of main and v* tags).
   prerelease:
-    name: Pre-release (trx64u.cor, trex_crt.u2a into the builds repository)
+    name: Pre-release (trx64u.cor, trx64u_100T.cor, trex_crt.u2a into the builds repository)
     needs: [matrix]
     if: >-
       ${{ !cancelled() && needs.matrix.result == 'success'
@@ -123,11 +120,10 @@ jobs:
           EPH_APP_ID: ${{ vars.EPH_APP_ID }}
           EPH_APP_KEY: ${{ secrets.EPH_APP_KEY }}
           GH_READ_TOKEN: ${{ github.token }}
-          VIVADO_HOST_VAR: ${{ vars.VIVADO_HOST }}
           REF: ${{ github.head_ref || github.ref_name }}
         run: |
           python3 -I ci/ephemeral/vivado_server.py keep --repo "$GITHUB_REPOSITORY" --run "$GITHUB_RUN_ID" --attempt "$GITHUB_RUN_ATTEMPT" \
-            --ref "$REF" --host "$VIVADO_HOST_VAR" --event "$GITHUB_EVENT_NAME" --workflow pipeline.yml
+            --ref "$REF" --host hetzner --event "$GITHUB_EVENT_NAME" --workflow pipeline.yml
 
   summary:
     name: Result
