@@ -1,6 +1,6 @@
 # U54: trx64u for both FPGA parts, Vivado on Hetzner only
 
-**Status:** built 2026-12-27; the first XC7A100T build of today's gateware and a board test are open (§5).
+**Status:** built 2026-12-27, CI green with both parts 2026-12-28; a board test on an XC7A100T is open (§5).
 **Decision:** [ADR-0072](../adr/0072-both-fpga-parts-vivado-on-hetzner.md). Takes up [T53](T53-ue2-build.md), replaces the switch of
 [U27](U27-vivado-hetzner-switch.md) D1.
 
@@ -44,7 +44,9 @@ the host refuses one for the other part.
 - Both `.cor` files in ue2emu, the 100T's with FPGA type 3 and a stand-in bitstream (the 50T's with the 100T's part name and IDCODE): each app starts
   and registers the 441 operations and states of the list. The emulator does not run the bitstream.
 
+- The first XC7A100T build of today's gateware (run 52188396388, 2026-12-28, 14 min on Hetzner, release `fw-bit-c64u_100t-9b98ce89e56a88e6`): timing met in the
+  first pass, WNS +0.082 ns, WHS +0.053 ns; 28,975 LUTs (45.7 %), 64 block RAMs (47.4 %), 34 DSPs. Both real `.cor` files passed the emulator lane.
+
 ## 5. Open
 
-- The first XC7A100T build of today's gateware: timing. The last one (2026-10-04, run 362) had WNS +0.133 ns; the gateware has changed a lot since.
 - A board test on an XC7A100T. There is none here.
