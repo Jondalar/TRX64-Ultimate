@@ -61,7 +61,7 @@ def start(a):
     ctl_port, rest_port, mon_port = emu_ops.free_ports(3)
     # --net none: no Ethernet at all (the error paths of a request; REST and `state` are then not reachable)
     net = ["--net", "user", "--hostfwd", "tcp:127.0.0.1:%d:80,tcp:127.0.0.1:%d:4312" % (rest_port, mon_port)] if a.net == "user" else []
-    cmd = base + ["--flash", os.path.join(work, "flash.bin"), "--usb-dir", stick, "--usb-dir-work", os.path.join(work, "usbwork"),
+    cmd = base + ["--flash", emu_ops.key_flash(work), "--usb-dir", stick, "--usb-dir-work", os.path.join(work, "usbwork"),
                   "--sd", sd, "--headless", "--speed", a.speed, "--control", "127.0.0.1:%d" % ctl_port] + net + [
                   "--handover", "path=/Usb0/cores/%s.cor,core=%s,id=%s,version=%s" % (cid, name, cid, version),
                   "--max-seconds", str(int(a.hours * 3600))]
@@ -122,10 +122,7 @@ def state(a):
     except urllib.error.HTTPError as e:
         if e.code != 401:
             raise
-        req = urllib.request.Request(base + "/v1/ui/grant", data=b"", method="POST")
-        with opener.open(req, timeout=20) as r:
-            tok = json.loads(r.read().decode("utf-8"))["token"]
-        s["token"] = tok                     # kept in the session file only (the emulator's own token, a throwaway machine)
+        s["token"] = tok = emu_ops.KEY       # the made-up access key that `start` put into the emulated flash
         with open(session_file(a.work), "w") as f:
             json.dump(s, f, indent=1)
         d = get()

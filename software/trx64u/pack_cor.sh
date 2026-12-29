@@ -137,6 +137,8 @@ mkdir -p "$F/apps"
 for f in trex_crt; do
     cp "$HERE/build/$f/$f.u2a" "$F/apps/"
 done
+# files-old/: the sub-app as earlier releases shipped it, <name>.v<N>.u2a (v1: trex_crt 1.1, releases 0.4.0 to 0.4.4). The core replaces the installed
+# file only when it is byte for byte one of them, so a file the person put there stays.
 
 mkdir -p "$(dirname "$OUT")"
 pack() {   # pack <bitstream> <.cor>
@@ -144,7 +146,7 @@ BIT="$1" OUT="$2"
 python3 -I "$HERE/tools/cor_part.py" "$SDK/tools/cor_pack.py" pack-large -o "$OUT" --id trx64u --name TRX64U --version "$VER" \
     --bit "$BIT" --app "$A/app.bin" --heap 0 --sizes "$TB" --icon "$HERE/base/icon.rgb565" \
     --desc "$HERE/base/menu.toml" --desc "$HERE/base/desc.toml" \
-    --files "$F" --ops "$HERE/base/ops_trx64u.txt" --bit-commit "$BITC" --app-commit "$(pin source_commit)" > "$A/pack.log" 2>&1 \
+    --files "$F" --files-old "$HERE/files-old" --ops "$HERE/base/ops_trx64u.txt" --bit-commit "$BITC" --app-commit "$(pin source_commit)" > "$A/pack.log" 2>&1 \
     || { cat "$A/pack.log" >&2; exit 1; }
 cat "$A/pack.log"
 python3 -I "$HERE/tools/cor_part.py" "$SDK/tools/cor_pack.py" check "$OUT" > /dev/null

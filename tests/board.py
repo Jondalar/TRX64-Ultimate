@@ -7,8 +7,8 @@ the UI service's operations (POST /v1/ops/<name>) for the settings. No JTAG, no 
     tests/board.py shot OUT.png                  the C64's picture, from the video stream
 
 Where:  TRX64_HOST (192.0.2.189), TRX64_REST_PORT (80), TRX64_RPC_PORT (4312), TRX64_STREAM_IP (this machine's address towards the board).
-Token:  the board hands its token out once (POST /v1/ui/grant). TRX64_TOKEN_FILE (~/.config/trx64/board.token) keeps it; without the file the
-        board is asked and the file written. A board that gave its token to someone else already (C64RE) needs that token put into the file.
+Key:    the board's access key, made in the host's F8, tab Network, row Access key (host 0.4.0 and later). Put it into TRX64_TOKEN_FILE
+        (~/.config/trx64/board.token, readable for you only). The core makes none and hands none out.
 One client holds the board at a time: disconnect C64RE first.
 
 In the emulator: tests/ui/emu_session.py start ..., then TRX64_HOST=127.0.0.1 with the REST and monitor ports it prints.
@@ -86,14 +86,7 @@ class Board:
     def _token(self):
         if TOKEN_FILE.is_file():
             return TOKEN_FILE.read_text().strip()
-        status, body = self._http("POST", "/v1/ui/grant")
-        if status != 200:
-            raise BoardError("the board gives no token (HTTP %d): put the one it gave out before into %s" % (status, TOKEN_FILE))
-        token = json.loads(body)["token"]
-        TOKEN_FILE.parent.mkdir(parents=True, exist_ok=True)
-        with os.fdopen(os.open(TOKEN_FILE, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as f:
-            f.write(token + "\n")
-        return token
+        raise BoardError("no access key: make one in the host's F8, tab Network, row Access key, and put it into %s" % TOKEN_FILE)
 
     def op(self, name, **args):
         """An operation; its message. Destructive ones ask in the menu on this way: use the RPC for them."""

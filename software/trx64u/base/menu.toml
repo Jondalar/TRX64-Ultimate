@@ -3,7 +3,7 @@
 # name and binding against what the application exports (ops_trx64u.txt, U18). The app is linked without a descriptor: this record is the only copy.
 #
 # T228 (Restart 2026-11-17): the structure is the generic core menu of T212 alone (F1 Home, F3 Library, F5 machine, F7 APP, F8 System); no F2 and no F4
-# area (R1). R2: no "Reboot, clear memory" (F8's generic "Restart core"), no "Pause / resume"; R3: no "Save C64 memory" and no "Save REU memory". R9: F5 has
+# area (R1). R2: no "Reboot, clear memory" (the base's "Restart Core" on F1), no "Pause / resume"; R3: no "Save C64 memory" and no "Save REU memory". R9: F5 has
 # the core's tabs C64, TRX and Expansion with headings, then Video, Audio (R5: "SID sockets" and "Emulated SIDs" are two rows under the heading reDIP:SID at its
 # end, each opens a page), Input. F7 is one tab of sections (T212 D12); the sub-apps' rows are not here: each brings them in its own menu record (TREX CRT's
 # Dump, Inspect and Flash on F7; no Softboot in trx64u, Alex 2026-11-24: it runs a .cfw's firmware application, not on this bitstream), and the F3 tabs Online
@@ -317,21 +317,8 @@ label = "USB keyboard"
 order = 71
 ui = { chip = "@usb.keyboard" }
 
-[[task]]
-group = "top"
-label = "Reset"
-op = "machine.cold_reset"
-closes_menu = true
-
-
-[[task]]
-group = "top"
-label = "Reload ROMs, reset"
-op = "machine.reload_roms"
-closes_menu = true
-
-
-# R1: the rows under the reset rows that open the two overlays (the pages of Home above), and their hotkeys: the modifier + T, the modifier + O (as the
+# The first two rows of F1, Reset and Restart Core, are the base's (SDK 0.9.0).
+# R1: the rows under them that open the two overlays (the pages of Home above), and their hotkeys: the modifier + T, the modifier + O (as the
 # trx64g build's C= O opens the monitor); F7 > Hotkeys changes them.
 [[task]]
 group = "top"
@@ -1266,7 +1253,7 @@ regs = ["trx_pad.port1", "trx_pad.port2"]
 buttons = ["A", "B", "X", "Y", "L", "R", "Select", "Start", "Up", "Down", "Left", "Right"]
 default = ["face_right", "face_bottom", "face_top", "face_left", "l", "r", "select", "start", "up", "down", "left", "right"]
 
-[restart]                          # T228 R17: F8 "Restart core" starts the C64 with its 64 KiB cleared, as Gideon's "Reboot (Clr Mem)" did; memory-only, so
+[restart]                          # T228 R17: "Restart Core" under a host before 0.4.0 starts the C64 with its 64 KiB cleared, as Gideon's "Reboot (Clr Mem)" did; memory-only, so
 clear_ram = 65536                  # $D000-$DFFF is RAM and not the chips
 ram_only = true
 

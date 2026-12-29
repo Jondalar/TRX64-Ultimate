@@ -68,6 +68,18 @@ def option(args, name):
     raise SystemExit("cor_part.py: no %s" % name)
 
 
+def rom_sums_two_files(descrec):
+    """SDK 0.10.0's rom_sums_files merges the description files as they are and so refuses ours: menu.toml and desc.toml each name the TOML A
+    (`toml_a`), which compile_files takes out of each file before it merges. Here the key goes out the same way."""
+    if hasattr(descrec, "rom_sums_files"):
+        def rom_sums_files(files):
+            docs = [(name, descrec.toml_loads(text)) for name, text in files]
+            for _, doc in docs:
+                doc.pop("toml_a", None)
+            return descrec.rom_sums(descrec.merge_docs(docs))
+        descrec.rom_sums_files = rom_sums_files
+
+
 def main(argv):
     if len(argv) == 2 and argv[0] == "part":
         print(bit_part(argv[1]))
@@ -81,6 +93,7 @@ def main(argv):
     fpga = bit_part(option(args, "--bit")) if args[0] == "pack-large" else cor(args[-1])[0]["fpga"]
     sys.path.insert(0, os.path.dirname(os.path.abspath(argv[0])))
     import cor_pack
+    rom_sums_two_files(cor_pack.descrec)
     if fpga == "xc7a50t":
         return cor_pack.main(args)
     if hasattr(cor_pack, "PARTS"):

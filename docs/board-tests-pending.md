@@ -290,7 +290,7 @@ Den Core des CI-Laufs starten. Details: [U49](todo/U49.md).
 
 | ID | Was | Erwartet | Wer | Dauer |
 |---|---|---|---|---|
-| U49-S1 | Core starten, Menue oeffnen, ein Programm oder eine CRT starten, Reset aus dem Menue. | Alles wie vorher (neues SDK 0.8.1). | Alex | 3 min |
+| U49-S1 | Core starten, Menue oeffnen, ein Programm oder eine CRT starten, Reset aus dem Menue. | Alles wie vorher. | Alex | 3 min |
 | U49-S2 | C64RE verbinden, ein Programm laden, Bild und Ton ansehen. | Alles wie vorher. | Alex | 3 min |
 | U49-S4 | Die umgebauten Cartridge-Tests: `python3 designs/c64_basic/sim/cart/carts.py --emit DIR`, `python3 tests/cart/carts_board.py DIR`, `tests/run_cart_tests.sh`. Kein Cart im Port. | "all passed", dreimal PASS. Im Emulator nicht pruefbar. | Claude/Alex | 10 min |
 | U49-S3 | Im Browser `http://<board>/v1/version?t=<token>` oeffnen. | 404 "No such route". | Alex | 1 min |
@@ -313,6 +313,17 @@ Details: [U51](todo/U51.md).
 | U51-S1 | Mit EasyFlash-CRT `ringbuffer/dump`, die Datei mit `download/*` holen, in TRX64 laden. | TRX64 laedt sie, das Spiel laeuft dort weiter. | Claude/Alex | 5 min |
 | U51-S2 | Dasselbe mit einer GMod2-CRT, die einen Spielstand hat. | Wie S1, der Spielstand ist in TRX64 da. Im Emulator nicht pruefbar. | Claude/Alex | 5 min |
 | U51-S3 | Eine Ring-Datei von TRX64 mit EasyFlash-CRT hochladen, `ringbuffer/restore`. | Das Spiel laeuft auf dem Board weiter. | Claude/Alex | 5 min |
+
+## 1l. U55: SDK 0.10.0, ein Zugangsschluessel fuers Board
+
+Braucht den MultiCore-Host ab 0.4.0. Details: [U55](todo/U55.md).
+
+| ID | Was | Erwartet | Wer | Dauer |
+|---|---|---|---|---|
+| U55-S1 | Im Host F8, Network, Access key: Schluessel machen. Core starten, C64RE mit dem Schluessel verbinden. | C64RE verbindet, Bild und Ton kommen. | Alex | 5 min |
+| U55-S2 | F1: Reset, dann Restart Core. | Beide sind die ersten zwei Zeilen; Restart Core startet den Core neu, eingelegte Medien bleiben. | Alex | 2 min |
+| U55-S3 | Im Browser `http://<board>/` oeffnen, PIN eingeben. | Menue, Laufwerke und Einstellungen des Cores. | Alex | 2 min |
+| U55-S4 | Update ueber einen Core mit trex_crt 1.1, dann F7. | trex_crt meldet Version 1.2. | Alex | 2 min |
 
 ## 1j. U52: C64RE auf dem Board wie im Emulator
 

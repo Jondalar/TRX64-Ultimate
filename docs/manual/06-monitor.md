@@ -172,16 +172,19 @@ names and result shapes. C64RE drives the board through this one socket: the deb
 streams, uploads, media, programs, drives, the machine and the input. It uses no REST routes, no bridge
 daemon, nothing on port 80 and no ident on UDP port 64. It is given the board's address.
 
-### The token
+### The access key
 
 Once the core's UI service is up, the base gates the network. From then on every connection to port
-4312 needs the UI service's token. The token is the person's consent.
+4312 needs the board's access key (the `t=` below; the messages call it the token).
 
-The base hands the token out once: the first `POST /v1/ui/grant` to the base's REST service at the
-board's address, while no token exists, answers `{"token":"<32 hex digits>"}`. The base keeps it in the
-file `ui.token` in the core's folder (`/SD/cores/trx64u/ui.token` for `/SD/cores/trx64u.cor`). While
-that file exists, a grant is refused; delete the file to have a new token handed out. Give the token to
-C64RE.
+The board has one key for the MultiCore host and all cores. You make it in the host (MultiCore 0.4.0 or
+later): F8, tab Network, row Access key. It is `trx_` and 36 letters and digits. Read it there, or by FTP
+in the file `ui.token` beside the host's settings (`/Flash/trx/ui.token`, or the MultiCore folder when the
+settings lie there), and give it to C64RE. The core reads the key and never makes one. A `ui.token` in the
+core's own folder, from releases before 0.4.5, is not read any more and can be deleted.
+
+A host before 0.4.0 has no such row: there the key is the token that host granted to its own web page. When it
+has granted none, port 4312 and the web page stay closed. Update the host first.
 
 Before the gate is on (until the core's UI service is up), a connection needs no token. A holder
 that connected then without an accepted token is closed when the gate comes on (-32012 below).
@@ -209,7 +212,7 @@ then a close frame with the message as its reason.
 | Code | Close | When |
 |---|---|---|
 | -32010 | 1008 | The base gates and the upgrade has no `t=`. The connection does not hold the board |
-| -32011 | 1008 | The upgrade's `t=` is not the UI service's token (or the base cannot check one). The connection does not hold the board |
+| -32011 | 1008 | The upgrade's `t=` is not the board's access key (or the base cannot check one). The connection does not hold the board |
 | -32012 | 1008 | The gate came on while a holder without an accepted token held the board. It is dropped; the board is free |
 | -32001 | 1013 | The board is held: `port 4312 is held by <client> (<address>) (trxmon serves one RPC connection at a time)`; without a `client=` only the address. Data `{"port":4312}`. A plain HTTP request gets 503 with the same text |
 
