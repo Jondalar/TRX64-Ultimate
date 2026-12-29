@@ -3,6 +3,9 @@
 From the session that worked on TRX64 Ultimate out of `~/Development/1541ultimate` (2026-10-25), to the session that starts in this
 repository. Not exported to GitHub (it speaks of MultiCore; T68 export rules).
 
+> **A record of 2026-10-25, not the present state.** Gideon's application (`ultimate.app`, `trx64g.cor`, the submodule
+> `software/ultimate-app`) is no longer built; the application is `software/trx64u`.
+
 ## 1. Your role ([ADR-0058](adr/0058-trx64-ultimate-has-its-own-maintainer.md))
 
 Alex 2026-10-25 (translated): "The new session there shall become the maintainer of TRX64 Ultimate, without ifs and buts. Not bound to

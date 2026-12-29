@@ -5,9 +5,8 @@
 # <branch>-latest (the same versions and file names as the single job used:
 # <design>.bit, <design>.timing.rpt, <design>.utilization*.rpt; tools/load.sh
 # reads <design>.bit), manifest.json and SHA256SUMS over all of it. Stage `cor`
-# adds trx64u_<commit8>.cor to the same versions. The Gideon app (ultimate.app,
-# ultimate.elf, the manifest's "version" and "app_commit") left with the
-# submodule (U20 A5, D13): the Gitea branch gideon-app packs them.
+# adds trx64u_<commit8>.cor to the same versions. Gideon's application
+# (ultimate.app, the manifest's "version" and "app_commit") is no longer built.
 #
 # The 100T bitstream is not part of this: stage bit-ue2 added its own files (_100t)
 # to the same package versions; that stage is commented out since 2026-10-16.

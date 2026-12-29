@@ -6,8 +6,7 @@
 # image) make trx64u_<commit8>.cor. It goes into the same package version (<branch>-<commit8> and <branch>-latest of trx64-ultimate)
 # with its SHA256SUMS extended. Runs in u64-build-env:ci after `package`, on every branch that has software/trx64u; on any other it
 # prints "cor SKIPPED" and ends green at once (decided here, never by a job-level `if:`, docs/specs/T31-ci-pipeline.md decision 2).
-# trx64g.cor (MultiCore T239.3 D46: this bitstream with Gideon's ultimate.app) left with the firmware submodule (U20 A5, D13); the
-# Gitea branch gideon-app packs it, on demand.
+# trx64g.cor (this bitstream with Gideon's ultimate.app) is no longer built.
 #
 #   PACKAGE_TOKEN=... ci/cor.sh
 set -euo pipefail

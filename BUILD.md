@@ -18,9 +18,7 @@
 - A fork has no Hetzner server: build the bitstreams with your own Vivado 2024.1, `ci/bitstream.sh c64u` and `ci/bitstream.sh c64u_100t`, and pack them with
   `software/trx64u/pack_cor.sh --bit ... --bit-100t ...`.
 - `.gitea/workflows` is the old pipeline; it starts by hand only.
-- The Gideon-app line (`ultimate.app`, the `.cfw`/`.ue2` update files, `trx64g.cor`) is not built here since U20 A5
-  (D13): the Gitea branch `gideon-app` keeps the firmware submodule and builds them by hand (its pipeline has no push
-  trigger).
+- The line with Gideon's application (`ultimate.app`, the `.cfw`/`.ue2` update files, `trx64g.cor`) is no longer built.
 - `tools/load.sh [design] [version]` fetches one and loads it over the USB-Blaster;
   `tools/vivado.sh designs/<name>` builds by hand on the NAS.
 
@@ -33,13 +31,12 @@ What comes next and in which order: [TODO.md](TODO.md).
   the board's clock synthesizers to 148.5 MHz. First picture 2026-09-30. Lane 2 (TMDS 0)
   has P and N swapped on the board.
 - `designs/c64_basic`: the icepi-zero-c64 C64 core (6502n, vicii-kawari, reDIP SID/CIA)
-  from block RAM, its ROMs written by the Ultimate app (no ROM in the bitstream: without
+  from block RAM, its ROMs written by the application (no ROM in the bitstream: without
   the app the C64 stays in reset); own 1080p50 scaler (`vic_scaler.v`, 4x, pillarbox,
   frame-locked to the VIC); C64U keyboard over I2C (`c64u_keyboard.v`), joysticks and
   RESTORE from their pins. Boots to READY. Debug cells in the left bar while bringing up.
-  Next to it Gideon's RISC-V (rvlite, 100 MHz) with the stubs the U64-II "ultimate" app
-  needs (`ultimate_sys.vhd`, `docs/ultimate-app-hw-spec.md` step A): the app, loaded
-  over JTAG (`tools/trxdbg.sh riscv ultimate.bin follow`), boots to its main loop; the
+  Next to it Gideon's RISC-V (rvlite, 100 MHz), which runs trx64u's application, with the
+  registers it drives (`ultimate_sys.vhd`; `docs/ultimate-app-hw-spec.md` has the first ones, made for Gideon's app); the
   boot ROM also boots the app image at flash 0x220000 as Gideon's does, but only when the
   bitstream in flash carries the running bitstream's build stamp, so SRAM-loaded test
   bitstreams never start the flash app (`docs/specs/T15-flash-boot.md`); its
@@ -82,7 +79,7 @@ Origin, version and licence of every gateware block in the bitstreams: [PROVENAN
 - `cores/icepi`: our C64 core, edited here directly. It started as the icepi-zero-c64
   gateware (Alex's fork); origin commits and the former patches are listed in
   `cores/icepi/ORIGIN.md`. Licences: GPL-3 (icepi, kawari), CERN-OHL-S v2
-  (reDIP SID/CIA); fine for internal use, to be settled before anything is published.
+  (reDIP SID/CIA); how they go together: [LICENSING.md](LICENSING.md).
 - `vendor/gideon`: our copy in git of the parts of Gideon Zweijtzer's 1541ultimate
   (GPL-3) that the bitstream and the benches read, from his upstream commit in
   `vendor/gideon/VENDOR.md` with our patches from `tools/patches/gideon` applied;
@@ -91,16 +88,13 @@ Origin, version and licence of every gateware block in the bitstreams: [PROVENAN
   marked "not to be used in other projects". `software/bootrom`: our rvlite boot ROM from his `bootloader_u64ii.c`,
   built by `tools/build_bootrom.sh` (1541ultimate build image) into
   `designs/c64_basic/bootrom_pkg.vhd`.
-- The Ultimate app (Gideon's firmware with our changes, the fork `TREX/1541ultimate`,
-  branch `trx64/main`) is no longer in this tree (U20 A5, D13): the Gitea branch
-  `gideon-app` pins it as the submodule `software/ultimate-app` and builds it by hand;
-  its `ultimate.bin` is what `tools/trxdbg.sh riscv` loads. This tree's application side
-  is `software/trx64u` (`trx64u.cor`, built against MultiCore's SDK, `software/trx64u/README.md`).
+- The application is
+  `software/trx64u` (`trx64u.cor`, built against MultiCore's SDK, `software/trx64u/README.md`).
 - `roms/`: the stock C64 and 1541-II ROMs (Commodore/Cloanto) for the simulations only,
   not tracked (U20 D14): `ci/roms.py fetch` puts them there from the pins of `ci/roms.txt`
-  (`roms/README.md`); no bitstream contains them. On the board the Ultimate app loads
-  the C64's Kernal, BASIC and character ROM from `/roms` (its "Cartridge and ROM
-  Settings") and writes them through its ROM apertures, as on Gideon's core; the C64
+  (`roms/README.md`); no bitstream contains them. On the board trx64u's application takes
+  the C64's Kernal, BASIC and character ROM from the core's `roms` folder
+  and writes them through its ROM apertures; the C64
   stays in reset until it has. `tools/rom2mem.py <dir>` writes `c64_rom.mem` into a
   bench's run directory (preload with `TRX_SIM_ROMS`).
 
