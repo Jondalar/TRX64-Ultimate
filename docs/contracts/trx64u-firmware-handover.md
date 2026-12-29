@@ -13,6 +13,8 @@ TRX64-Ultimate builds, tests and delivers `trx64u.cor`, MultiCore's package take
 §1 and §2 amended 2026-11-25 (T261 D5, agreed with TRX64-Ultimate session 2026-11-25): `trx64u.cor` is the asset `trx64u.cor` of
 TRX64-Ultimate's GitHub pre-release `fw-<branch>-<sha8>` in the builds repository, replacing `trx64u_<sha8>.cor` of the Gitea package; the pin accepts both forms
 until their first `fw-*` pre-release exists.
+Amended 2026-12-30 by both sides on Alex's word: Gideon's application (`ultimate.app`, the core `trx64g`) is no longer built, and what this text
+said of it is gone (§1, §2, §4, §5, §7, §8, §9, §10).
 Changing it needs both sides and Alex. The same text, byte for byte, is in `TREX/TRX64-Ultimate` and
 `TREX/TRX64U-MultiCore` at `docs/contracts/trx64u-firmware-handover.md`; a `diff` of the two is the check.
 
@@ -21,29 +23,20 @@ Changing it needs both sides and Alex. The same text, byte for byte, is in `TREX
 | Area | TRX64-Ultimate | TRX64U-MultiCore |
 |---|---|---|
 | Bitstream (`c64_basic.bit`, the monolith) | builds it; what it offers an application is §8 | reads it from the package, never builds it |
-| Gideon's application (`ultimate.app`, the core `trx64g`) | builds it, its settings (§4), its behaviour; no `trx64g.cor` goes into MultiCore's package since 2026-12-04 (T285) | takes no `trx64g.cor` into the package |
-| The firmware's version | `APPL_VERSION_NUMBER` (`software/application/versions.h` of the application), set by hand per release; the releases | shows it in the boot menu (§2) |
-| Package `trx64-ultimate` (§1, §2) | its CI alone publishes it, with `manifest.json` `"version"` | reads `<branch>-<sha8>` |
+| The version of `trx64u` | the file `VERSION`, set by hand per release; the releases | shows it in the boot menu (§2) |
 | Package `trx64u-multicore` | never writes it | its CI alone publishes it |
-| Pins, `.cor` packing, the `SEMVER=` rule (§2) | names the package version it considers good | owns them |
+| Pins (§2) | names the pre-release it considers good | owns them |
 | Host, boot menu, core start | - | owns them |
-| Hand-over page (§3) | reads it (Gideon's application, §4) | its layout and the host that writes it |
-| Start file (§7) | Gideon's application ignores it | writes it (host) and reads it (generic coreapp) |
+| Hand-over page (§3) | - | its layout and the host that writes it |
+| Start file (§7) | - | writes it (host) and reads it (generic coreapp) |
 | The way back (§7) | the ICAP loader in `c64_basic` (§8) | the menu marker and the IPROG (generic coreapp), the host's menu |
-| `trx64u.cor` (T239.3 D21, T261 D5) | builds it, tests it, delivers it as the asset `trx64u.cor` of its pre-release `fw-<branch>-<sha8>` of the builds repository (agreed with TRX64-Ultimate session 2026-11-25, T261 D5; until then the file `trx64u_<sha8>.cor` of its Gitea package) | takes it by its SHA-256 into the package, changes no byte |
+| `trx64u.cor` (T239.3 D21, T261 D5) | builds it, tests it, delivers it as the asset `trx64u.cor` of its pre-release `fw-<branch>-<sha8>` of the builds repository (agreed with TRX64-Ultimate session 2026-11-25, T261 D5) | takes it by its SHA-256 into the package, changes no byte |
 | The generic coreapp and the SDK (config at start, persist, autostart, the TOML schemas, the op list) | - | owns and delivers them |
 | Foreign firmware as a core entry (§5) | - | owns it |
 | DDR2 windows (§6) | `0x03800000..0x03A00000` (debug service) | `STAGE_APP`, `STAGE_PART`, the update window of the coreapp |
 | This text | both sides, with Alex | both sides, with Alex |
 
-- TRX64-Ultimate publishes the Gitea generic package `trx64-ultimate`, version `<branch>-<sha8>`:
-  `c64_basic.bit`, `ultimate.app`, `manifest.json`, `SHA256SUMS`, plus the standalone updater files
-  `trx64_update_<commit8>_<date>.cfw/.ue2`.
-- `manifest.json` carries `"version"`: `x.y.z`, the `APPL_VERSION_NUMBER` of the application commit in the package
-  (packages built before that commit have no such field). A package between two releases repeats the last
-  release's number: the field names the release line, not this package; the release is the Gitea release
-  `trx64-<branch>-<sha8>` of that package version.
-- TRX64U-MultiCore packs the `.cor` files of the other cores. `trx64u.cor` it does not pack: TRX64-Ultimate builds, tests and delivers it (T239.3 D21) as a file of one version of its generic package `trx64-ultimate`, and MultiCore's package takes it by its SHA-256. `trx64g.cor` is not taken any more (T285, Alex 2026-12-04).
+- TRX64U-MultiCore packs the `.cor` files of the other cores. `trx64u.cor` it does not pack: TRX64-Ultimate builds, tests and delivers it (T239.3 D21) as an asset of its pre-release, and MultiCore's package takes it by its SHA-256.
 - Neither side pushes into the other's CI. ADR-0058 of TRX64-Ultimate stands: MultiCore loads TRX64 Ultimate's
   firmware, it does not build it.
 - **The package namespace is split** (Alex, 2026-10-31). `trx64-ultimate` is written by TRX64-Ultimate's CI
@@ -57,28 +50,24 @@ Changing it needs both sides and Alex. The same text, byte for byte, is in `TREX
 
 ## 2. How a state moves over
 
-- MultiCore pins per file in `release/imports/*.pin`: the package version plus the SHA-256 of each file it takes.
+- MultiCore pins per file in `release/imports/*.pin`: the pre-release plus the SHA-256 of each file it takes.
   Its `ci/package.sh` fetches, checks the hash and packs.
 - A pin moves only by a commit in MultiCore, when Alex wants a new state there. There is no notification channel;
-  TRX64-Ultimate names the package version it considers good.
-- The split of §1 leaves this path untouched: a pin names `trx64-ultimate/<branch>-<sha8>` and the SHA-256 of
-  every file, so MultiCore keeps reading this package and the hash catches a file that is not the pinned one.
-- **The version shown** (MultiCore T230): a pin carries `SEMVER=x.y.z`, the manifest's `"version"`, only when its
-  package version is a release (the Gitea release `trx64-<PKG_VERSION>` exists when the pin is reviewed); any
-  other pin carries `x.y.z-dev+<sha8>` (the sha8 of the package version). MultiCore's packer accepts both forms and
-  fails when the `x.y.z` part differs from the manifest. A package without `"version"` is pinned with the version
-  taken by hand from the release.
-- The two cores:
+  TRX64-Ultimate names the pre-release it considers good.
+- The split of §1 leaves this path untouched: a pin names the pre-release `fw-<branch>-<sha8>` and the SHA-256 of
+  every file, and the hash catches a file that is not the pinned one.
+- **The version shown** is the one in the `.cor`'s own manifest, written by TRX64-Ultimate when it packs the file. MultiCore copies the file
+  byte for byte and changes no version (`release/imports/release.txt`: `trx64u keep`), so a release carries a `.cor` built from a release tag
+  (`RELEASE=fw-v<x.y.z>-<sha8>`).
+- The core:
   - `trx64u` — NAME "TRX64U", file `trx64u.cor`: TRX64-Ultimate's bitstream with MultiCore's generic coreapp and its menu,
-    built by TRX64-Ultimate. The pin names the finished file: `COR_FILE`, `COR_SHA256`, `COR_SIZE`, and where it is fetched from, in one of two forms
-    (agreed with TRX64-Ultimate session 2026-11-25, T261 D5): the release form `RELEASE=fw-<branch>-<sha8>` with `COR_FILE=trx64u.cor` (the asset of that
-    pre-release of the builds repository), or the Gitea form `PACKAGE`, `VERSION` with `COR_FILE=trx64u_<sha8>.cor`, accepted until their first `fw-*`
-    pre-release exists. `RELEASE` wins when both are set.
-    (T261 D7) A release-form pin (any core) takes one more field, `U2A="trex_crt.u2a:<sha256>:<size>"`: applications that are assets of the same
+    built by TRX64-Ultimate. The pin names the finished file: `COR_FILE`, `COR_SHA256`, `COR_SIZE`, and where it is fetched from
+    (agreed with TRX64-Ultimate session 2026-11-25, T261 D5): `RELEASE=fw-<branch>-<sha8>` with `COR_FILE=trx64u.cor`, the asset of that
+    pre-release of the builds repository.
+    (T261 D7) A pin (any core) takes one more field, `U2A="trex_crt.u2a:<sha256>:<size>"`: applications that are assets of the same
     pre-release (names `^[a-z0-9_]+\.u2a$`, size 1 to 64 MiB in ASCII digits). MultiCore fetches each, checks size and SHA-256, and puts it into its package unchanged beside the `.cor`.
     There is no `online.u2a` since base 4.0: online is a library linked into `trx64u.cor` (T239.3 D58).
-    Refused: a Gitea-form pin with `U2A`, a name twice (in one pin or across pins), and the names MultiCore's own build makes (`unzip.u2a`, `miniz.u2a`, `testlib.u2a`).
-  - `trx64g` — NAME "TRX64 Ultimate (Gideon app)", file `trx64g.cor`: no pin since T285 (2026-12-04); MultiCore's package does not carry it.
+    Refused: a name twice (in one pin or across pins), and the names MultiCore's own build makes (`unzip.u2a`, `registry.u2a`, `netdrives.u2a`).
 
 ## 3. The hand-over block
 
@@ -123,16 +112,10 @@ Changing it needs both sides and Alex. The same text, byte for byte, is in `TREX
 
 ## 4. Where the settings go (T148 D1/D6)
 
-- With a valid block **for this core**, TRX64-Ultimate's application writes its settings to
-  `<dir>/<name>/<name>.cfg`, derived from the base name of `path[]`, creating the folder as MultiCore's
-  `corefolder_ensure()` does. `/USB1/cores/trx64g.cor` gives `/USB1/cores/trx64g/trx64g.cfg`.
-- Without one it uses the flash config pages, as Gideon's firmware does, and touches nothing MultiCore owns.
-- The folder, not the old place beside the `.cor` (T93 S6), is the rule; MultiCore's `corefolder_move_cfg()`
-  migrates an old file into it once.
-- **One application file, not two.** The decision is made at run time from the block, not by a build flag. Two
-  applications would need a second `APP_FILE` pin and two `.cor` for the same firmware, kept in step for nothing.
-- The content of that `.cfg` belongs to whoever wrote it. MultiCore's generic coreapp uses its own `[section]`
-  text format; `trx64g` runs Gideon's application and owns its file. Neither side parses the other's.
+- `trx64u` runs MultiCore's generic coreapp, so its settings are the base's: `<dir>/<name>/<name>.cfg` in the core's folder, in the base's
+  `[section]` text format. TRX64-Ultimate has no settings code of its own beside it.
+- Without a valid hand-over page the core is a standalone installation: the settings are a `.cfg` file on the flash drive (T228 DC13), unless
+  the start file of §7 names the core's `.cor`.
 
 ## 5. Foreign firmware as a core entry
 
@@ -142,9 +125,7 @@ Changing it needs both sides and Alex. The same text, byte for byte, is in `TREX
   means read from this board's flash.
 - Its purpose is firmware that exists only as a `.cfw` (Gideon 3.15a, Commodore 1.1.0), so the core list has one
   kind of entry instead of two.
-- It is **not** the path for `trx64g`/`trx64u`. Both are TRX64-Ultimate's finished files; `c64_basic.bit` and `ultimate.app` are
-  published beside the `.cfw` and are byte-equal to what it contains — `tools/trx_pkg_check.py` proves that on
-  every build.
+- It is **not** the path for `trx64u`, which is TRX64-Ultimate's finished file.
 
 ## 6. DDR2 windows
 
@@ -167,7 +148,7 @@ Changing it needs both sides and Alex. The same text, byte for byte, is in `TREX
 - A large core is started as full firmware, and its hand-over page may not survive the bitstream change. So the
   host also writes `<medium of the .cor>/trx64-start.txt` (`startfile_path()`: the first path element of the
   `.cor` path, `/SD/cores/x.cor` gives `/SD/trx64-start.txt`) just before the jump, for every large `.cor`
-  (`trx64u` and `trx64g` included), never for a `.cfw`/`.ue2` (`cfw_is_name()`).
+  (`trx64u` included), never for a `.cfw`/`.ue2` (`cfw_is_name()`).
 - Text, one item per line: `TRXSTART1`, `cor=<the .cor path>`, `config=<name>` ("" = plain start, at most
   `HANDOVER_CONFIG_MAX` characters), `safe=0|1` (`startfile_format()` / `startfile_parse()` in MultiCore's
   `host-app/software/hostapp/handover.cc`).
@@ -179,9 +160,6 @@ Changing it needs both sides and Alex. The same text, byte for byte, is in `TREX
   for its own start. With a valid hand-over page, `cor=` must be the page's `path[]`. Without one it looks for the
   file on `/SD`, `/USB0`, `/USB1` and takes it only when `cor=` names a `.cor` whose core folder is its own
   (MultiCore T230 P-2); any other file it drops. It deletes every start file it finds.
-- TRX64-Ultimate keeps this: Gideon's application (`trx64g`) does not read it and does not delete it: after a `trx64g` start the file stays
-  on the medium, with `cor=` naming `trx64g.cor`, until the next large-core start overwrites it or a generic
-  coreapp start drops it. Gideon's application treats it as any file on the medium.
 - **The way back.** A large core whose bitstream has the ICAP loader (§8) returns to the host with an IPROG and
   WBSTAR 0. The host's bitstream lies at flash `0x0` (ADR-0055).
   - Just before the IPROG, the generic coreapp writes the menu marker into the hand-over page:
@@ -210,8 +188,8 @@ TRX64-Ultimate announces a change to any item of this list before it is pushed (
 code; the generic coreapp's use of each is MultiCore T104.2.
 
 - **Application load:** the boot ROM copies the flash record at `0x220000` (`{dest, length, run}`, little endian)
-  and refuses a length above `MAX_APPL_SIZE` = `0x1E0000 - 12` (`software/bootrom/bootrom.c`). Gideon's
-  application links to `ORIGIN 0x00030000, LENGTH 0xE60000` (`target/u64ii/riscv/ultimate/linker.x`).
+  and refuses a length above `MAX_APPL_SIZE` = `0x1E0000 - 12` (`software/bootrom/bootrom.c`). The linker
+  script of the application is the SDK's.
 - **ITU capability word:** `0x25E40A02` on the C64U (50T) build since T56 (`top.v`: `{2'b00, FPGA_TYPE, 28'h5E40A02}`; bit 11 is the drive as a 1571/1581; before it `0x25E40202`; bits
   29:28 are the FPGA type).
 - **TRX register block** at `TRX_IO_BASE`, ID "TRX2": `CAPS` (+0x004) `0xFF`, `CAPS2` (+0x005) `0xF7`, `CAPS3`
@@ -244,17 +222,17 @@ code; the generic coreapp's use of each is MultiCore T104.2.
 
 ## 9. What each side may change alone
 
-- TRX64-Ultimate: the gateware, Gideon's application including its config code, the update packages, its own CI.
+- TRX64-Ultimate: the gateware, the code of `trx64u`'s features (§10), its own CI.
 - MultiCore: `cor_pack.py`, `core.toml`, the `.cfw` container rules, the host, the generic coreapp, the pins.
 - A change that moves the other's ground — the hand-over layout or address, the core folder rule, the package's
-  file names, the manifest's fields, the start file (including Gideon's application leaving it alone, §7), the
+  file names, the manifest's fields, the start file, the
   application's address map or any other item of §8 — is announced before it is pushed.
 
 ## 10. The split since T239.3 (MultiCore T239.3 D21, D44)
 
 - **TRX64-Ultimate owns** the bitstream, `trx64u`'s TOML A and TOML B, its menu and the code of its features (the
   Timewarp ring, the monitor, the U64 registers, UCI). It builds them with MultiCore's SDK as `trx64u`'s app and
-  libraries. MultiCore's package takes `trx64u.cor` unchanged, by its SHA-256 (T239.3 P1-8); `trx64g.cor` is out of it (T285).
+  libraries. MultiCore's package takes `trx64u.cor` unchanged, by its SHA-256 (T239.3 P1-8).
 - **MultiCore owns** the host, the base (the service, the API, the generic modules) and the SDK, each versioned
   (base API x.y, SDK x.y.z).
 - A feature change on TRX64-Ultimate's side is TRX64-Ultimate's own change, made against the SDK version it pins.
