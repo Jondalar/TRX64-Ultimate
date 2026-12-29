@@ -32,8 +32,8 @@ The run, in a work directory made for it (--work: a new or empty directory, else
    there. The control port (docs/specs/S08) and the forwards of the guest's TCP 80 (REST) and 4312 (the monitor library's TRX64
    runtime server) are on free ports of 127.0.0.1.
  - It waits for READY. from the C64 the application started (wait_ready: ue2emu's C64 shows READY. before the core's start) and
-   prints the screen with the times of the steps; exports the list (when the service asks for a token, as it does when the core
-   folder exists, POST /v1/ui/grant gets one); checks that none of the Ultimate's REST routes answers (issue #69, no_ultimate_rest); sends a JSON-RPC ping over WebSocket to TCP 4312 with that token (t=) and client=emu,
+   prints the screen with the times of the steps; exports the list (with the access key: the service asks for one when the core
+   folder exists, and a made-up one, KEY, lies in the emulated flash as the host keeps it); checks that none of the Ultimate's REST routes answers (issue #69, no_ultimate_rest); sends a JSON-RPC ping over WebSocket to TCP 4312 with that token (t=) and client=emu,
    prints the answer and checks its "device" and "limits" (U46 P2, u46_ping: the core's name and version are the .cor's, the firmware's
    the same as "build" says, the video's canvas the stream's frame); checks the handshake (U46 P1, u46_handshake: under the gate an upgrade without t= is refused with -32010 and one
    with a wrong t= with -32011, both close 1008 and hold nothing; with t= and client=emu the ping answers, and a second connection
@@ -279,6 +279,68 @@ def stop_group(proc, wait_s):
     return proc.poll()
 
 
+KEY = "trx_MadeUpKeyForTheTestsNotARealOne01234"     # the board's access key (MultiCore T360 D17, D18), made up: "trx_" and 36 letters and digits
+FAT_SECTOR = 4096
+
+
+def fat12_key(img, base, data):
+    """Writes /trx/ui.token into the FAT12 volume at `base` of the flash image `img`, as the firmware formatted it: one FAT, 4096-byte sectors, no
+    folder trx yet. ui.token is no 8.3 name: a long-name entry and its alias UI~1.TOK."""
+    spc, reserved, fats, nroot, total = struct.unpack_from("<BHBHH", img, base + 13)
+    fatsz = struct.unpack_from("<H", img, base + 22)[0]
+    if struct.unpack_from("<H", img, base + 11)[0] != FAT_SECTOR or fats != 1:
+        raise Failed("the flash volume at %#x is not laid out as the firmware formats it" % base)
+    fat, root = base + reserved * FAT_SECTOR, base + (reserved + fatsz) * FAT_SECTOR
+    data0, size = root + nroot * 32, spc * FAT_SECTOR
+    clusters = (total - (data0 - base) // FAT_SECTOR) // spc
+
+    def take(content):
+        """One free cluster with this content (what goes in here fits one), its chain ended."""
+        for n in range(2, clusters + 2):
+            at = fat + n * 3 // 2
+            w = struct.unpack_from("<H", img, at)[0]
+            if (w >> 4 if n & 1 else w & 0xFFF) == 0:
+                struct.pack_into("<H", img, at, w | (0xFFF0 if n & 1 else 0x0FFF))
+                img[data0 + (n - 2) * size:data0 + (n - 1) * size] = content.ljust(size, b"\0")
+                return n
+        raise Failed("the flash volume is full")
+
+    def dirent(name, attr, first, length, lower=0):
+        return name + bytes([attr, lower]) + bytes(13) + struct.pack("<HI", first, length)
+
+    names = [bytes(img[e:e + 11]) for e in range(root, root + nroot * 32, 32)]
+    if b"TRX        " in names:
+        raise Failed("the flash volume has a folder trx already")
+    slot = next(i for i, n in enumerate(names) if n[0] in (0, 0xE5))
+    alias = b"UI~1    TOK"
+    ck = 0
+    for c in alias:
+        ck = ((ck & 1) << 7) + (ck >> 1) + c & 0xFF
+    u = "ui.token".encode("utf-16le") + b"\0\0"
+    u += b"\xFF" * (26 - len(u))
+    long_name = b"\x41" + u[:10] + bytes([0x0F, 0, ck]) + u[10:22] + b"\0\0" + u[22:]
+    key = take(data)
+    folder = take(b"")
+    at = data0 + (folder - 2) * size
+    entries = dirent(b".".ljust(11), 0x10, folder, 0) + dirent(b"..".ljust(11), 0x10, 0, 0) + long_name + dirent(alias, 0x20, key, len(data))
+    img[at:at + len(entries)] = entries
+    img[root + slot * 32:root + slot * 32 + 32] = dirent(b"TRX        ", 0x10, folder, 0, 0x08)      # 0x08: the name in lower case (FatFs)
+
+
+def key_flash(work):
+    """The board's flash for the run: the volume the make_sd run formatted, with the access key where the host keeps it (/Flash/trx/ui.token)."""
+    with open(os.path.join(work, "mk_sd", "flash.bin"), "rb") as f:
+        img = bytearray(f.read())
+    at = [o for o in range(0, len(img), FAT_SECTOR) if img[o:o + 11] == b"\xEB\xFE\x90MSDOS5.0"]
+    if len(at) != 1:
+        raise Failed("the flash of the SD volume run holds %d FAT volumes, not one" % len(at))
+    fat12_key(img, at[0], KEY.encode("ascii"))
+    path = os.path.join(work, "flash.bin")
+    with open(path, "wb") as f:
+        f.write(img)
+    return path
+
+
 def make_sd(base, work):
     """An empty FAT volume for the SD card: ue2emu builds it from a directory for a stick; the image is taken once that run ends."""
     src, mk = os.path.join(work, "sd_src"), os.path.join(work, "mk_sd")
@@ -436,8 +498,7 @@ POST_TIMEOUT = 120                                                          # s;
 # ---- REST -----------------------------------------------------------------------------------------------------------------------------
 class Rest:
     """The application's REST service on the forwarded TCP 80. No connection yet and 503 "starting" (rest.cc's start gate) are
-    waited out until the deadline; a 401 is answered with a token from POST /v1/ui/grant (busy: 503, waited out too), which the
-    service hands out while no token file exists."""
+    waited out until the deadline. The first call goes out without the access key: a service that asks for one (401) gets KEY from then on."""
 
     def __init__(self, port, mon_port, deadline):
         self.base = "http://127.0.0.1:%d" % port
@@ -472,11 +533,8 @@ class Rest:
     def get(self, path):
         status, body = self._until("GET", path)
         if status == 401 and self.token is None:
-            g, gbody = self._until("POST", "/v1/ui/grant")
-            if g != 200:
-                raise Failed("GET %s asks for a token; POST /v1/ui/grant: %s %s" % (path, g, gbody[:300].decode("utf-8", "replace")))
-            self.token = json.loads(gbody.decode("utf-8"))["token"]
-            say("rest: the service asks for a token; POST /v1/ui/grant gave one")
+            self.token = KEY
+            say("rest: the service asks for the access key: the one in the flash")
             status, body = self._until("GET", path)
         if status != 200:
             raise Failed("GET %s: %s %s" % (path, status, body[:300].decode("utf-8", "replace")))
@@ -2715,7 +2773,7 @@ def run(args, work, state):
     sd = make_sd(base, work)
 
     ctl_port, rest_port, mon_port = free_ports(3)
-    cmd = base + ["--flash", os.path.join(work, "flash.bin"), "--usb-dir", stick, "--usb-dir-work", os.path.join(work, "usbwork"),
+    cmd = base + ["--flash", key_flash(work), "--usb-dir", stick, "--usb-dir-work", os.path.join(work, "usbwork"),
                   "--sd", sd, "--headless", "--speed", "max", "--control", "127.0.0.1:%d" % ctl_port, "--net", "user",
                   "--hostfwd", "tcp:127.0.0.1:%d:80,tcp:127.0.0.1:%d:4312" % (rest_port, mon_port),
                   "--handover", "path=/Usb0/cores/%s.cor,core=%s,id=%s,version=%s" % (cid, name, cid, version),
