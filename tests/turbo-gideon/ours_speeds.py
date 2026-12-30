@@ -2,8 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """The speed table of docs/turbo-measurements-gideon.md on our core, side by side with Gideon's.
 
-    TM_IP=<board> TM_PRG_LOCAL=tests/turbo-gideon/turbomeas.prg TM_HOLD_WAIT=5 \
-        tests/turbo-gideon/ours_speeds.py [d011]
+    tests/turbo-gideon/ours_speeds.py [d011]
 
 Sets Turbo Control = U64 Turbo Registers, starts turbomeas.prg (tm.run) and measures every
 $D031 index with bit 7 = 1 (no stalls) and 0 over 2 s of CIA 1 TOD, as tm.measure does.

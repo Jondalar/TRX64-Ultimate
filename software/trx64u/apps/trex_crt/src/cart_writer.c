@@ -300,6 +300,17 @@ static const flash_chip_info_t *detect_flash_cart(cart_writer_t *w)
         return &easyflash_info;
     }
 
+    // C64MegaCart: told by its $DF00 alone, so an erased one is found as well
+    if (cart_detect_megacart(&w->base)) {
+        if (cart_megacart_is_large()) {
+            cart_notify("This C64MegaCart has more\n"
+                        "than 256 banks. Writing it\n"
+                        "is not supported.");
+            return NULL;
+        }
+        return &megacart_info;
+    }
+
     // Check $DE00 banking (the remaining flash carts all use it)
     uint8_t ref[256], buf[256];
     cart_switch_bank(0, 0);
@@ -331,19 +342,6 @@ static const flash_chip_info_t *detect_flash_cart(cart_writer_t *w)
         if (memcmp(e000_before, e000_after, 16) != 0) {
             LOG("[CartWriter] MegaByter confirmed (%d banks)\n", banks);
             return &megabyter_info;
-        }
-    }
-
-    // C64MegaCart ($DF00=$C0 Ultimax) — needs ≥256 banks
-    if (banks >= 256) {
-        uint8_t e000_before[16], e000_after[16];
-        C64_READ(0xE000, e000_before, 16);
-        C64_POKE(0xDF00, 0xC0);
-        C64_READ(0xE000, e000_after, 16);
-        C64_POKE(0xDF00, 0x00);
-        if (memcmp(e000_before, e000_after, 16) != 0) {
-            LOG("[CartWriter] C64MegaCart confirmed (%d banks)\n", banks);
-            return &megacart_info;
         }
     }
 
@@ -670,10 +668,17 @@ static FRESULT flash_chip_erase(cart_writer_t *w)
     flash_unlock(w);
     C64_POKE(chip->cmd_addr_1, 0x10);
 
+    // C64MegaCart: the flash answers at $8000 in 8K mode only, never at $E000
+    uint16_t erase_poll = chip->cmd_addr_1;
+    if (chip->mode_type == FLASH_MODE_DF00) {
+        exit_flash_mode(w);
+        erase_poll = 0x8000 | (chip->cmd_addr_1 & 0x1FFF);
+    }
+
     bool done = false;
     for (int sec = 0; sec < 120 && !done; sec++) {
         uint8_t sample = 0;
-        done = poll_erased_for_a_second(chip->cmd_addr_1, &sample);
+        done = poll_erased_for_a_second(erase_poll, &sample);
         if (sec < 5 || (sec % 10) == 0)
             LOG("[CartWriter] ROML erase: %ds, read=$%02X %s\n", sec + 1, sample, done ? "DONE" : "...");
 
@@ -760,6 +765,13 @@ static FRESULT flash_program_byte(cart_writer_t *w, uint16_t addr, uint8_t val)
     }
 
     C64_POKE(addr, val);
+    if (w->chip->mode_type == FLASH_MODE_DF00) {
+        // C64MegaCart: written through $E000, read back at $8000 in 8K mode
+        exit_flash_mode(w);
+        bool ok = flash_poll(0x8000 | (addr & 0x1FFF), val);
+        enter_flash_mode(w);
+        return ok ? FR_OK : FR_DISK_ERR;
+    }
     return flash_poll(addr, val) ? FR_OK : FR_DISK_ERR;
 }
 

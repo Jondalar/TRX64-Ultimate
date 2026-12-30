@@ -166,6 +166,8 @@ served; neither is listed in `ping`.
 
 ### 3.7 Streams
 
+**Changed by [U52](U52-like-the-emulator.md) D6:** the target is the connection's own computer, `ip` is not used, `stream.start_to` is not called. Below: as built in P3.
+
 | Method | Params | Result | Device | Refusals |
 |---|---|---|---|---|
 | `stream/start` | `kind` "video" / "audio", `ip`, `port` (11000 + id) | `{kind, dest, message}`: `dest` "<ip>:<port>", `message` the op's ("Streaming to <ip>:<port>", `netops.cc:281`) | op `stream.start_to(0 or 1, "<ip>:<port>", 0)` (MultiCore `coreapp/src/netops.cc:320`, `:367`; default port `:233`) | another or no `kind` -32602; no `ip` or an empty one -32602 (the op would stream to the configured host, `netops.cc:231`); an `ip` with a character outside `A-Za-z0-9.-` -32602 (the op cuts `dest` at its first `:` and resolves the host, `netops.cc:231-247`, so a port in `ip` would be taken as the port); a `port` that is not a number 1-65535 -32602; a `dest` over 36 characters -32602 (`ops_trx64u.txt:73`); the op's refusal -32013 with its message ("No network link", "No valid IP address yet", "The host ... could not be resolved", "The MAC of ... could not be found", `netops.cc:219-275`) |
@@ -212,6 +214,8 @@ None of -32010 to -32015 is used in trxmon or in the TRX64 daemon (which uses -3
 "limits": { "max_upload": 8454144, "max_chunk": 11904 }
 ```
 
+[U52](U52-like-the-emulator.md) adds `max_frame`, `stores` and `stream_to_caller` to `limits`.
+
 The core version is not reachable at run time through the SDK (it is the base's `CoreCtx::core_version`, MultiCore `coreapp/src/ctx.h:48`, in
 no table): pack_cor.sh writes its `--version` into `build/app/corever.h` (`TRX64U_CORE_VERSION`), as it makes the headers of setting.cc and
 twbar.cc, and refuses a version with characters outside `A-Za-z0-9.+_-`; CI passes `--version` already (`ci/lane.sh` package, `ci/cor.sh`:
@@ -220,6 +224,8 @@ canvas 384 x 272 also at 60 Hz; since P2 it is `rpc_identity()` (rpc.h; also `se
 stream's frame, 384 x 240 at 60 Hz (`udp_stream.v` `LINES_60`).
 
 ### 3.10 Uploads
+
+[U52](U52-like-the-emulator.md) D1, D3 and D8 add the store in RAM, binary frames and the times.
 
 | Method | Params | Result | Refusals |
 |---|---|---|---|
@@ -234,7 +240,7 @@ stream's frame, 384 x 240 at 60 Hz (`udp_stream.v` `LINES_60`).
   volume is named in our code. With `trx64u.cor` in `cores` of the SD card, as on Alex's board: `/SD/cores/trx64u/c64re`; in the emulator
   `/Usb0/cores/trx64u/c64re`. devrpc.cc makes it (`SvcFs::mkdir`) at the first `upload/begin`. A core not started from a `.cor` has no
   folder: uploads are refused. The files stay across a power-off. A disk the game writes keeps its writes while it is mounted; once it is
-  unmounted, the next `upload/begin` removes it (no `download/*` yet, §8).
+  unmounted, the next `upload/begin` removes it; `download/*` (§3.11) hands it back before.
 - **Names.** `<n>-<name>`: `n` is one more than the highest of the uploads since the start and the `<n>-` names the cleanup left in the
   folder (so a held file's name is never given again after a restart); `name` is the last part of the given name (after its last `/` or
   `\`), every character outside `A-Za-z0-9._-` made `_`, at most 48 characters (a longer one loses the end of its stem and keeps an
@@ -259,6 +265,19 @@ stream's frame, 384 x 240 at 60 Hz (`udp_stream.v` `LINES_60`).
   pass 190 (the folder `/SD/cores/trx64u/c64re` and a name of at most 64 make 87). It lists 16 entries at a time (`SvcFs::list_long`, whole names, base 3.3; else `SvcFs::list`)
   until a pass removes nothing. `upload/abort`, a failed write, a hash mismatch, a failed rename and the holder's end (D9) remove the open
   upload's file.
+
+### 3.11 Downloads (U51)
+
+[U52](U52-like-the-emulator.md) D2 and D3 add frames and the content of a mounted medium as it is now.
+
+| Method | Params | Result | Refusals |
+|---|---|---|---|
+| `download/begin` | `path` | `{id, size, max_chunk}`, `id` "d<n>" | no `path` -32602; a download open already, no such file, a folder, a file over 4 GB, a file that cannot be opened -32013; no memory -32014 |
+| `download/chunk` | `id`, `offset` | `{offset, bytes, data_b64, last}` | an `id` that is not the open download's -32602; `offset` not the bytes answered so far -32602; a failed read -32013, the download ended; no memory -32014 |
+| `download/end` | `id`, `remove` | `{path, bytes, complete, sha256, removed}` | an `id` that is not the open download's -32602 |
+
+Any file of the device, by its path. `sha256` covers the bytes answered. `remove: true` removes the file when every byte was answered and neither drive A
+nor the cartridge slot holds it. `download/end` before the last chunk gives the download up. The holder's end closes it.
 
 ## 4. Parts
 
@@ -349,7 +368,7 @@ Found on the way (no code changed here):
 
 ## 8. Out of scope
 
-- `download/*` (a written disk handed back): later.
+- `download/*`: built with U51 (§3.11).
 - mDNS, the UDP ident, anything on port 80 for C64RE.
 - More than one client: no fan-out, no multiplexing.
 - REST: the base's REST stays as MultiCore built it (T268); trx64u adds nothing there.

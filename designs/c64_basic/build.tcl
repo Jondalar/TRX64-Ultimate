@@ -131,10 +131,15 @@ read_verilog bling_io.v case_leds.v reu_ddr_map.v ui_buttons.v
 # U29: pot_pins (PADDLE_DIS / PADDLE_ADJ) lives in the file whose pot_port the core reads ($trxsid/rtl, core_read)
 read_verilog $trxsid/rtl/pot_port.v
 # Gideon's RISC-V and the blocks around it (vendor/gideon), our boot ROM package
-# for his bootrom_8k, his 1541 drive (drive_unit.vhd, drive_mem.vhd), his
+# for his bootrom_8k, his multi-mode drive (mm_drive/: MultiCore's cbm_drive, a
+# 1541, 1571 or 1581, T56; drive_unit.vhd, drive_mem.vhd), his
 # command interface (the UCI, uci_unit.vhd), and ultimate_sys.vhd that puts
 # them together.
 set g ../../vendor/gideon/fpga
+# mm_drive/cia_registers.vhd uses his tl_string_util_pkg (hstr in its reports). A line of its own: the benches that take the
+# list below (dma_bus, input, eth, ultsys) analyse VHDL-2008 and bring their subset (sim/usb/tl_string_util_pkg.vhd); his file
+# is VHDL-93 ("default" is a name there).
+read_vhdl -library work $g/../target/simulation/packages/vhdl_source/tl_string_util_pkg.vhd
 read_vhdl -library work [list \
   $g/ip/busses/vhdl_source/io_bus_pkg.vhd $g/ip/busses/vhdl_source/mem_bus_pkg.vhd \
   $g/ip/busses/vhdl_source/io_bus_splitter.vhd $g/ip/busses/vhdl_source/mem_bus_arbiter_pri_32.vhd \
@@ -190,11 +195,12 @@ read_vhdl -library work [list \
   $g/6502n/vhdl_source/proc_core.vhd $g/6502n/vhdl_source/cpu6502.vhd \
   $g/ip/memory/vhdl_source/pseudo_dpram_8x32.vhd pseudo_dpram_8x32_x7.vhd \
   $g/io/sigma_delta_dac/vhdl_source/noise_generator.vhd \
-  $g/1541/vhdl_source/c1541_pkg.vhd $g/1541/vhdl_source/via6522.vhd $g/1541/vhdl_source/cpu_part_1541.vhd \
+  $g/1541/vhdl_source/c1541_pkg.vhd $g/1541/vhdl_source/via6522.vhd \
   $g/1541/vhdl_source/c1541_timing.vhd $g/1541/vhdl_source/floppy_param_mem.vhd \
   $g/1541/vhdl_source/floppy_mem.vhd $g/1541/vhdl_source/floppy_stream.vhd $g/1541/vhdl_source/floppy.vhd \
-  $g/1541/vhdl_source/floppy_sound.vhd $g/1541/vhdl_source/drive_registers.vhd \
-  $g/1541/vhdl_source/c1541_drive.vhd drive_mem.vhd drive_unit.vhd \
+  $g/1541/vhdl_source/floppy_sound.vhd mm_drive/cia_pkg.vhd mm_drive/cia_timer.vhd mm_drive/cia_registers.vhd \
+  mm_drive/stepper.vhd mm_drive/wd177x.vhd mm_drive/drive_registers.vhd mm_drive/mm_drive_cpu.vhd mm_drive/mm_drive.vhd \
+  drive_mem.vhd drive_unit.vhd \
   $g/1541/vhdl_source/bin2gcr.vhd $g/1541/vhdl_source/gcr2bin.vhd $g/1541/vhdl_source/gcr_codec.vhd \
   $g/ip/busses/vhdl_source/mem_bus_arbiter_pri.vhd $g/ip/busses/vhdl_source/mem_to_mem32.vhd \
   $g/ip/busses/vhdl_source/slot_bus_pkg.vhd $g/ip/synchroniser/vhdl_source/synchronizer_gzw.vhd \
@@ -236,6 +242,24 @@ if {[llength $rdy_nets] == 1} {
 } else {
   puts "=== T29: WARNING cpu_rdy net not found ([llength $rdy_nets]), no multicycle path"
 }
+# T56 (docs/specs/T56-drive-1571-1581.md 5.1): the drive's CPU steps on cpu_clk_en, at most every second tick_4MHz
+# (c1541_timing), 50 cpu_clk periods apart. Its registers change only there, and the registers of the CPU, the VIAs, the
+# CIA and the WD177x take what follows from them only at the next step (or, a chip's data_out, take it again on every
+# clock until then): two clocks. NOT the memory state machine of mm_drive_cpu: it takes the address one clock after the step.
+# The WD177x's transfer_addr is still for at least one clock before mem_request rises, and nothing takes it without the
+# request: two clocks.
+set drv ult/i_drive/i_drive/i_cpu
+set drv_cpu [get_cells -quiet -hier -filter "NAME =~ $drv/cpu/* && IS_SEQUENTIAL"]
+set drv_to  [get_cells -quiet -hier -filter "IS_SEQUENTIAL && (NAME =~ $drv/cpu/* || NAME =~ $drv/via1/* || NAME =~ $drv/via2/* || NAME =~ $drv/i_cia1/* || NAME =~ $drv/i_wd177x/*)"]
+set drv_wda [get_cells -quiet -hier -filter "NAME =~ $drv/i_wd177x/transfer_addr_reg* && IS_SEQUENTIAL"]
+if {[llength $drv_cpu] == 0 || [llength $drv_to] == 0 || [llength $drv_wda] == 0} {
+  error "T56: the drive's registers were not found (cpu [llength $drv_cpu], to [llength $drv_to], wd [llength $drv_wda])"
+}
+set_multicycle_path 2 -setup -from $drv_cpu -to $drv_to
+set_multicycle_path 1 -hold  -from $drv_cpu -to $drv_to
+set_multicycle_path 2 -setup -from $drv_wda
+set_multicycle_path 1 -hold  -from $drv_wda
+puts "=== T56: drive CPU paths ([llength $drv_cpu] to [llength $drv_to] cells) and WD177x address ([llength $drv_wda] cells) timed with two clocks"
 # The C64's RAM/ROM block RAMs carry three clocks (gclk on port A, clk and clk2x on port B and
 # the staging). With 70 block RAMs of 75 in use the placer put some of them into clock region
 # X1Y0, which already holds the DDR2, GTP, USB and Ethernet clocks, and failed with "13 clocks in a
@@ -249,7 +273,8 @@ resize_pblock pb_c64mem -add {CLOCKREGION_X0Y0:CLOCKREGION_X0Y2 CLOCKREGION_X1Y1
 write_checkpoint -force $bdir/opt.dcp
 
 # One implementation pass: place, phys_opt, route, phys_opt. Returns the worst setup slack,
-# or -1000.0 when the placer gives up ([Place 30-99] "failed to commit all instances": the
+# or -1000.0 when the pass is given up: placed, but worse than -1.0 ns before the router (T56: such a pass routed for
+# 2.2 hours, its WNS worse in each iteration, until CI's limit), or the placer gives up ([Place 30-99] "failed to commit all instances": the
 # 60 Hz sync change of av_out.v tipped ExtraTimingOpt into it, U23 2026-12-01).
 proc impl_pass {place_dir} {
   if {[catch {place_design -directive $place_dir} e]} {
@@ -257,6 +282,12 @@ proc impl_pass {place_dir} {
     return -1000.0
   }
   phys_opt_design -directive AggressiveExplore
+  set p [get_timing_paths -setup -max_paths 1]
+  if {[llength $p] != 0 && [get_property SLACK $p] < -1.0} {
+    puts "=== impl pass ($place_dir): not routed, WNS [get_property SLACK $p] ns after the placement; the worst paths:"
+    report_timing -delay_type max -max_paths 10 -nworst 1 -sort_by slack -path_type summary
+    return -1000.0
+  }
   route_design -directive Explore
   phys_opt_design -directive AggressiveExplore
   set p [get_timing_paths -setup -max_paths 1]
@@ -288,7 +319,7 @@ if {$wns < 0} {
     }
     if {$w >= 0} { break }
   }
-  if {$best_dcp eq ""} { error "no implementation pass placed the design" }
+  if {$best_dcp eq ""} { error "no implementation pass placed the design well enough to route it" }
   open_checkpoint $best_dcp
   puts "=== kept: $best_dcp (WNS $best ns)"
 }

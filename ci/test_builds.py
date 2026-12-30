@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
 """U20 B: the scripts that read and write the builds repository, run against a fake GitHub API on 127.0.0.1 (no network, no token):
-ci/order.py (missing, published, draft; U27: Vivado on Hetzner empties the builder's order), ci/fetch_bits.py (a good entry, the cache record reused, a wrong digest, a SHA256SUMS that lists a missing asset,
+ci/order.py (missing, published, draft, per FPGA part), ci/fetch_bits.py (a good entry, the cache record reused, a wrong digest, a SHA256SUMS that lists a missing asset,
 a draft), ci/publish_release.py (a ref that publishes nothing, a tag without our prefix, a pull request event, main: draft -> published, the same files
 again, other files refused, a manifest.json that does not name the files), tools/builds.py fetch (a good asset, a wrong digest).
-U27: ci/publish_bits.py (a Hetzner build published in the builder's form: tag, name, body, pre-release, assets, reports.tar.gz, SHA256SUMS; ci/fetch_bits.py
+U27: ci/publish_bits.py (a build published: tag, name, body, pre-release, assets, reports.tar.gz, SHA256SUMS; ci/fetch_bits.py
 takes it; an entry that is not this tree's, a wrong from, a missing bitstream, negative WNS, a link refused; a published release left as it is).
-U20 D22, the sub-app beside the .cor: ci/prerelease.sh staging trx64u.cor and trex_crt.u2a with manifest.json and SHA256SUMS (and refusing an
+U20 D22, the sub-app beside the .cor: ci/prerelease.sh staging trx64u.cor, trx64u_100T.cor and trex_crt.u2a with manifest.json and SHA256SUMS (and refusing an
 artifact without it); tools/release_trx64u.sh on a pre-release of a small .cor made here (good; the sub-app missing, a sub-app that is not the one
 the .cor carries, a manifest.json size that is not the file's: stopped); software/trx64u/tools/emu_ops.py's reader of record 8 on that .cor. The online
 search is no file since base 4.0 (MultiCore T239.3 D58): it is linked into the app.
@@ -32,6 +32,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 REPO = "owner/builds"
 KEY = "c64u-0123456789abcdef"
+KEY100 = "c64u_100t-fedcba9876543210"
 
 
 class Fake:
@@ -157,17 +158,18 @@ def u2a(name, body):
     return bytes(h) + body
 
 
-def small_cor(version, files):
+def small_cor(version, files, fpga="xc7a50t", app=b"APP"):
     """A .cor as cor_pack.py lays it out (header, records 1, 3, 8), with nothing in it but what the release tool and emu_ops.py read."""
     def rec(t, v):
         return struct.pack("<II", t, len(v)) + v
-    man = json.dumps({"id": "trx64u", "name": "TRX64U", "version": version, "app_load": 0, "app_entry": 0}).encode()
+    man = json.dumps({"id": "trx64u", "name": "TRX64U", "version": version, "app_load": 0, "app_entry": 0,
+                      "fpga": fpga, "idcode": {"xc7a50t": "0362c093", "xc7a100t": "03631093"}[fpga]}).encode()
     r8 = b"TRXF" + struct.pack("<II", 1, len(files))
     for path, data in files:
         body = struct.pack("<HHI", len(path), 1, len(data)) + struct.pack("<III", 7, 0, 1) + path.encode() + data
         body += b"\0" * (-len(body) % 4)
         r8 += struct.pack("<I", len(body)) + body
-    body = rec(1, man) + rec(3, b"APP") + rec(8, r8)
+    body = rec(1, man) + rec(3, app) + rec(5, b"BIT " + fpga.encode()) + rec(8, r8)
     return b"TRXCOR01" + struct.pack("<I", len(body)) + body
 
 
@@ -206,42 +208,34 @@ def main():
 
     with tempfile.TemporaryDirectory() as td:
         keys = os.path.join(td, "keys")
-        open(keys, "w").write(KEY + "\n")
-        plan = os.path.join(td, "plan.json")
-        json.dump({"version": 1}, open(plan, "w"))
+        open(keys, "w").write(KEY + "\n" + KEY100 + "\n")
         base = {"MC_BUILDS_REPO": REPO, "BUILDS_TAG_PREFIX": "fw-", "BUILDS_API": api, "PUBLISH_API": api}
 
         # ci/order.py
-        wo = os.path.join(td, "wo.json")
-        oenv = dict(base, ORDER_KEYS=keys, PLAN_JSON_FILE=plan, WORK_ORDER_OUT=wo, ORDER_SHA="a" * 40)
-        r = run(["ci/order.py"], oenv)
-        expect("order: no release -> missing", r, 0, "1 of 1 needed entries are missing: " + KEY)
-        if r.returncode == 0 and json.load(open(wo)) != {"version": 1, "sha": "a" * 40, "lanes": ["bits:c64_basic"], "entries": [KEY]}:
-            errs.append("order: work-order.json"); print("FAIL order: work-order.json %s" % open(wo).read())
+        gho = os.path.join(td, "gho")
+        oenv = dict(base, ORDER_KEYS=keys, GITHUB_OUTPUT=gho)
+
+        def order(label, names, env=oenv):
+            if os.path.exists(gho):
+                os.remove(gho)
+            missing = "[%s]" % ",".join('"%s"' % n for n in names)
+            r = run(["ci/order.py"], env)
+            expect("order: " + label, r, 0, "%d of 2 needed entries are missing: %s" % (len(names), " ".join(names) or "none"))
+            want = "missing=%s\nentries=%s\n" % ("true" if names else "false", missing)
+            if r.returncode == 0 and open(gho).read() != want:
+                errs.append("order: %s: outputs" % label); print("FAIL order: %s: outputs %s" % (label, open(gho).read()))
+        order("no release -> both parts missing", [KEY, KEY100])
         rid = fake.add("fw-bit-" + KEY, {"c64_basic.bit": b"BIT", "from": b"abcd1234\n"}, draft=True)
-        expect("order: a draft -> missing", run(["ci/order.py"], oenv), 0, "1 of 1 needed entries are missing")
+        order("a draft -> missing", [KEY, KEY100])
         fake.releases[rid]["draft"] = False
-        expect("order: published -> none missing", run(["ci/order.py"], oenv), 0, "0 of 1 needed entries are missing")
-        expect("order: another prefix -> missing", run(["ci/order.py"], dict(oenv, BUILDS_TAG_PREFIX="xx-")), 0, "1 of 1 needed")
+        order("the XC7A50T published -> only the XC7A100T is missing", [KEY100])
+        rid100 = fake.add("fw-bit-" + KEY100, {"c64_basic.bit": b"BIT1", "from": b"abcd1234\n"})
+        order("both published -> none missing", [])
+        order("another prefix -> missing", [KEY, KEY100], dict(oenv, BUILDS_TAG_PREFIX="xx-"))
         open(os.path.join(td, "badkeys"), "w").write("host-0123456789abcdef\n")
         expect("order: a name that is not ours", run(["ci/order.py"], dict(oenv, ORDER_KEYS=os.path.join(td, "badkeys"))), 1, "not an entry name")
-        # U27: with Vivado on Hetzner the builder's order is empty, the dispatcher's outputs still name the missing entry
-        fake.releases[rid]["draft"] = True
-        gho = os.path.join(td, "gho")
-        r = run(["ci/order.py"], dict(oenv, ORDER_HOST="hetzner", GITHUB_OUTPUT=gho))
-        expect("order: hetzner -> the builder's order is empty", r, 0, "Vivado runs on Hetzner")
-        if r.returncode == 0 and (json.load(open(wo)) != {"version": 1, "sha": "a" * 40, "lanes": [], "entries": []}
-                                  or open(gho).read() != "missing=true\nentries=[\"%s\"]\n" % KEY):
-            errs.append("order: hetzner"); print("FAIL order: hetzner: %s / %s" % (open(wo).read(), open(gho).read()))
-        # U43: a fork's pull request builds no gateware: the order is empty, the outputs still name the missing entry
-        os.remove(gho)
-        r = run(["ci/order.py"], dict(oenv, ORDER_HOST="none", GITHUB_OUTPUT=gho))
-        expect("order: none -> the builder's order is empty", r, 0, "No Vivado in this run")
-        if r.returncode == 0 and (json.load(open(wo)) != {"version": 1, "sha": "a" * 40, "lanes": [], "entries": []}
-                                  or open(gho).read() != "missing=true\nentries=[\"%s\"]\n" % KEY):
-            errs.append("order: none"); print("FAIL order: none: %s / %s" % (open(wo).read(), open(gho).read()))
-        expect("order: an unknown host is refused", run(["ci/order.py"], dict(oenv, ORDER_HOST="aws")), 1, "not builder, hetzner or none")
-        fake.releases[rid]["draft"] = False
+        fake.releases.pop(rid100)
+        open(keys, "w").write(KEY + "\n")        # the fetch and publish tests below look at one entry
 
         # ci/fetch_bits.py
         fake.releases.pop(rid)
@@ -290,7 +284,7 @@ def main():
         if os.path.exists(os.path.join(td, "x")):
             errs.append("builds: the refused file was written"); print("FAIL builds: the refused file was written")
 
-        # ci/publish_bits.py (U27): a Hetzner build in the builder's form, which ci/fetch_bits.py takes
+        # ci/publish_bits.py (U27): a Hetzner build published, which ci/fetch_bits.py takes
         fake.releases.clear()
         hz = os.path.join(td, "hz")
         sha = "d" * 40
@@ -340,9 +334,22 @@ def main():
                                                                     "c64_basic.vivado.log.gz", "ddr2_test.timing.rpt"))]
                   and [x.split("  ")[1] for x in sums] == sorted(n for n in want_assets if n != "SHA256SUMS")
                   and all(hashlib.sha256(data[x.split("  ")[1]]).hexdigest() == x.split("  ")[0] for x in sums))
-            print("%s publish_bits: reports.tar.gz and SHA256SUMS in the builder's form" % ("ok  " if ok else "FAIL"))
+            print("%s publish_bits: reports.tar.gz and SHA256SUMS" % ("ok  " if ok else "FAIL"))
             if not ok:
                 errs.append("publish_bits: reports.tar.gz and SHA256SUMS"); print("     %s / %s" % (mem, sums))
+        # U54: the XC7A50T is there, the XC7A100T was not built: --present publishes what is there; without it the call fails
+        open(keys, "w").write(KEY + "\n" + KEY100 + "\n")
+        both = ['["%s","%s"]' % (KEY, KEY100)]
+        expect("publish_bits: an entry that is not there is refused", run(pb + both, benv), 1)
+        expect("publish_bits: --present leaves it out", run(pb + both + ["--present"], benv), 0, KEY100 + " was not built: left out")
+        expect("publish_bits: --present with nothing there is refused", run(pb + ['["%s"]' % KEY100, "--present"], benv), 1, "none of the entries")
+        e100 = os.path.join(hz, KEY100)
+        os.makedirs(e100)
+        for n, b in {"c64_basic.bit": b"BIT1", "key": KEY100[10:].encode() + b"\n", "from": sha[:8].encode() + b"\n", "wns.txt": b"c64_basic 0.133\n",
+                     "c64_basic.timing.rpt": b"T"}.items():
+            open(os.path.join(e100, n), "wb").write(b)
+        expect("publish_bits: the XC7A100T's entry holds c64_basic alone", run(pb + both + ["--present"], benv), 0, "published fw-bit-" + KEY100)
+        open(keys, "w").write(KEY + "\n")
         expect("publish_bits: a published release is left as it is", run(pb + ['["%s"]' % KEY], benv), 0, "left as it is")
         c3 = os.path.join(td, "bit-hz")
         r = run(["ci/fetch_bits.py"], dict(base, FETCH_KEYS=keys, CI_BIT_CACHE=c3))
@@ -355,8 +362,8 @@ def main():
         fake.releases.clear()
         st = os.path.join(td, "stage")
         os.makedirs(st)
-        assets = ("trex_crt.u2a", "trx64u.cor")
-        for n, b in zip(assets, (b"TREX", b"COR")):
+        assets = ("trex_crt.u2a", "trx64u.cor", "trx64u_100T.cor")
+        for n, b in zip(assets, (b"TREX", b"COR", b"COR1")):
             open(os.path.join(st, n), "wb").write(b)
 
         def stage_meta(sums=True, drop=()):
@@ -375,7 +382,7 @@ def main():
         expect("publish: another repository's run", run(pub + ["fw-main-bbbbbbbb"], dict(penv, GITHUB_REPOSITORY="fork/src")), 1, "belongs to")
         expect("publish: main without a token", run(pub + ["fw-main-bbbbbbbb"], dict(penv, BUILDS_TOKEN="")), 1, "BUILDS_TOKEN")
         r = run(pub + ["fw-main-bbbbbbbb"], penv)
-        expect("publish: main", r, 0, "(4 files)")
+        expect("publish: main", r, 0, "(5 files)")
         rel = [x for x in fake.releases.values() if x["tag_name"] == "fw-main-bbbbbbbb"]
         if len(rel) != 1 or rel[0]["draft"] or sorted(a["name"] for a in rel[0]["assets"]) != sorted(("SHA256SUMS", "manifest.json") + assets):
             errs.append("publish: the release"); print("FAIL publish: the release %s" % rel)
@@ -395,10 +402,10 @@ def main():
         head = subprocess.run(["git", "-C", ROOT, "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
         dl = os.path.join(td, "deliver")
         os.makedirs(dl)
-        delivered = ("trx64u.cor", "trex_crt.u2a", "trx64u.elf", "deliver.json")
-        for n, b in zip(delivered[:3], (b"COR", b"TREX", b"ELF")):
+        delivered = ("trx64u.cor", "trx64u_100T.cor", "trex_crt.u2a", "trx64u.elf", "deliver.json")
+        for n, b in zip(delivered[:4], (b"COR", b"COR1", b"TREX", b"ELF")):
             open(os.path.join(dl, n), "wb").write(b)
-        json.dump({"commit": head, "version": "0.4.2-dev+" + head[:8], "bitstream": {"entry": KEY}, "sdk": {"version": "0.0.1"}}, open(os.path.join(dl, "deliver.json"), "w"))
+        json.dump({"commit": head, "version": "0.4.2-dev+" + head[:8], "bitstream": {"entry": KEY}, "bitstream_100t": {"entry": KEY100}, "sdk": {"version": "0.0.1"}}, open(os.path.join(dl, "deliver.json"), "w"))
         write_sums(dl, delivered)
         pst = os.path.join(td, "pstage")
         prenv = dict(base, MC_SRC_REPO="owner/src", CI_DELIVER_IN=dl, CI_STAGE=pst, PRERELEASE_NO_PUBLISH="1", CI_BRANCH="main", CI_REF_TYPE="branch")
@@ -407,7 +414,8 @@ def main():
         m = json.load(open(os.path.join(pst, "manifest.json"))) if "manifest.json" in staged else {}
         sums = sorted(line.split()[1] for line in open(os.path.join(pst, "SHA256SUMS"))) if "SHA256SUMS" in staged else []
         if (staged != sorted(("SHA256SUMS", "manifest.json") + assets) or m.get("files") != manifest_files(pst, assets)
-                or sums != sorted(("manifest.json",) + assets) or m.get("commit") != head):
+                or sums != sorted(("manifest.json",) + assets) or m.get("commit") != head
+                or m.get("bitstream_100t") != {"entry": KEY100}):
             errs.append("prerelease: the staged files"); print("FAIL prerelease: the staged files %s, manifest %s, SHA256SUMS %s" % (staged, m, sums))
         write_sums(dl, [n for n in delivered if n != "trex_crt.u2a"])
         expect("prerelease: an artifact whose SHA256SUMS leaves out trex_crt.u2a is refused", run_sh(["ci/prerelease.sh"], prenv), 1, "does not list trex_crt.u2a")
@@ -420,6 +428,8 @@ def main():
         spec.loader.exec_module(emu_ops)
         trex = u2a("trex_crt", b"T" * 33)
         corb = small_cor("0.4.2-dev+cccccccc", [("apps/other.u2a", b"X" * 5), ("apps/trex_crt.u2a", trex)])
+        cor100 = small_cor("0.4.2-dev+cccccccc", [("apps/other.u2a", b"X" * 5), ("apps/trex_crt.u2a", trex)], "xc7a100t")
+        app2 = small_cor("0.4.2-dev+cccccccc", [("apps/other.u2a", b"X" * 5), ("apps/trex_crt.u2a", trex)], "xc7a100t", b"APP2")
         with open(os.path.join(td, "c.cor"), "wb") as f:
             f.write(corb)
         _, recs, _ = emu_ops.read_cor(os.path.join(td, "c.cor"))
@@ -440,8 +450,11 @@ def main():
             os.makedirs(os.path.join(out, "pkg-fw-main-cccccccc"))
             open(os.path.join(out, "pkg-fw-main-cccccccc", "trex_crt.u2a"), "wb").write(trex)  # a file of an earlier download must not count
             expect("release: " + label, run_sh(["tools/release_trx64u.sh", "fw-main-cccccccc", "--out", out], renv), rc, text)
-        good = {"trx64u.cor": corb, "trex_crt.u2a": trex}
-        release("a good pre-release", good, 0, "is the file the .cor carries")
+        good = {"trx64u.cor": corb, "trx64u_100T.cor": cor100, "trex_crt.u2a": trex}
+        release("a good pre-release", good, 0, "is the file both .cor files carry")
+        release("trx64u_100T.cor missing", {n: b for n, b in good.items() if n != "trx64u_100T.cor"}, 1, "has no trx64u_100T.cor")
+        release("the 50T's file under the 100T's name", dict(good, **{"trx64u_100T.cor": corb}), 1, "is of the xc7a50t")
+        release("two different apps", dict(good, **{"trx64u_100T.cor": app2}), 1, "record 3 differs")
         release("trex_crt.u2a missing", {n: b for n, b in good.items() if n != "trex_crt.u2a"}, 1, "has no trex_crt.u2a")
         release("a trex_crt.u2a the .cor does not carry", dict(good, **{"trex_crt.u2a": u2a("trex_crt", b"Q" * 33)}), 1, "apps/trex_crt.u2a the .cor's record 8")
         release("a size in manifest.json that is not the file's", good, 1, "trex_crt.u2a is not the file manifest.json names", size="trex_crt.u2a")

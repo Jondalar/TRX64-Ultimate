@@ -119,8 +119,15 @@ void cart_publish_target(const cart_base_t *cb, const char *name, int banks);
 // Bank switching (type-aware for multi-type dumper, 0 = plain $DE00)
 void cart_switch_bank(int bank, int crt_hw_type);
 
-// Cart presence detection: reads GAME/EXROM, returns false if no cart
+// Cart presence detection: reads GAME/EXROM, returns false if no cart. With both lines high it switches the cartridge
+// on first ($DE00 = $DF00 = 0): a program can have switched it off (C64MegaCart, GMod2).
 bool cart_detect_present(cart_base_t *cb);
+
+// C64MegaCart: $80 in $DF00 releases EXROM, $00 pulls it again. Needs an 8K cartridge that is on; must be called AFTER
+// cart_detect_easyflash() said no. Leaves it on (8K) in bank 0.
+bool cart_detect_megacart(const cart_base_t *cb);
+// The board with more than 256 banks: $DF00 bits 5:0 are bank bits there. Call after cart_detect_megacart().
+bool cart_megacart_is_large(void);
 
 // EasyFlash detection — $DF00 RAM test (definitive: only EF has RAM at $DF00)
 bool cart_detect_easyflash(void);

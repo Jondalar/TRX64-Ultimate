@@ -32,6 +32,8 @@
 /* The server side (in trx64u ../monitor/monsrv.cc; the fork's main.c, its host tests capture it) */
 void srv_send(int cid, const char *text, int len);
 void srv_broadcast(const char *text, int len);
+/* One binary frame to the holder (U52 D3: a download's bytes) */
+void srv_send_bin(const void *p, int len);
 /* Frames sent while corked leave in one packet when it is released (the log notifications) */
 void srv_cork(int on);
 /* Milliseconds since the last byte came from the RPC holder; UINT32_MAX when there is none */
@@ -57,6 +59,9 @@ uint64_t rpc_cycles(void);
 jw_t *rpc_result(void);
 void rpc_result_end(void);
 void rpc_error(int code, const char *msg);
+/* A notification of ../monitor/devrpc.cc: its params object with session_id is open, rpc_note_end() sends it */
+jw_t *rpc_note(const char *method);
+void rpc_note_end(void);
 
 void rpc_init(void);
 /* One text message from client cid; text[len] is a NUL. A method may overwrite the text while it runs (upload/chunk decodes its base64 in place,

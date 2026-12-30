@@ -1,22 +1,19 @@
 # tests/sid: reSID-8 board suite (T25, SID-UPSTREAM)
 
 The open audio bugs of GideonZ/1541ultimate as re-runnable tests for our SID engine (reSID8 = Dag Lem's reDIP at UltiSID
-level). Built 2026-10-09, **not yet run on the board**.
+level). Built 2026-10-09, driven over the RPC (`tests/board.py`) since 2026-12-25; **not yet run on the board**.
 
     python3 tests/sid/fetch_media.py            # once: VICE testprogs, csdb media, LAMENOTER from ~/Downloads
     python3 tests/sid/resid8_board.py           # automated items, both chip models
     python3 tests/sid/resid8_board.py --ear     # + record the digi items to tests/sid/wav/*.wav
-    python3 tests/sid/resid8_board.py --engine ultisid   # baseline on Gideon's core (UltiSID menu names): the bugs should show
-    python3 tests/sid/resid8_board.py --dry-run          # REST calls only, no connection
     python3 tests/sid/resid8_board.py --selftest         # offline, see below
 
-Needs the board free (no Lorenz, no JTAG/REST user), turbo off (1 MHz, the programs count cycles), REST on `--host`
-(default 192.0.2.189, env `TRX_HOST`). No flash is written (`configs:save_to_flash` is never called). Every setting it
-touches (speaker, SID socket/reSID8 addresses, range split, auto mirroring, chip model) is read first and put back at the end,
+Needs the board free (C64RE disconnected), turbo off (1 MHz, the programs count cycles); `TRX64_HOST` and the token as in
+`tests/board.py`. Every setting it touches (speaker, SID socket/reSID8 addresses, range split, auto mirroring, chip model) is read first and put back at the end,
 also after an error or Ctrl-C; the machine is reset at the end (`--no-reset-end`). The suite runs through failures; exit
 status 1 if any check FAILed or ERRORed.
 
-## Items (per chip model: `reSID8 1 Chip Model` = 6581, then 8580; reSID8 1 at $D400, everything else unmapped)
+## Items (per chip model: "reDIP:SID 1 combined waveforms" = 6581, then 8580; reDIP:SID 1 at $D400, everything else unmapped)
 
 | id | issue | what is checked | pass criterion (the real chip's behaviour, from the issue) |
 |---|---|---|---|
@@ -27,25 +24,23 @@ status 1 if any check FAILed or ERRORed.
 | adsr-* | #702 | VICE `SID/envelope`: `testFlip00toFF`, `testFlipFFto00`, `testADSRDelayBug`, `lft-adsr-test` | border green |
 
 `--with-info` adds `waveforms-80` (noise: fails everywhere by design, information only, ~25 s each).
-Own programs report through RAM (`$C3FE/$C3FF` = `5A A5` when done, data at `$C000..`); the VICE programs through `$D020`
-(read twice, 1 s apart, until it is stable at 5 = pass or 2/10 = fail). The first REST read comes only after the program's own
-run time (`wait` in the item table), because a DMA read inside a timed loop would disturb it. Programs are started with
-`POST /v1/runners:run_prg`; the BASIC stub is `SYS 4096` (own) / `SYS 2061` (VICE).
+Own programs report through RAM (`$C3FE/$C3FF` = `5A A5` when done, data at `$C000..`); the VICE programs through the border colour
+(read twice, 1 s apart, until it is stable at 5 = pass or 2/10 = fail). The first read comes only after the program's own
+run time (`wait` in the item table). Programs are started with `runtime/run_prg`; the BASIC stub is `SYS 4096` (own) / `SYS 2061` (VICE).
 
 ## Ear items (`--ear`, no pass/fail)
 
-Each item is launched (SID player or PRG/CRT runner over REST), `streams/audio:start` goes to this Mac (unicast, or
-`--multicast 239.0.1.65`), 25 s (`--ear-seconds`) of the 48003 Hz stereo stream are written to `wav/<id>_<chip>.wav` with
+Each item is launched (PRG, CRT or D64), `stream/start` sends the sound to this Mac, 25 s (`--ear-seconds`) of the 48003 Hz stereo stream are written to `wav/<id>_<chip>.wav` with
 RMS, peak, clipped samples, noise floor (quietest 10 ms) and DC per channel and the lost-packet count. For ear items both
 engines are mapped ($D400, $D420) and set to the chip model. Listen to the 6581 and 8580 WAVs of the same item.
-Fetched by `fetch_media.py`: Next Level `Insomnia.sid`, `InsomniaShort.sid`, `SkyBuster.sid` (#922), A Pig Quest V1.02 CRT,
+Fetched by `fetch_media.py`: Next Level `Insomnia.sid`, `InsomniaShort.sid`, `SkyBuster.sid` (#922; the RPC starts no .sid, the items are skipped), A Pig Quest V1.02 CRT,
 Planet Golf, BOZUMA and The Last V8 (csdb cracks/releases, whichever the release lists; check what landed in `media/`).
 - **A Pig Quest original**: Alex's dump of the original cartridge is on the board, `USB1/apigquest.crt`; copy it to
   `media/pigquest/apigquest_original.crt` (item `ear-pigquest-orig`, the Piggy 18 splash plays at start). The csdb TREX crack
   (`ear-pigquest`) opens its own menu first; the script presses 3 (PIGGY18 SPLASH).
 - **LAMENOTER**: Alex's zip holds only the U64/PCM pair (`lamenoter-u64.prg` + `breadbox-pcm.reu`, sampler path, a control).
-  The 8-bit Mahoney-on-SID pair (`lamenoter.prg` + `breadbox.reu`) is **not** in it and not fetched. A REU image has no REST
-  load call: load it by hand (file browser, Load into REU, REU 16 MB), then `--ear --ear-prepared --items-ear ear-lamenoter-pcm`.
+  The 8-bit Mahoney-on-SID pair (`lamenoter.prg` + `breadbox.reu`) is **not** in it and not fetched. Load the REU image
+  by hand (file browser, Load into REU, REU 16 MB), then `--ear --ear-prepared --items-ear ear-lamenoter-pcm`.
 - Planet Golf, BOZUMA and The Last V8 come as D64: best-effort autostart (mount, `LOAD"*",8`, `RUN` after `--load-wait` s, recording from RUN). A game that needs `,8,1` or a key press records silence or a prompt (visible in the metrics): start it by hand then.
 - Planet Golf's speech comes in play (ball out of bounds), the intro recording only catches the start.
 

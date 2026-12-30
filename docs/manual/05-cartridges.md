@@ -54,8 +54,9 @@ with Run App it shows a chooser:
 - The cartridge must have been in the port when the C64 was last reset, and **Cartridge
   Preference** must be Auto or External. Otherwise: "The port is not enabled. Set Cartridge
   Preference to Auto or External, reset the C64 and freeze again."
-- A running program can switch its cartridge off (EasyFlash games often do). Then the tool says
-  "No cartridge on the pins": reset, and open the menu right at the cartridge's start.
+- A running program can switch its cartridge off. A C64MegaCart or GMod2 is switched on again by the
+  tool. For others (EasyFlash games often do it) it says "No cartridge on the pins": reset, and open
+  the menu right at the cartridge's start.
 - When the tool ends after it touched the cartridge, it resets the C64: the cartridge starts again
   from its beginning.
 
@@ -69,6 +70,9 @@ Keys: **F1** scan, **F3** dump, **F7** (EasyFlash 3) choose a slot or the whole 
 The tool detects EasyFlash (type 32), EasyFlash 3 (one slot as type 32, or all 8 slots with the
 system area as one type 90 file of 8 MB), MegaByter (86), C64MegaCart (88), GMod3 (62), GMod2 (60,
 with its EEPROM), Ocean / Magic Desk (5), Super Games (8) and plain 8K/16K/Ultimax (0).
+
+Of a C64MegaCart with more than 256 banks (8 MB) only the first 256 are read; the tool says so. It
+does not write such a cartridge.
 
 1. F3. It asks "Detected: <name>. Dump as type <n>?"; No offers a list of types to save as.
 2. Pick the folder, then the file name (`.crt` is added). An existing file is overwritten only

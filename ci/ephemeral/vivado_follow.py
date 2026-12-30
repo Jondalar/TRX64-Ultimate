@@ -5,7 +5,7 @@
     ci/ephemeral/vivado_follow.py --pid PID [--interval SECONDS] LOG...
 
 ci/ephemeral/vivado_build.sh starts the Vivado container in the background and this script beside it, with the container client's PID and
-every designs/<design>/build/vivado.log of the tree. ci/bitstream.sh hands Vivado's own output through a grep that keeps only ERROR,
+every designs/<design>/build/vivado.log (build_100t for the XC7A100T) of the tree. ci/bitstream.sh hands Vivado's own output through a grep that keeps only ERROR,
 CRITICAL WARNING and === lines and comes out in blocks (a pipe's buffer); the log file is written as Vivado goes. So this script reads the
 log files: each LOG may not exist yet, may grow, may be written anew (its size falls: read from its start again). Every complete line that
 FILTER matches goes to stdout at once (flushed per line), behind the design's name ("c64_basic | "): the start, end and time of each step,

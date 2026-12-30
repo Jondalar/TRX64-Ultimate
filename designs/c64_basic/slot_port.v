@@ -146,6 +146,10 @@ module slot_port #(
     reg  [4:0] tk = 5'd0;
     reg        synced = 1'b0;               // tk follows the VIC's phase
     reg        h_wr = 1'b0, h_rd = 1'b0, h_vu = 1'b0, h_ws = 1'b0;
+    // GAME that a cartridge pulls low only within a CPU write (C64MegaCart, issue #75) is still seen low, two synchronizer
+    // clocks and the cartridge's own delay late, when the VIC half begins. It is no ultimax fetch: a ROMH there would be a
+    // second write to a flash that takes ROMH as its WE#. Ultimax that was on before the write is not touched.
+    reg        h_gw = 1'b0;                 // this cycle is a CPU write that began outside ultimax
     reg  [1:0] h_s = 2'b00;                 // this cycle selects socket 1 / 2 (decided at core tick 1)
     wire park = !ce_d;
     wire sel_now = ((!roml_n || !romh_n) && rom_port) || (!io1_n && io1_rd) || (!io2_n && io2_rd);
@@ -173,7 +177,7 @@ module slot_port #(
     wire        c_io1   = hold_t ? q_io1_n : io1_n;
     wire        c_io2   = hold_t ? q_io2_n : io2_n;
     wire roml_go = !c_roml && rom_port && (!c_we || rom_wr_en);
-    wire romh_go = !c_romh && rom_port && (!c_we || rom_wr_en);
+    wire romh_go = !c_romh && rom_port && (!c_we || rom_wr_en) && !(vic && h_gw);
     wire io1_go  = !c_io1 && m_ext[0];
     wire io2_go  = !c_io2 && m_ext[1];
     always @(posedge clk) begin
@@ -188,6 +192,7 @@ module slot_port #(
                 h_wr <= wr_now;
                 h_rd <= rd_now;
                 h_vu <= vu_now;
+                h_gw <= wr_now && !ult;
                 h_ws <= wr_now && (roml_go || romh_go || io1_go || io2_go || sk_now);
                 h_s  <= sk_hit;
             end
@@ -196,7 +201,7 @@ module slot_port #(
                 h_rd <= 1'b0;
                 h_ws <= 1'b0;
                 h_s  <= 2'b00;
-                h_vu <= act && ult;
+                h_vu <= act && ult && !h_gw;
             end
             if (tk == 5'd15 || tk == 5'd31) dout <= p_d_i;
         end

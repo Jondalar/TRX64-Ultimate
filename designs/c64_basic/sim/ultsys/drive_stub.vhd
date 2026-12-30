@@ -50,14 +50,14 @@ port (
     -- for the JTAG debug map: last GCR fetch address; GCR fetches and their
     -- answers; the drive CPU's last bus cycle {0, ATN, DATA, CLK, SYNC, SO,
     -- IRQ, read, data, address}; SYNC and byte-ready (SO) edges, last GCR byte;
-    -- {c1541_drive's dbg_status: half track, step, motor, mode, write_prot_n,
+    -- {mm_drive's dbg_status: half track, step, motor, mode, write_prot_n,
     -- inserted, power, reset, byte ready; last write to VIA 2 port B ($1C00);
     -- highest half track since reset}; parameter RAM words as the app wrote
     -- them: half track 0 {length - 1 | bit time << 16}, half track 34 the same;
     -- {GCR fetches in the last 100 ms, drive CPU cycles (wraps)}
     dbg             : out std_logic_vector(255 downto 0);
-    -- the drive CPU's cycles as they complete (cpu_part_1541's debug stream,
-    -- one clock after the cycle): {opcode fetch (patch 0004), ATN, DATA, CLK,
+    -- the drive CPU's cycles as they complete (mm_drive_cpu's debug stream,
+    -- one clock after the cycle): {opcode fetch, ATN, DATA, CLK,
     -- disk SYNC, SO, IRQ, read, data, address}, for drv_dbg.v
     cpu_trace       : out std_logic_vector(31 downto 0);
     cpu_trace_valid : out std_logic );

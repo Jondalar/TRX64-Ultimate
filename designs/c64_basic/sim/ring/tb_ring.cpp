@@ -59,7 +59,7 @@
 //        sequence: pc, opcode, operand bytes, the registers before (a software model),
 //        the cycle step of each, the write counts and stream 0's records at write_start
 //   tb_ring scrub <state>   restore the BASIC state, no program (idle in the KERNAL wait loop):
-//    10. the Timewarp scrub step as t20_apply.py does it: land on frame T (undo the last frame run,
+//    10. the Timewarp scrub step: land on frame T (undo the last frame run,
 //        base -> T over the ring, VIC/CIA registers by bus cycles, the CPU held to the snap
 //        position, RAM, the staged block loaded), one frame with the log on, stop on line 0 cycle 4.
 //        Per pair: T by the engine's APPLY, an other frame, T again by the CPU walk (marks, every
@@ -1068,7 +1068,7 @@ static int tracetest(const char *state)
 }
 
 // ---- T20 scrub: the app's scrub step on an idle BASIC, engine APPLY against the walk ----------
-// What tests/t20_apply.py does on the board: land on frame T (undo the last frame run, walk the
+// Land on frame T (undo the last frame run, walk the
 // ring from the base to T, put T's block in as put_back does), run one frame with the log on and
 // stop on line 0 cycle 4, read the machine. Once with the RAM walk done by the engine (APPLY), once
 // pokewise, each from different origins; the machines after the frame run must be equal (64 KB and

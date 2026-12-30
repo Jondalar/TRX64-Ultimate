@@ -13,20 +13,12 @@ on:
         description: 'FPGA: 50t (C64 Ultimate) or 100t (Ultimate 64 Elite II)'
         type: string
         default: 50t
-      ue2:
-        description: 'Must be true for part 100t (the 100T runs only when asked for; ci/select.sh ue2)'
-        type: string
-        default: ''
   workflow_dispatch:
     inputs:
       part:
         description: 'FPGA: 50t (C64 Ultimate) or 100t (Ultimate 64 Elite II)'
         type: string
         default: 50t
-      ue2:
-        description: 'Must be true for part 100t (the 100T runs only when asked for; ci/select.sh ue2)'
-        type: string
-        default: ''
 
 jobs:
   bitstream:
@@ -56,28 +48,8 @@ jobs:
           git clone --depth 1 --branch "${GITHUB_REF_NAME}" \
             "http://actions:${TOKEN}@${SERVER}/${GITHUB_REPOSITORY}.git" src
           git -C src log --oneline -1
-      # The 100T runs only when asked for (ci/select.sh ue2). Decided here, before
-      # Vivado; a step-level `if:` is safe, a job-level one is not
-      # (docs/specs/T31-ci-pipeline.md, decision 2).
-      - name: Decide (100T skipped here unless requested)
-        env:
-          PART: ${{ inputs.part }}
-          UE2_INPUT: ${{ inputs.ue2 }}
-        run: |
-          if [ "$PART" = 100t ] && [ "$(src/ci/select.sh ue2)" != yes ]; then
-            echo "=========================================================="
-            echo "bit-ue2 SKIPPED: the 100T bitstream was not requested"
-            echo "(ask with a dispatch of the pipeline with ue2 = true, a tag or a release/* branch)"
-            echo "=========================================================="
-            echo "SKIP=1" >> "$GITHUB_ENV"
-          fi
-      - name: bit-ue2 SKIPPED, not requested
-        if: env.SKIP == '1'
-        run: echo "bit-ue2 SKIPPED, the 100T bitstream was not requested; nothing was built"
       - name: Vivado
-        if: env.SKIP != '1'
         env:
           PART: ${{ inputs.part }}
-          UE2_INPUT: ${{ inputs.ue2 }}
           PACKAGE_TOKEN: ${{ secrets.PACKAGE_TOKEN }}
-        run: src/ci/bitstream.sh "$([ "$PART" = 100t ] && echo ue2 || echo c64u)"
+        run: src/ci/bitstream.sh "$([ "$PART" = 100t ] && echo c64u_100t || echo c64u)"

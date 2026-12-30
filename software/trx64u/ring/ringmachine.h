@@ -25,4 +25,8 @@ struct RingMachine {
 // a poll).
 void ring_machine_build(RingMachine *m, bool load);
 
+// U52 D2: how often a cartridge was put in or taken out, and how often a disk was mounted, by our own code: the operations and slot hooks of the library
+// trx64u and the load of a state here. The monitor (devrpc.cc) tells a mount of the same file again from the one before by them. Task: the core lock.
+extern uint32_t g_cart_changes, g_disk_changes;
+
 #endif

@@ -51,7 +51,7 @@ Shown when the current folder is writable.
 | Turn On / Turn Off | | Drive power |
 | Reset | drive on | Resets the drive |
 | Remove Disk | a disk is in | |
-| Save as Binary / Save as GCR | a disk is in, writable folder | Saves the disk in the drive as `.d64` or `.g64` |
+| Save as Binary / Save as GCR | a disk is in, writable folder | Saves the disk in the drive as `.d64` or `.g64`, in a 1571 also as `.d71` or `.g71` |
 | Insert Blank | no disk | A blank formatted disk |
 
 ## Streams

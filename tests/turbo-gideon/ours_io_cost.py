@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Q12 of docs/turbo-measurements-gideon.md (cost of an I/O access in turbo) on our core:
 
-    TM_IP=<board> TM_PRG_LOCAL=tests/turbo-gideon/turbomeas.prg TM_HOLD_WAIT=5 tests/turbo-gideon/ours_io_cost.py
+    tests/turbo-gideon/ours_io_cost.py
 
 64 x LDA/STA abs to one address, x 256 x rep, timed in CIA 2 ticks, display off, $D031 bit 7 = 1.
 PHI2 cycles per access at 64 MHz ($8F), 16 MHz ($89) and 1 MHz ($80); Gideon's numbers in data/io_cost.txt.

@@ -22,7 +22,7 @@ Rules: a new decision gets the next number, a changed decision gets a new record
 | [0012](0012-app-dma-into-io-in-m1.md) | App DMA into I/O while the C64 runs is built in M1 (G06) | 2026-10-04 | Accepted |  | T63 |
 | [0013](0013-sampler-joins-the-sid-work.md) | The sampler / Ultimate Audio (G14) is built together with the SID work | 2026-10-04 | Accepted |  | T25 |
 | [0014](0014-goal-private-alex-firmware.md) | Goal: a private "Alex firmware" only (EF3 and Wasteland) | 2026-10-04 | Superseded by 0016 |  |  |
-| [0015](0015-no-100t-no-public-release.md) | No 100T and no public release; T53 dropped | 2026-10-04 | Accepted |  | T49, T53 |
+| [0015](0015-no-100t-no-public-release.md) | No 100T and no public release; T53 dropped | 2026-10-04 | Superseded by 0072 (100T) |  | T49, T53 |
 | [0016](0016-back-to-the-drawing-board.md) | Back to the drawing board: drop-in C64U, TRX64 monitor, Timewarp | 2026-10-04 | Accepted |  |  |
 | [0017](0017-d01-1541-emulation-stays.md) | 1541 emulation stays | 2026-10-05 | Accepted | decision 1 | T56 |
 | [0018](0018-d02-turbo-out-of-the-budget.md) | Turbo out of the budget | 2026-10-05 | Superseded by 0027 | decision 2 | T29 |
@@ -79,6 +79,7 @@ Rules: a new decision gets the next number, a changed decision gets a new record
 | [0069](0069-ultimate-audio-status-is-the-mask-of-all-voices.md) | The Ultimate Audio status byte is the pending mask of all voices | 2026-11-14 | Accepted |  | T25.6, U12 |
 | [0070](0070-a-late-sample-is-caught-up-not-dropped.md) | A late sample is caught up, not dropped | 2026-11-14 | Accepted |  | T25.6, U12 |
 | [0071](0071-u12-is-built-into-redip.md) | U12 is built into reDIP, the engine the release runs | 2026-11-14 | Accepted | supersedes 0068 in part | U12, T25.4, ADR-0001 |
+| [0072](0072-both-fpga-parts-vivado-on-hetzner.md) | trx64u is built for the XC7A100T too, and Vivado runs on Hetzner only | 2026-12-27 | Accepted |  | U54, T53, U27 |
 
 ## Decisions that were left where they are
 

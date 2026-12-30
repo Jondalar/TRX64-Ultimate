@@ -29,6 +29,7 @@
 1|reu_map|600|ci/sim_iv.sh tb_reu_map.v designs/c64_basic/reu_ddr_map.v designs/c64_basic/ddr2_port.v designs/c64_basic/sim/mig_ui_model.v
 1|udp_audio|300|ci/sim_iv.sh tb_udp_audio.v
 1|drive_mem|600|sh designs/c64_basic/sim/drive_mem/run.sh
+1|drive1571|600|sh designs/c64_basic/sim/drive1571/run.sh
 2|flash_gate|900|sh designs/c64_basic/sim/flash_gate/run.sh
 2|flash_boot|900|sh designs/c64_basic/sim/flash_boot/run.sh
 1|uci|600|sh designs/c64_basic/sim/uci/run.sh

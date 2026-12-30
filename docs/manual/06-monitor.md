@@ -152,7 +152,7 @@ back; they stay set after `x` and `/quit`.
 | Command | Effect |
 |---|---|
 | `status`, `model` | State and the machine model |
-| `device [c64\|drive8]` | Look at the C64 or the 1541's CPU |
+| `device [c64\|drive8]` | Look at the C64 or drive A's CPU (1541, 1571 or 1581) |
 | `pwd`, `cd`, `ls`, `mkdir`, `rmdir` | Folders on the Ultimate's drives |
 | `load "f" [a]`, `save "f" a b` | PRG files |
 | `bload "f" a`, `bsave "f" a b` | Raw files |
@@ -169,19 +169,22 @@ This section describes the core `trx64u` as it is built now (U46), not release 0
 
 `trxmon` serves JSON-RPC 2.0 over WebSocket on **TCP port 4312**, with the TRX64 emulator's method
 names and result shapes. C64RE drives the board through this one socket: the debugger, and also the
-streams, uploads, media, programs, drives, the machine and the input. It uses no REST, no bridge
+streams, uploads, media, programs, drives, the machine and the input. It uses no REST routes, no bridge
 daemon, nothing on port 80 and no ident on UDP port 64. It is given the board's address.
 
-### The token
+### The access key
 
 Once the core's UI service is up, the base gates the network. From then on every connection to port
-4312 needs the UI service's token. The token is the person's consent.
+4312 needs the board's access key (the `t=` below; the messages call it the token).
 
-The base hands the token out once: the first `POST /v1/ui/grant` to the base's REST service at the
-board's address, while no token exists, answers `{"token":"<32 hex digits>"}`. The base keeps it in the
-file `ui.token` in the core's folder (`/SD/cores/trx64u/ui.token` for `/SD/cores/trx64u.cor`). While
-that file exists, a grant is refused; delete the file to have a new token handed out. Give the token to
-C64RE.
+The board has one key for the MultiCore host and all cores. You make it in the host (MultiCore 0.4.0 or
+later): F8, tab Network, row Access key. It is `trx_` and 36 letters and digits. Read it there, or by FTP
+in the file `ui.token` beside the host's settings (`/Flash/trx/ui.token`, or the MultiCore folder when the
+settings lie there), and give it to C64RE. The core reads the key and never makes one. A `ui.token` in the
+core's own folder, from releases before 0.4.5, is not read any more and can be deleted.
+
+A host before 0.4.0 has no such row: there the key is the token that host granted to its own web page. When it
+has granted none, port 4312 and the web page stay closed. Update the host first.
 
 Before the gate is on (until the core's UI service is up), a connection needs no token. A holder
 that connected then without an accepted token is closed when the gate comes on (-32012 below).
@@ -209,7 +212,7 @@ then a close frame with the message as its reason.
 | Code | Close | When |
 |---|---|---|
 | -32010 | 1008 | The base gates and the upgrade has no `t=`. The connection does not hold the board |
-| -32011 | 1008 | The upgrade's `t=` is not the UI service's token (or the base cannot check one). The connection does not hold the board |
+| -32011 | 1008 | The upgrade's `t=` is not the board's access key (or the base cannot check one). The connection does not hold the board |
 | -32012 | 1008 | The gate came on while a holder without an accepted token held the board. It is dropped; the board is free |
 | -32001 | 1013 | The board is held: `port 4312 is held by <client> (<address>) (trxmon serves one RPC connection at a time)`; without a `client=` only the address. Data `{"port":4312}`. A plain HTTP request gets 503 with the same text |
 
@@ -237,7 +240,7 @@ The holder goes when it closes, when it is dropped (keep-alive, a stalled send, 
 `trxmon/quit` or `/quit` on the monitor's screen. Then the device:
 
 - lets go of the keys when the connection pressed a key or queued a tap: every key, every tap that
-  waits and RESTORE, also those of the base's REST (the two share the sources);
+  waits and RESTORE;
 - lets go of both joystick ports when the connection set a line;
 - stops the streams it started and did not stop;
 - removes an upload it did not end.
@@ -253,7 +256,7 @@ The machine, its media and the ended uploads stay: a game keeps running after C6
 | `version`, `project`, `build` | `"trxmon in-trx64u"`; null; `trxmon_git`, `firmware_git`, `firmware_version` |
 | `capabilities` | `methods`: every method served. `notifications`: `debug/breakpoint_hit`, `debug/observer_hit`, `debug/observer_log`, `debug/stopped`, `debug/running`, `debug/paused` |
 | `device` | `product` (the board's product name), `core`, `core_version` (the `.cor`'s version), `firmware_version` and `firmware_git` (the base's), `video` (`model`, `videoStandard`, `chip`, `cyclesPerLine`, `linesPerFrame`, `cyclesPerFrame`, `cpuHz`, `frameRate`, `canvas`: 384 x 272, at 60 Hz 384 x 240, the video stream's frame) |
-| `limits` | `max_upload` 8454144, `max_chunk` 11904 |
+| `limits` | `max_upload` 8454144, `max_chunk` 11904, `max_frame` 16384, `stores` `["ram", "medium"]`, `stream_to_caller` true |
 
 What the base does not tell is null.
 
@@ -274,26 +277,23 @@ the operation returned.
 
 | Method | Params | Answer |
 |---|---|---|
-| `stream/start` | `kind` `"video"` or `"audio"`; `ip`; `port` (default 11000 for video, 11001 for audio) | `{kind, dest, message}` |
+| `stream/start` | `kind` `"video"` or `"audio"`; `port` (default 11000 for video, 11001 for audio) | `{kind, dest, message}` |
 | `stream/stop` | `kind` | `{kind, stopped: true}` |
 
-- The FPGA sends the Ultimate's UDP video and audio packets to `ip:port`. C64RE takes its picture
-  from the video stream; the device serves no still and no `session/screenshot`.
-- `ip` is an address or a host name without a port (`A-Za-z0-9.-`), and `ip:port` has at most 36
-  characters. Without `ip` the request is refused.
-- For an address it does not know yet, the device asks ARP for up to 2.5 s; the socket waits that long.
-- The host has to receive UDP from the board. Behind a firewall or in another subnet C64RE has no
-  picture.
-- `stream/stop` also stops a stream the menu started. An operation's refusal ("No network link", "No
-  valid IP address yet", a host that cannot be resolved, ...) comes as -32013 with its message.
+- The FPGA sends the Ultimate's UDP video and audio packets to the computer at the other end of this
+  connection, at `port`. C64RE takes its picture from the video stream; the device serves no still and
+  no `session/screenshot`.
+- `ip` is accepted from older clients and not used. The answer comes at once.
+- The streams need the network cable. When the connection ends, the device stops them.
+- `stream/stop` also stops a stream the menu started. An operation's refusal (no network link, ...) comes as -32013 with its message.
 
 #### Uploads
 
 | Method | Params | Answer |
 |---|---|---|
-| `upload/begin` | `name`, `size`, `sha256` (64 hex digits) | `{id, max_chunk}`, `id` `"u<n>"` |
+| `upload/begin` | `name`, `size`, `sha256` (64 hex digits); `store` `"medium"` (default) or `"ram"` | `{id, frame_id, max_chunk}`, `id` `"u<n>"`, `frame_id` `<n>` |
 | `upload/chunk` | `id`, `offset`, `data_b64` | `{received}` |
-| `upload/end` | `id` | `{path, size, sha256}` |
+| `upload/end` | `id` | `{path, size, sha256, ms}`, `ms` `{receive, write, hash}` |
 | `upload/abort` | `id` | `{ok: true}` |
 
 - One upload at a time: a second `upload/begin` is refused (-32013).
@@ -307,7 +307,18 @@ the operation returned.
 - A failed write removes the file and ends the upload (-32013). The space on the medium is not known
   beforehand and is never reported.
 
-**The folder.** Uploads go to `c64re` in the core's own folder on the medium the `.cor` was started
+**Frames.** Instead of `upload/chunk` a client may send binary WebSocket messages: `frame_id` and the
+offset (4 bytes each, little endian), then at most 16,384 bytes of the file. Nothing answers a frame.
+`upload/progress` `{id, received}` comes every 32 KB and at the end. A frame that does not fit or a
+failed write ends the upload with `upload/failed` `{id, offset, reason}`; `upload/end` then answers the
+reason (-32013). Other requests may go between the frames.
+
+**The RAM store.** `store: "ram"` puts the file into 16 MB of the board's memory, folder
+`/C64RE-RAM/c64re`. It is gone when another core starts or the power goes, and no file list shows it. A
+cartridge needs three times its size there, a disk twice; when that does not fit, the request is refused
+(-32013) and the client uses `"medium"`.
+
+**The folder.** Uploads to the medium go to `c64re` in the core's own folder on the medium the `.cor` was started
 from: `<folder of the .cor>/<name of the .cor>/c64re`, so `/SD/cores/trx64u/c64re` for
 `/SD/cores/trx64u.cor`. The first upload makes it. A core that was not started from a `.cor` has no
 folder: uploads are refused. A file is named `<n>-<name>`: `n` counts up, also past the numbers left
@@ -320,15 +331,42 @@ writes keeps its writes while it is mounted; once it is unmounted, the next uplo
 names a held file only by a path of at most 190 characters, so `upload/begin` refuses (-32013) when the
 folder, the name and an extension of 4 characters would be longer.
 
+#### Downloads
+
+| Method | Params | Answer |
+|---|---|---|
+| `download/begin` | `path`; `frames` | `{id, frame_id, size, max_chunk, revision, mount_id}`, `id` `"d<n>"` |
+| `download/chunk` | `id`, `offset` | `{offset, bytes, data_b64, last}` |
+| `download/end` | `id`, `remove` | `{path, bytes, complete, sha256, removed}` |
+
+- Any file of the device, one at a time: a second `download/begin` is refused (-32013).
+- Chunks go in order: `offset` is the bytes answered so far. A chunk has at most 11,904 bytes; `last` is
+  true on the final one.
+- `sha256` is the hash of the bytes answered. `remove: true` also deletes the file, when all of it was
+  answered and neither drive A nor the cartridge slot holds it.
+- `frames: true`: the device sends the file by itself, as binary messages like an upload's with at most
+  8,192 bytes; `download/chunk` is not used. A failed read ends it with `download/failed`
+  `{id, offset, reason}`.
+- For the file in drive A or the cartridge slot the answer is its content now, with what the game wrote,
+  and the medium stays in. A cartridge's comes from its memory. `revision` and `mount_id` are null for
+  any other file.
+- `download/end` before the last chunk gives the download up. The end of the connection does too.
+
 #### Media and programs
 
 | Method | Params | Answer |
 |---|---|---|
-| `media/mount` | `path`; `unit` (else `slot` 8-11, else `role` `"driveN"`; default 8); `write_protected` | Disk: `{mountedPath, type, slot, sha256}`, `slot` the unit. Cartridge: the same with `type` `"crt"` and `slot` `"cartridge"` |
-| `media/unmount` | `role` `"cartridge"` or `slot` 0: the cartridge; `role` `"auto"`: the cartridge when one is in, else the drive; else the unit as for `media/mount` | `{ok}` |
+| `media/mount` | `path`; `unit` (else `slot` 8-11, else `role` `"driveN"`; default 8); `write_protected` | Disk: `{mountedPath, type, slot, sha256, revision, mount_id, ms}`, `slot` the unit. Cartridge: the same with `type` `"crt"` and `slot` `"cartridge"` |
+| `media/unmount` | `role` `"cartridge"` or `slot` 0: the cartridge; `role` `"auto"`: the cartridge when one is in, else the drive; else the unit as for `media/mount`; `discard` | `{ok, path, revision, mount_id}` |
 | `runtime/run_prg` | `prg_path`; `run` (an address: a number, or `0840`, `$0840`, `0x0840`) | `{loadAddress, action}` |
 | `session/load_prg` | `prg_path`; `load_address` (only the file's own) | `{loadAddress, endAddress, bytesLoaded, reset: true}` |
 
+- `mount_id` names one mount: the same file mounted again has another. `revision` counts what was written
+  since; 0 is nothing. `session/drive_status` has both in `disk`, `session/cart_status` for the cartridge
+  (with `type`, `bank`, `activity`, `sourceName`, `path`; null when none is in).
+- `media/unmount` of a medium that was written answers `path`: a copy of it, which stays until the next
+  upload. When the copy fails, the medium stays in and the request is refused; `discard: true` takes it
+  out without a copy.
 - Every path is a file on the board, such as the `path` that `upload/end` answered. `bytes_b64` is
   refused ("upload it first").
 - `media/mount` types the file by its content and refuses a path whose extension says something else
@@ -391,11 +429,10 @@ folder, the name and an extension of 4 characters would be longer.
   breakpoint, the menu) is not seen by the C64.
 - `session/joystick_set`: the port's five lines become exactly these and stay until changed.
 - `at_cycle` is refused: the device has no cycle-timed input.
-- The keys and lines are the sources the base's REST `machine:input` uses too: a release there lets go
-  of what this connection pressed, and the other way round.
+- A reset by any way, the menu's too, lets go of every key and line this connection holds.
 - A base without key input (before base 4.4) or a host without the sources: -32013.
 
 #### Not served
 
 `session/screenshot`, `session/frame_indices`, `session/pot_...`, `session/drives`,
-`session/drive_stop`, `session/drive_type`, `session/drive_unit` and `download/...` answer -32601.
+`session/drive_stop`, `session/drive_type`, `session/drive_unit` answer -32601.

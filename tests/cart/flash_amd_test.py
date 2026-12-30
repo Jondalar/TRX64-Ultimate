@@ -22,17 +22,13 @@ Checked per chip, on three consecutive loads of the same file:
 - on MegaByter and C64MegaCart a small boot-block sector is erased as well,
   and its neighbours - parts of other sectors - keep their markers, which is
   the part of the sector table where a mistake would destroy data;
-- the app writes the image back to the CRT file, the file fetched over FTP
+- the base writes the image back to the CRT file, the file fetched over FTP
   holds the pattern (or the blank sector), and the next load finds the
   pattern (write persisted) and then a blank sector (erase persisted).
 
-TRX64 Ultimate port: the board harness is easyflash_eapi_test.Board (REST,
-FTP, JTAG). Three differences from the icepi build of the CRTs, all from how
-the Ultimate app keeps a cartridge (fork TREX/1541ultimate, software/io/c64/c64_crt.cc):
+The board harness is easyflash_eapi_test.Board (the RPC). Two notes on the files:
 
-- The image holds every bank at 16 KiB, also for the one-chip cartridges
-  (chip address {bank, offset} at bank * 16 KiB + offset, trx_cart.cc).
-- When it writes a CRT back, the app writes the whole chip: every bank in
+- When it writes a CRT back, the base writes the whole chip: every bank in
   bank order, erased ones included (EasyFlash ROML and ROMH, GMod2 then its
   EEPROM). The CRT has no packets for the test sector and the boot sector, so
   the file proves that a bank the file lacked reaches it.
@@ -40,7 +36,7 @@ the Ultimate app keeps a cartridge (fork TREX/1541ultimate, software/io/c64/c64_
   CPU writes only (T33 D3): the flash is written through $E000 in $C0 and read
   in 8K mode ($00) through $8000.
 
-Usage: `install` puts one CRT per cartridge on the board, `run` loads them.
+Usage: `build` writes the CRTs into a directory, `run` uploads and loads them.
 """
 
 from __future__ import annotations
@@ -53,9 +49,8 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-from easyflash_eapi_test import (BANK_STRIDE, Board, Failure, add_board_arguments, alternate,  # noqa: E402
-                                 assemble as assemble_source, check, check_writeback, chip,
-                                 crt_packets, file_bytes, whole_chip)
+from easyflash_eapi_test import (Board, Failure, alternate, assemble as assemble_source, check, chip,  # noqa: E402
+                                 crt_packets, file_bytes, trx, whole_chip)
 
 SOURCE = HERE / "flash_amd_write.asm"
 
@@ -75,7 +70,6 @@ PATTERN = bytes([0xA5, 0x5A, 0xC3, 0x3C, 0x0F, 0xF0, 0x81, 0x7E,
 AND_RESULT = 0x30
 
 DONE_TIMEOUT_SECONDS = 15.0
-COMMIT_TIMEOUT_SECONDS = 40.0       # up to 30 s pending, then the file onto the stick
 
 
 @dataclass
@@ -193,17 +187,12 @@ def build(cart: Cart) -> bytes:
 
 # ---------------------------------------------------------------------------
 
-def image_offset(chip_no: int, bank: int) -> int:
-    """Offset in the DDR2 image: 16 KiB per bank, chip 1 (ROMH) in the upper half."""
-    return bank * BANK_STRIDE + chip_no * CHUNK
-
-
 def load_and_wait(board: Board, cart: Cart) -> bytes:
     length = 0x10 + 0x10 * cart.chips
     board.start(cart.crt_name, length)
     end = time.monotonic() + DONE_TIMEOUT_SECONDS
     while True:
-        block = board.ram(RESULT, length)
+        block = board.read(RESULT, length)
         if block[0] == STATE_DONE:
             return block
         if time.monotonic() > end:
@@ -212,7 +201,7 @@ def load_and_wait(board: Board, cart: Cart) -> bytes:
 
 
 def run_once(board: Board, cart: Cart, number: int) -> int:
-    print(f"{cart.name} load {number}: run_crt {board.path(cart.crt_name)}")
+    print(f"{cart.name} load {number}: {board.paths[cart.crt_name]}")
     block = load_and_wait(board, cart)
     status = block[1]
     ok = check("status", status in (STATUS_WRITTEN, STATUS_PERSISTED), f"{status}")
@@ -228,18 +217,14 @@ def run_once(board: Board, cart: Cart, number: int) -> int:
                     f"mfr=${r[0]:02X} dev=${r[1]:02X}, expected ${cart.mfr:02X}/${cart.dev:02X}")
         ok &= check(f"{tag}sector erase", r[3] == 0 and r[4] == 0 and r[5] == 0,
                     f"timeout={r[3]} non-blank={r[4]} neighbours hit={r[5]} (busy read ${r[2]:02X})")
-        data = board.image(image_offset(chip_no, TEST_BANK), len(PATTERN))
         if status == STATUS_WRITTEN:
             ok &= check(f"{tag}program", r[6] == 0 and r[7] == 0 and r[8] == AND_RESULT,
                         f"timeouts={r[6]} mismatches={r[7]} $F0&$3C=${r[8]:02X}")
-            ok &= check(f"{tag}pattern in DDR2 image", data == want, data.hex())
-        else:
-            ok &= check(f"{tag}sector blank in DDR2 image", data == want, data.hex())
         if cart.boot_bank is not None and chip_no == 0:
             ok &= check(f"boot sector (bank ${cart.boot_bank:02X})", r[9] == 0 and r[10] == 0,
                         f"non-blank={r[9]} neighbours hit={r[10]}")
 
-    ok &= check_writeback(board, COMMIT_TIMEOUT_SECONDS)
+    board.written_back()
     image = board.download(cart.crt_name)
     if image is not None:
         packets = crt_packets(image)
@@ -261,17 +246,15 @@ def run_once(board: Board, cart: Cart, number: int) -> int:
 def run(board: Board, names: list[str]) -> None:
     failed = []
     board.autosave_on()
-    try:
-        for name in names:
-            cart = CARTS[name]
-            try:
-                alternate([run_once(board, cart, n) for n in (1, 2, 3)], name)
-                print(f"PASS {name}")
-            except Failure as exc:
-                print(f"FAIL {name}: {exc}")
-                failed.append(name)
-    finally:
-        board.autosave_restore()
+    for name in names:
+        cart = CARTS[name]
+        try:
+            board.install(cart.crt_name, build(cart))
+            alternate([run_once(board, cart, n) for n in (1, 2, 3)], name)
+            print(f"PASS {name}")
+        except (Failure, trx.TrxmonError) as exc:
+            print(f"FAIL {name}: {exc}")
+            failed.append(name)
     if failed:
         raise Failure(f"failed: {', '.join(failed)}")
 
@@ -283,10 +266,7 @@ def main() -> int:
     sub = parser.add_subparsers(dest="action", required=True)
     p_build = sub.add_parser("build", help="write the test CRTs into a directory")
     p_build.add_argument("directory", type=Path)
-    p_install = sub.add_parser("install", help="put the test CRTs on the board over FTP")
-    p_run = sub.add_parser("run", help="run the tests on the board (REST, FTP, JTAG)")
-    for p in (p_install, p_run):
-        add_board_arguments(p)
+    sub.add_parser("run", help="run the tests on the board (TRX64_HOST, see tests/board.py)")
     args = parser.parse_args()
     names = args.cart or list(CARTS)
 
@@ -298,19 +278,10 @@ def main() -> int:
                 cart = CARTS[name]
                 (args.directory / cart.crt_name).write_bytes(build(cart))
                 print(f"wrote {args.directory / cart.crt_name}")
-        elif args.action == "install":
-            board = Board(args.host, args.dir, jtag=False)
-            for name in names:
-                cart = CARTS[name]
-                board.upload(cart.crt_name, build(cart))
-                print(f"wrote {board.path(cart.crt_name)} on {args.host}")
         else:
-            board = Board(args.host, args.dir)
-            try:
+            with Board() as board:
                 run(board, names)
-            finally:
-                board.close()
-    except Failure as exc:
+    except (Failure, trx.BoardError, trx.TrxmonError) as exc:
         print(f"FAIL: {exc}", file=sys.stderr)
         return 1
     return 0

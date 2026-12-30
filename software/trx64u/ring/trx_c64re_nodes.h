@@ -24,6 +24,7 @@
 
 #include <stdint.h>
 #include "trx_ring.h"
+#include "flashorder.h"
 #include "trx_json.h"
 #include "trx_drive.h"
 
@@ -52,6 +53,7 @@ struct TrxNodeState {
     int      cart_bytes;            // in: -1 to read cartState.cartRam into cart here; else the bytes the caller decoded into it already
     uint16_t x;                     // in/out: the snap position (the base's, kept)
     int      line, cycle;           // out: the VIC position the file named (not restored)
+    uint8_t  cart_type;             // in: the cartridge on this machine (C64_CARTRIDGE_TYPE)
     unsigned have;                  // out: TRX_NODE_*
     int      keys_pressed;          // out: keys in keyboard.livePressed (not restored)
 };
@@ -70,6 +72,10 @@ int trx_c64re_cart_ram(const char *js, const jsmntok_t *t, int n, int cp, uint8_
 // it): its length without decoding, and the bytes. 0 when it is not there.
 uint32_t trx_c64re_cart_flash_len(const char *js, const jsmntok_t *t, int n, int cp);
 uint32_t trx_c64re_cart_flash(const char *js, const jsmntok_t *t, int n, int cp, uint8_t *out, uint32_t len);
+
+// The "cartFlash" node is in TRX64's bank order (flashorder.h): TRX64's file, or ours with "flashLayout"; not a plain copy of the image, as this machine
+// wrote it before U51.
+bool trx_c64re_flash_in_file_order(const char *js, const jsmntok_t *t, int n, int cp);
 
 // A "trx64Drive" node (T66 part 8) into st: true when it was there. The node
 // is ours, not TRX64's: the VICE modules its "drive1541" wants (DRIVE8,

@@ -29,7 +29,7 @@ struct TrxC64reSrc {
     const char *disk_path;
     bool drive_power;
     int drive_unit;
-    const char *drive_type;     // "1541" or "1581"; NULL: no drive A
+    const char *drive_type;     // "1541", "1571" or "1581"; NULL: no drive A
     // for a load: put a piece of the cartridge image into DDR2; make the cartridge in the port the one the state names (the .crt at that path) WITHOUT a
     // reset, or an empty port for NULL (0: done); put the GMod2's 2 KB EEPROM back. All get rom_ctx.
     void (*rom_write)(void *ctx, uint32_t off, const uint8_t *src, uint32_t n);

@@ -7,7 +7,7 @@
 # Two trees (U20 A7, MultiCore's form): CI_CODE is the one this file sits in, and
 # every script below runs from it; ROOT is the one whose files are read (the git
 # index the keys hash, ci/bitstream.sh's part). They are the same tree unless
-# CI_DATA_ROOT names another checkout: ci/keys.sh --data sets it, so the builder
+# CI_DATA_ROOT names another checkout: ci/keys.sh --data sets it, so a caller
 # can run the key code of its trusted ref over an outside commit's tree.
 CI_CODE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 ROOT="${CI_DATA_ROOT:-$CI_CODE}"

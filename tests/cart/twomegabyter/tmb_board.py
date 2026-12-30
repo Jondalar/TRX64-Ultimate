@@ -1,19 +1,14 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
 """TwoMegabyter on the board (T33 §4.2 B2): the test cartridge of build.sh, started
-twice. Each start saves one highscore page through Protovision's flash API; the
-app applies the flash operations to the image and writes the CRT back (Save
-Changed Cartridge = Auto, in the running configuration only). The second start
-loads the written-back file, so its counter is one higher.
+twice from one file. Each start saves one highscore page through Protovision's
+flash API; the base applies the flash operations to the image and writes the CRT
+back (Save Changed Cartridge = Auto for the run). The second start loads the
+written-back file, so its counter is one higher.
 
-    build.sh && tmb_board.py [--host H] [--dir /USB1/t33]
-
-REST and FTP only (no JTAG).
+    build.sh && tmb_board.py            (TRX64_HOST, see tests/board.py)
 """
-import argparse
 import sys
-import time
-import urllib.request
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -24,19 +19,12 @@ CRT = HERE / "build" / "tmb_test.crt"
 NAME = "tmb_test.crt"
 
 
-def readmem(board, addr, n):
-    return board.http("GET", "/v1/machine:readmem?address=%04X&length=%d" % (addr, n))
-
-
 def run_once(board, number):
-    board.http("PUT", "/v1/machine:writemem?address=07E7&data=00")
-    board.run_crt(NAME)
-    end = time.monotonic() + 30
-    while readmem(board, 0x07E7, 1)[0] != 0xAA:
-        if time.monotonic() > end:
-            raise Failure("run %d: no end marker, $0400: %s" % (number, readmem(board, 0x0400, 4).hex()))
-        time.sleep(0.5)
-    r = readmem(board, 0x0400, 4)
+    board.write(0x07E7, [0])
+    board.mount(board.paths[NAME])
+    if not board.wait(0x07E7, 0xAA, 30):
+        raise Failure("run %d: no end marker, $0400: %s" % (number, board.read(0x0400, 4).hex()))
+    r = board.read(0x0400, 4)
     print("run %d: bank errors %d, mode errors %d, saves %d, save errors %d" % (number, r[0], r[1], r[2], r[3]))
     if r[0] or r[1] or r[3]:
         raise Failure("run %d: errors %s" % (number, r.hex()))
@@ -44,24 +32,13 @@ def run_once(board, number):
 
 
 def main():
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--host", default=None)
-    ap.add_argument("--dir", default="/USB1/t33")
-    ap.add_argument("--wait", type=float, default=40.0, help="seconds for the write-back")
-    a = ap.parse_args()
-    kw = {"directory": a.dir, "jtag": False}
-    if a.host:
-        kw["host"] = a.host
-    board = Board(**kw)
-    board.upload(NAME, CRT.read_bytes())
-    board.autosave_on()
-    try:
+    crt = CRT.read_bytes()
+    with Board() as board:
+        board.autosave_on()
+        board.install(NAME, crt)
         first = run_once(board, 1)
-        print("waiting %.0f s for the write-back" % a.wait)
-        time.sleep(a.wait)
+        board.written_back()
         second = run_once(board, 2)
-    finally:
-        board.autosave_restore()
     ok = first == 1 and second == 2
     print("PASS" if ok else "FAILED: counters %d, %d (want 1, 2)" % (first, second))
     return 0 if ok else 1

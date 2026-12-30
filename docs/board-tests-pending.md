@@ -4,6 +4,10 @@ Eine Liste, eine Sitzung. Quellen: TODO.md (alle Zeilen), docs/specs/*, docs/*.m
 "board-getestet" sagt, zaehlt nur der Beleg in TODO/Spec (Alex' Bericht 2026-10-06 oder ein Messprotokoll), nicht die Prosa.
 
 Wer: **A** = Alex am Board (Tasten, Stecker, Augen) · **C+A** = Claude per REST/JTAG, Alex schaut zu / bestaetigt Bild · **C** = Claude allein.
+**Seit U49 (2026-12-25)** laufen die Skripte ueber die RPC (`tests/board.py`); C64RE vorher trennen, es kann nur einer das Board halten.
+Entfernt sind `t16_session`, `t20_apply`, `t55_board`, `t62_board`, `t67_board`, `app_c64_test`, `ue2_*`; Zeilen, die sie nennen, sind Historie
+([U49](todo/U49.md)).
+
 JTAG und REST sind exklusiv: Lorenz, t16_session, t20_apply, freeze_raster, Regressionssuiten laufen nie gleichzeitig.
 
 ## Gesamtzeit
@@ -106,7 +110,7 @@ Hinweise: ein Stage-Fehler beendet die Stage, nicht den Lauf; die Write-Stages w
 | T20-A | Timewarp A/B: `tests/t20_apply.py HOST 20 --full` (SLIM §6.5 fuehrt es als offen; Alex' Handtest "klappt SUPER" ersetzt das Skript nicht). | PASS wie am 2026-10-04. | C | 10 min | **Board 2026-10-08 frueh (Claude allein, Lauf 514): FAIL - reproduzierbar 1 Byte Unterschied an $01F2 (Stack, Low-Byte der IRQ-Ruecksprungadresse in der KERNAL-Warteschleife $E5CD-$E5D4) in 6 von 8 Paaren (8 Paare, ohne --full; --full lief nach 5 Paaren in den Timeout, gleicher Befund). Nachmessung: CPU-Weg liefert immer $D4, Engine-Weg je nach Ziel/Herkunft $D1/$CD/$D4. Am 2026-10-04 alles gleich. Vermutung (unbelegt): nach dem Landen laeuft ein Frame, CIA/VIC-Timerzustand nicht zurueckgesetzt (wie rstep-Befund). Ganzer Ring (1100 zurueck) gleich. Ohne BASIC-Testprogramm (Maschine in READY).** **Ursache 2026-10-08 (Simulation `tb_ring scrub`): der CPU-Weg schrieb $0001 (KERNAL-IRQ) als Bus-Zyklus bei gesetztem C64_STOP, das Gate oeffnete eine Flanke am Halt; Fix in der App (Branch t20-fix-app, `put_back` gibt C64_STOP vor dem RAM frei). NACHTEST: neue App aufspielen, Maschine in READY, `tests/t20_apply.py HOST 20`, dann `--full`; erwartet PASS, kein Unterschied an $01F2.**
 | T20-B | **Bank-Wechsel im Ring (T20 offen 2, Audit A08.3, M1).** Emuliertes EF (Timo's Castle) starten, spielen bis Bank-Wechsel, Timewarp zurueck ueber den Wechsel, weiter. Dann GMod2 / MegaByter als CRT. | Spiel konsistent (richtige Bank nach Scrub). Wenn nicht: Bug, der M1 blockiert (Audit sagt "M1, open"). | A | 15 min | **Board 2026-10-07 abends (Lauf 514, Paket integ-m1-e2b2ca47, App 301ef8c3, trxmon wie integ-m1-app): BESTANDEN: Timewarp zurueck ueber einen Bank-Wechsel mit emuliertem EF1 (timoscastle.crt), GMod2 (Sam's Journey CRT) und MegaByter (Lykia CRT): Spiel laeuft korrekt weiter.**
 | T20-REU | **A08 (gebaut 2026-10-07, App a08-reu-timewarp-app):** (1) REU **Disabled**, Timewarp scrubben/Rewind geht wie bisher. (2) Im Setup REU auf **Enabled**: Freeze-Menue > Timewarp. (3) `curl -X PUT http://HOST/v1/timewarp:rewind?frames=50`, `:scrub?frames=5`, `:start`, `GET :frame`, `GET :status`. (4) trxmon: Monitor `frame -3`, `rstep`, RPC `checkpoint/list`. (5) REU wieder **Disabled**, 5 s warten, Timewarp oeffnen. (6) Cart mit `CART_MAXREU` (MOD-Player, falls Sampler da) oder `.reu` + Cart-Wechsel: REU geht von selbst an/aus, Ring folgt. | (2) Popup "Timewarp is off while the REU is enabled (A08)", Menue oeffnet keine Leiste. (3) HTTP 409 mit demselben Text bei start/frame/rewind/scrub; `status` = 200 mit `"on":false` und `"reason"`. (4) Fehler -32001 mit dem Text, Statuszeile `ring off(REU)`. (5) Ring faengt neu an (wenige Frames, nicht die von vorher), Scrub/Rewind gehen wieder. (6) Gleiche Meldung, solange die REU an ist; UART-Log zeigt `[RING] REU enabled: ring off` / `REU off: ring restarted`. Ein REU-Programm (Xanders Demo) laeuft waehrend (2) ungestoert weiter. | A | 10 min | **Board 2026-10-07 (Lauf 500): REST-Teil vorab bestanden (409 + Text, status on:false + reason, Neustart nach REU aus mit 304 Frames nach 6 s). Menue: Timewarp gesperrt (Alex). Bug: das Popup ist breiter als 40 Zeichen ("Timewarp is off while the REU is enabled (A08)" = 46 Zeichen) - eigener kurzer Popup-Text noetig, z. B. "Timewarp is off while REU is on".** **Fix gebaut: Popup-Text "Timewarp is off while REU is on" (31 Zeichen). NACHTEST.** **Board 2026-10-07 abends (Lauf 514, Paket integ-m1-e2b2ca47, App 301ef8c3, trxmon wie integ-m1-app): BESTANDEN (Teil Menue): Popup "Timewarp is off while REU is on" passt in 40 Spalten; mit REU aus geht Timewarp. REST/trxmon/Cart-Wechsel-Punkte (3)-(6) nicht berichtet.**
-| SLIM-FR | `tests/freeze_raster/run.sh HOST --freezes 10` und Monitor-Golden. SLIM §6.5 nennt beides offen; die Cycle-Exaktheit gilt nicht mehr, das Skript zeigt "was bleibt". | Keine verlorenen/doppelten IRQs; kein Pixelfehler im Bild nach Resume. **Uneindeutig:** welches Skript "monitor golden" auf dem Board ist, steht nirgends; T21 §9.2 meint Golden-Transkripte im Host-Test (`make -C apps/trxmon/host test`, Host, nicht Board). Ich nehme `trxmon_client.py` gegen dasselbe PRG wie TRX64 als Ersatz. | C | 10 min | **Board 2026-10-08 frueh (Claude allein, Lauf 514): 10 Freezes: IRQ-Records geprueft, Bild 0 Pixel Unterschied, Splits unveraendert = was zaehlt BESTANDEN. Skript meldet trotzdem FAIL "no freeze session": es erkennt den Slim-Core ueber TX_CTRL b31:24 (JTAG trx_read 0x60C0), das liest 0 statt 2 (RTL c64_text.v:98 liefert 2) - Skript/Adresse veraltet, kein Core-Fehler.**
+| SLIM-FR | `tests/freeze_raster/freeze_raster.py --freezes 10` und Monitor-Golden. SLIM §6.5 nennt beides offen; die Cycle-Exaktheit gilt nicht mehr, das Skript zeigt "was bleibt". | Keine verlorenen/doppelten IRQs; kein Pixelfehler im Bild nach Resume. **Uneindeutig:** welches Skript "monitor golden" auf dem Board ist, steht nirgends; T21 §9.2 meint Golden-Transkripte im Host-Test (`make -C apps/trxmon/host test`, Host, nicht Board). Ich nehme `trxmon_client.py` gegen dasselbe PRG wie TRX64 als Ersatz. | C | 10 min | **Board 2026-10-08 frueh (Claude allein, Lauf 514): 10 Freezes: IRQ-Records geprueft, Bild 0 Pixel Unterschied, Splits unveraendert = was zaehlt BESTANDEN. Skript meldet trotzdem FAIL "no freeze session": es erkennt den Slim-Core ueber TX_CTRL b31:24 (JTAG trx_read 0x60C0), das liest 0 statt 2 (RTL c64_text.v:98 liefert 2) - Skript/Adresse veraltet, kein Core-Fehler.**
 | T63-HK | **Boot-Hotkeys** (Ctrl-P/N/B/S/F aus CIA1 beim Einschalten, `u64_config.cc` ca. 965). Gleichzeitig mit dem Kaltstart (T5-COLD): beim Einschalten die Taste halten. Nach SRAM-Load per JTAG ist der Pfad anders: **Test nur sinnvoll, wenn die App per Flash/Boot-ROM startet; sonst per Reset** | Jede Taste loest ihre Aktion aus. **Uneindeutig:** Flash haelt noch den alten Core c8753262 (T15), die Hotkeys laufen in der App beim Start, also mit JTAG-geladenem Stand testbar, aber der Power-on-Pfad ist ein anderer. Spec nennt: "needs the app's u64_config path". | A | 10 min | **Board 2026-10-07 abends (Lauf 514, Paket integ-m1-e2b2ca47, App 301ef8c3, trxmon wie integ-m1-app): BESTANDEN fuer CTRL-N -> System Mode NTSC und CTRL-P -> PAL (Hotkeys beim App-Start gelesen; App per trxdbg boot staged bei gehaltener Taste neu gestartet). CTRL-B/S/F setzen "C64U Model", das nur led_strip.cc/bling_board.cc lesen; Lichteffekte sind raus (OPT-bling) -> nicht relevant, nicht getestet. Power-on-Pfad (Flash-Boot) nicht getestet.** **2026-10-09 Einschalten mit C= + N (geflashter Core): NTSC aktiv, PASS.** **2026-10-09 spaet, One-Shot (Paket t63-oneshot-2574f05f geflasht, gespeichert PAL): mit C= + N current PAL / effective NTSC, danach ohne Taste PAL. BESTANDEN.**
 | T63-HK1 | **Boot-Hotkey nur einmalig (T63, Branch t63-oneshot, neues Image).** (1) Mit C= + N einschalten: System Mode NTSC, im Menue steht "NTSC (boot key)". (2) Ohne Taste aus- und wieder einschalten: wieder der gespeicherte Modus (PAL, wenn so gespeichert). (3) Optional: nach (1) ein anderes Menue-Item aendern und speichern, erneut ohne Taste einschalten: gespeicherter Modus, nicht NTSC. | (1) NTSC nur dieses Mal; (2) gespeicherter Modus; (3) Hotkey-Wert wurde nicht mitgespeichert. REST `GET /v1/configs/...` zeigt `current` = gespeichert, `effective` = Hotkey-Wert. | A | 5 min | offen **2026-10-09 spaet (Paket t63-oneshot-2574f05f geflasht): (1) REST current PAL / effective NTSC, (2) PAL. BESTANDEN; Menue zeigt "NTSC (boot key)" (zweites Einschalten mit C= + N).** |
 | T63-DMA | I/O-DMA ohne Pause: `readmem D020` laufend, `writemem D020=02` liest F2, `readmem DC00 4` = 7F FF FF 00, C64 laeuft weiter (G06 §9 Smoke, 2026-10-04 auf SRAM-Stand vor Merge). Plus Dauer-Schleife 100x readmem/writemem. | Wie 2026-10-04; Jiffy-Uhr zaehlt. Danach auf dem merged Core gar nicht berichtet (Alex' Test erwaehnt es nicht). | C | 3 min | **Board 2026-10-08 frueh (Claude allein, Lauf 514): BESTANDEN - readmem D020 laufend, writemem D020=02 liest F2, DC00 = 7F FF FF 00, Jiffy laeuft (64/s), 100/100 writemem/readmem-Schleife. (Erster Versuch ungueltig: Raster-Testprogramm schrieb noch D020.)**
@@ -208,6 +212,20 @@ refusal per method.
 | U24-MON | Monitor-Verbindung mit Token: Checkpoint setzen und zurueckspringen; dann ohne Token verbinden und dasselbe. | Mit Token geht es; ohne Token Absage mit `t=<token>` im Text. | C+A | 10 min |
 | U24-WASTELAND | Wasteland-CRT: im Intro SPACE, auf dem Titel S und R, alles per C64RE. | Ein neuer Spielstand wird angelegt. | C+A | 10 min |
 
+## 1e. T56: Laufwerk A als 1541, 1571 oder 1581 (CI-Build des Branch `t56-drive-1571-1581`)
+
+**BESTANDEN 2026-12-24** (Alex: "board ok"), PR #73 gemerged.
+
+Core: `/SD/cores/trx64u-t56.cor` (Lauf 51478849670, 6e47474d), ROMs samt `1571.bin` und `1581.bin` (je 32 KB) in `/SD/cores/trx64u-t56/roms/`; per FTP hochgeladen 2026-12-24. Spec: [T56](specs/T56-drive-1571-1581.md) §2.
+
+| ID | Was | Erwartet | Wer | Dauer |
+|---|---|---|---|---|
+| T56-S1 | Drive model Auto, eine `.d71` mounten, `LOAD"$",8`, ein Programm von Seite 2 laden. | Das Laufwerk ist eine 1571, das Programm laeuft. | A | 5 min |
+| T56-S2 | Eine `.d81` mounten, ein Programm laden, auswerfen. | 1581; nach dem Auswerfen wieder 1541. | A | 5 min |
+| T56-S3 | Drive model der Reihe nach 1541, 1571, 1581; je `OPEN15,8,15,"UI"` und den Kanal lesen. | Die DOS-Zeile des gewaehlten Laufwerks; die Wahl bleibt beim Diskwechsel. | A | 5 min |
+| T56-S4 | Ein Spiel mit 1541-Schnelllader. | Laedt wie mit 0.4.4. | A | 5 min |
+| T56-S5 | `.c64re` speichern und laden, einmal mit `.d71`, einmal mit `.d81` im Laufwerk. | `.d71`: weiter wie vorher. `.d81`: Disk ist drin, die Meldung nennt "the 1581's own memory". | A | 5 min |
+
 ## 1d. U46: C64RE drives trx64u over the RPC (CI build of branch `u46-c64re-rpc`, C64RE after its change)
 
 **PASSED 2026-12-20** (build 118e3958); the immediate re-select is C64RE's (spec 923, Alex: U46 done). Results in [U46](specs/U46-c64re-native-rpc.md) §9.
@@ -243,6 +261,81 @@ a directory, a BASIC PRG, a machine-code PRG, an 8 KiB CRT, an EasyFlash CRT, th
 | U46-END | `key_down` SPACE, `joystick_set` port 2 `fire`, both streams started, an upload begun and not ended; then C64RE's connection ends (release, or the session closed). Connect again and read `$DC00`, `$DC01` and the folder (trxmon `ls`). Then: while connected, pull the network cable for 60 s, plug it in, connect another client. | After the end: no more spaces, `$DC00` `$7F`, `$DC01` `$FF`, no more stream packets, the open upload's file is gone from the folder; the machine and the mounted disk stay. Cable: the other client gets in after the first was dropped (50 s without a byte), and the first one's keys and streams are let go. | C+A | 15 min |
 | U46-WASTELAND | Wasteland as U24-WASTELAND: upload the CRT, start it; in the intro SPACE, on the title S and R, all by C64RE. | A new save game is made. The running CRT stays in the folder over the next `upload/begin`. | C+A | 10 min |
 | U46-POWER | Last: `session/power` `op` "on", then `op` "off". | "on": -32013 `the board cannot switch itself on`. "off": the answer arrives, the board switches off about 200 ms later. Alex switches it on again. | C+A | 5 min |
+
+## 1f. U48: C64MegaCart mit trex_crt 1.2 (Issue #75, Mike)
+
+**BESTANDEN 2026-12-25** (Mike, echte Karte mit 2 MB, Core 0.4.5-dev+77025d69 und trex_crt 1.2): Erkennung, FLASH aus dem Tool, und das Programm auf der
+Karte beschreibt den Flash aus dem C64. Nicht einzeln gemeldet: Start der gedumpten `.crt` (S2) und Aus- und Einschalten nach dem Schreiben (S4).
+
+`trex_crt.u2a` in `<Core-Ordner>/apps/` ersetzen, z. B. `/SD/cores/trx64u/apps/`, dann den Core neu starten. Details: [U48](todo/U48.md).
+
+| ID | Was | Erwartet | Wer | Dauer |
+|---|---|---|---|---|
+| U48-S1 | Karte mit laufendem Programm, Dump Cartridge. | Keine Meldung "No cartridge"; "C64MegaCart", 256 Baenke. | Mike | 2 min |
+| U48-S2 | F3, als Typ 88 dumpen, die `.crt` starten. | 256 Baenke gelesen; das Programm laeuft wie von der Karte. | Mike | 10 min |
+| U48-S4 | **Neuer Bitstream** (Port-Fix), ohne Tool: das Programm auf der Karte in ihren Flash schreiben lassen, dann aus- und einschalten. | Schreiben laeuft durch, die Daten sind nach dem Einschalten noch da. | Mike | 5 min |
+| U48-S3 | **Neuer Bitstream**, erst nach S2 und S4: die gedumpte `.crt` zurueckschreiben, F5. | "Write complete", "All banks verified OK"; die Karte startet. **Loescht die Karte**, der Dump muss vorher gesichert sein. | Mike | 30 min |
+
+## 1k. U53: SID-Typ im Sockel bleibt gespeichert
+
+Braucht eine `.cor` mit U53 und einen SID im Sockel; der Fall mit dem abgeschalteten Sockel nur mit einem 6581.
+
+| ID | Was | Erwartet | Wer | Dauer |
+|---|---|---|---|---|
+| U53-S1 | Core starten, den Sockel des 6581 einschalten, Einstellungen speichern, Core neu starten. | Beim ersten Start "SID changed. Please review settings" und der Sockel ist aus. Beim zweiten Start keine Meldung, der Sockel bleibt an. | Alex | 5 min |
+
+## 1g. U49: trx64u ohne Gideons REST-Routen (Issue #69, SDK 0.8.1)
+
+Den Core des CI-Laufs starten. Details: [U49](todo/U49.md).
+
+| ID | Was | Erwartet | Wer | Dauer |
+|---|---|---|---|---|
+| U49-S1 | Core starten, Menue oeffnen, ein Programm oder eine CRT starten, Reset aus dem Menue. | Alles wie vorher. | Alex | 3 min |
+| U49-S2 | C64RE verbinden, ein Programm laden, Bild und Ton ansehen. | Alles wie vorher. | Alex | 3 min |
+| U49-S4 | Die umgebauten Cartridge-Tests: `python3 designs/c64_basic/sim/cart/carts.py --emit DIR`, `python3 tests/cart/carts_board.py DIR`, `tests/run_cart_tests.sh`. Kein Cart im Port. | "all passed", dreimal PASS. Im Emulator nicht pruefbar. | Claude/Alex | 10 min |
+| U49-S3 | Im Browser `http://<board>/v1/version?t=<token>` oeffnen. | 404 "No such route". | Alex | 1 min |
+
+## 1h. U50: Snapshot- und Ring-Dateien ueber die RPC
+
+Details: [U50](todo/U50.md). Dateien nicht in den Ordner `c64re` des Cores schreiben, der naechste Upload raeumt ihn.
+
+| ID | Was | Erwartet | Wer | Dauer |
+|---|---|---|---|---|
+| U50-S1 | Ueber die RPC oder im Monitor (F4) `dump /SD/u50.c64re`, etwas am Bild aendern, `undump /SD/u50.c64re`; einmal ohne, einmal mit EasyFlash-CRT. | Kein "Out of memory"; die Maschine steht wieder wie beim Dump. | Claude/Alex | 5 min |
+| U50-S2 | `ringdump /SD/u50.c64rering 2 25`, dann `ringload /SD/u50.c64rering`; `ringsave /SD/u50.trxring`, dann `ringload /SD/u50.trxring`. | Beide laden; nach der `.trxring` laesst sich Timewarp zurueckspulen. | Claude/Alex | 5 min |
+
+## 1i. U51: Ring-Dateien fuer TRX64, Download ueber die RPC
+
+Details: [U51](todo/U51.md).
+
+| ID | Was | Erwartet | Wer | Dauer |
+|---|---|---|---|---|
+| U51-S1 | Mit EasyFlash-CRT `ringbuffer/dump`, die Datei mit `download/*` holen, in TRX64 laden. | TRX64 laedt sie, das Spiel laeuft dort weiter. | Claude/Alex | 5 min |
+| U51-S2 | Dasselbe mit einer GMod2-CRT, die einen Spielstand hat. | Wie S1, der Spielstand ist in TRX64 da. Im Emulator nicht pruefbar. | Claude/Alex | 5 min |
+| U51-S3 | Eine Ring-Datei von TRX64 mit EasyFlash-CRT hochladen, `ringbuffer/restore`. | Das Spiel laeuft auf dem Board weiter. | Claude/Alex | 5 min |
+
+## 1l. U55: SDK 0.10.0, ein Zugangsschluessel fuers Board
+
+Braucht den MultiCore-Host ab 0.4.0. Details: [U55](todo/U55.md).
+
+| ID | Was | Erwartet | Wer | Dauer |
+|---|---|---|---|---|
+| U55-S1 | Im Host F8, Network, Access key: Schluessel machen. Core starten, C64RE mit dem Schluessel verbinden. | C64RE verbindet, Bild und Ton kommen. | Alex | 5 min |
+| U55-S2 | F1: Reset, dann Restart Core. | Beide sind die ersten zwei Zeilen; Restart Core startet den Core neu, eingelegte Medien bleiben. | Alex | 2 min |
+| U55-S3 | Im Browser `http://<board>/` oeffnen, PIN eingeben. | Menue, Laufwerke und Einstellungen des Cores. | Alex | 2 min |
+| U55-S4 | Update ueber einen Core mit trex_crt 1.1, dann F7. | trex_crt meldet Version 1.2. | Alex | 2 min |
+
+## 1j. U52: C64RE auf dem Board wie im Emulator
+
+Details: [U52](todo/U52.md).
+
+| ID | Was | Erwartet | Wer | Dauer |
+|---|---|---|---|---|
+| U52-S1 | C64RE verbinden, Bild und Ton starten. | Beides kommt sofort. | Alex | 2 min |
+| U52-S2 | Ein EasyFlash-CRT (1 MB) aus C64RE starten; `ms` von `upload/end` und `media/mount` notieren. | Das Spiel startet; die Zeiten stehen danach in der Spec (D8). | Claude/Alex | 5 min |
+| U52-S3 | Im EasyFlash-Spiel speichern, dann in C64RE auswerfen. Dasselbe mit GMod2 (EEPROM). | Der Spielstand ist in der Datei auf dem Mac und nach erneutem Start da. | Alex | 10 min |
+| U52-S4 | Diskette aus C64RE einlegen, im Spiel speichern, bei eingelegter Diskette holen. Einmal mit D81. | Der Spielstand ist in der Datei auf dem Mac, die Diskette bleibt drin. | Alex | 5 min |
+| U52-S5 | Nach S4 den Core neu starten. | Laufwerk leer, keine Fehlermeldung. | Alex | 2 min |
 
 ## 2. Echte Carts am Port (T16 Abschlusssession, T57 B1-B10)
 
@@ -296,7 +389,7 @@ Nicht in dieser Session / nicht moeglich: B11 (EF3, entschieden raus), B12 (Gide
 | T35 / T58 | Datasette, Tapecart, Userport, Freeze-Menue ohne HDMI | T58 (Tape-Port im Core) **nicht gebaut**; Mikes Tapecart kommt Mittwoch 2026-10-07. T35 ist zurueckgestellt. |
 | T37 | SID-Sockets | Build-Trial t37-sockets (Lauf 834) am Board 2026-10-15: SIDKick Pico erkannt; Panorama per Gehoer erledigt (Klinke und HDMI links bei Sockel 1 "Left 3", wie Gideon). ADC-Zuordnung (SOCK_SWAP) mit dem Pico nicht messbar (gleiches Signal auf beiden Pins); braucht echten SID. |
 | T47 | Paddles / Maus / WASD-Joystick / Port-Swap | Entfaellt bis auf weiteres (Alex 2026-10-09, Extra). |
-| T53 | UE2 (Mike/Till) | Dropped (kein 100T). |
+| U54 | Board mit XC7A100T (C64C Ultimate, C77) | `trx64u_100T.cor` als `trx64u.cor` auf die Karte, MultiCore ab 0.4.0: startet, Bild, Ton, Laufwerk, Netzwerk. Kein solches Board hier. |
 | T40 | Till's Eyoyo-Monitor | Nicht verfuegbar. |
 | T16 | GMod4 | Keine Hardware. (EF3: siehe EF3-EMU in 1 und EF3-Zusatz in 2.) |
 | T49 / T50 | Update-Pakete, T+R+X-Unlock | T49 gebaut, Board-Stufen B0-B3 und T49-RESTORE: siehe Gruppe 1; T50 mit offenem Gate nicht noetig. |
@@ -314,7 +407,7 @@ Kein anderer JTAG/REST-Zugriff waehrend dessen; `tests/lorenz.py` laeuft sonst w
 | LOR-1 | Volle Lorenz-Suite, Turbo Off, PAL: `tests/run_lorenz.sh` (4 Platten, 297 Tests). | 297/297 (T10, T29). | C | ca. 1,7 h |
 | LOR-2 | Volle Lorenz mit Turbo-Registers-Modus bei 1 MHz (Enable-Wort `$01`, Index 0), T29 §8.2 / offen (2). | 297/297; Abweichungen = Turbo-Bug. | C | ca. 1,7 h | **2026-10-09: abgebrochen nach 113 ok (letzter ok disk1 SBCB), danach Design weg (JTAG liest Müll, HDMI schwarz); Ursache offen, Wiederholung ab dem Test nach SBCB.**
 | LOR-3 | Lorenz in NTSC (T40 B6, Audit "fehlt"), System Mode NTSC. | 297/297, sonst NTSC-Befund. Notfalls Teilmenge (`--only`). | C | ca. 1,7 h (Teilmenge 30 min) |
-| REG | Regressionssuiten auf neuem Core: `tests/run_cart_tests.sh` (EAPI-Flash, AMD-Flash, GMod2-EEPROM; T60 verlangt Lauf mit REU Enabled, Image jetzt bei 0x1000000), `carts_board.py` (Soll 15/15), `tests/run_vice_testprogs.sh` (Soll 33 pass / 9 FAIL, Baseline 32/10), `tests/run_reu_test.sh`, `tests/run_app_c64_test.sh`. Alles ueber FTP/REST/JTAG, CRTs aus DDR2, kein Cart am Port. | Keine neue Abweichung zur Baseline. | C | ca. 30 min | **Board 2026-10-08 frueh (Claude allein, Lauf 514): Teil: carts_board.py auf den 3 emittierten Typen (easyflash, easyflash3, easyflash_xl) ok; volle 15 Typen, run_cart_tests, VICE-Testprogs, App-Test offen (Blaster abgezogen).** **Board 2026-10-08 vormittags (Claude allein, Lauf 514): BESTANDEN - carts_board.py alle 16 Typen ok (15 + easyflash3); run_cart_tests.sh mit REU Enabled: EAPI/AMD-Flash/GMod2-EEPROM write-back alle PASS (easyflash, gmod2, c64megacart, megabyter); run_vice_testprogs.sh 34 pass / 8 FAIL / 7 judged / 14 manual / 15 unsupported (Soll 33/9, besser als Baseline; FAIL: rr-reu, nordicpower artest/arramwrite(.prg), aracidtest test-arramtest2, rr-writeonce, rr-allowbank0, ultimax-vic-rr); run_app_c64_test.sh 5/5 PASS. run_reu_test siehe T63-REU.**
+| REG | Regressionssuiten auf neuem Core: `tests/run_cart_tests.sh` (EAPI-Flash, AMD-Flash, GMod2-EEPROM; T60 verlangt Lauf mit REU Enabled, Image jetzt bei 0x1000000), `carts_board.py` (Soll 15/15), `tests/cart/vice_testprogs.py` (Soll 33 pass / 9 FAIL, Baseline 32/10), `tests/run_reu_test.sh`. Alles ueber FTP/REST/JTAG, CRTs aus DDR2, kein Cart am Port. | Keine neue Abweichung zur Baseline. | C | ca. 30 min | **Board 2026-10-08 frueh (Claude allein, Lauf 514): Teil: carts_board.py auf den 3 emittierten Typen (easyflash, easyflash3, easyflash_xl) ok; volle 15 Typen, run_cart_tests, VICE-Testprogs, App-Test offen (Blaster abgezogen).** **Board 2026-10-08 vormittags (Claude allein, Lauf 514): BESTANDEN - carts_board.py alle 16 Typen ok (15 + easyflash3); run_cart_tests.sh mit REU Enabled: EAPI/AMD-Flash/GMod2-EEPROM write-back alle PASS (easyflash, gmod2, c64megacart, megabyter); run_vice_testprogs.sh 34 pass / 8 FAIL / 7 judged / 14 manual / 15 unsupported (Soll 33/9, besser als Baseline; FAIL: rr-reu, nordicpower artest/arramwrite(.prg), aracidtest test-arramtest2, rr-writeonce, rr-allowbank0, ultimax-vic-rr); run_app_c64_test.sh 5/5 PASS. run_reu_test siehe T63-REU.**
 | T60-G | **Gestrichen (Alex 2026-10-07): die unveraenderte Original-App laeuft NIE auf unserem Bitstream.** Kein Test. | - | - | - |
 | T5-COLD | **Gestrichen (Alex 2026-10-07, "reicht"): OPT-ddr2 ist fertig, ADR-0045.** | - | - | - |
 | T5-WARM | **Gestrichen (Alex 2026-10-07, "reicht"): OPT-ddr2 ist fertig, ADR-0045.** | - | - | - |

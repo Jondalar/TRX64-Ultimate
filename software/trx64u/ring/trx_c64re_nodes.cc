@@ -216,10 +216,16 @@ int trx_c64re_cart_type(const char *js, const jsmntok_t *t, int n, int cp)
     return int(tok_int_or(js, t, json_key(js, t, n, cs, "cartridgeType"), -1));
 }
 
+bool trx_c64re_flash_in_file_order(const char *js, const jsmntok_t *t, int n, int cp)
+{
+    int cs = json_key(js, t, n, cp, "cartState");
+    return json_key(js, t, n, cp, "trx64Hw") < 0 || (cs >= 0 && t[cs].type == JSMN_OBJECT && json_key(js, t, n, cs, "flashLayout") >= 0);
+}
+
 // cartState into the block: the banking registers the replay writes back
 // (trx_ring.cc replay_cart reads chip 7 word 0) and the "a cartridge is on"
 // bit the replay asks for first.
-static bool cart_from_node(const char *js, const jsmntok_t *t, int n, int cp, uint32_t *w)
+static bool cart_from_node(const char *js, const jsmntok_t *t, int n, int cp, uint8_t type, uint32_t *w)
 {
     int cs = json_key(js, t, n, cp, "cartState");
     if (cs < 0 || t[cs].type != JSMN_OBJECT) {
@@ -232,6 +238,10 @@ static bool cart_from_node(const char *js, const jsmntok_t *t, int n, int cp, ui
     }
     uint32_t r0 = uint32_t(tok_int_or(js, t, bank, 0)) & 0xFF;
     uint32_t r1 = uint32_t(tok_int_or(js, t, ctrl, 0)) & 0xFF;
+    if (ctrl >= 0 && trx_c64re_cart_one_reg(type) && trx_c64re_flash_in_file_order(js, t, n, cp)) {
+        r0 = r1;
+        r1 = 0;
+    }
     w[W_CART] = (w[W_CART] & 0xFFFF0000u) | r0 | (r1 << 8);
     w[W_GLUE] |= GLUE_CART;
     return true;
@@ -361,7 +371,7 @@ const char *trx_c64re_from_nodes(const char *js, const jsmntok_t *t, int n, int 
     } else {
         memset(st->col, 0, 1024);
     }
-    if (cart_from_node(js, t, n, cp, st->w)) {
+    if (cart_from_node(js, t, n, cp, st->cart_type, st->w)) {
         st->have |= TRX_NODE_CART;
     }
     if (st->cart && (st->cart_bytes < 0 ? trx_c64re_cart_ram(js, t, n, cp, st->cart, TRX_CART_RAM_BYTES) : st->cart_bytes) == TRX_CART_RAM_BYTES) {

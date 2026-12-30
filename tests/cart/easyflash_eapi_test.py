@@ -2,55 +2,30 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """E2E: EasyFlash writes through the stock EAPI reach the CRT file and come back.
 
-Ported from the icepi-zero-c64 suite (tests/e2e/cart) to the TRX64 Ultimate:
-the cartridge model is the same (cores/icepi/c64_cartridge.v with
-c64_flash_amd.v), the board harness is new. The bitstream's flash responder
-answers command sequences, autoselect and status itself and stops at every
-program or erase until the Ultimate app has applied it to the image in DDR2
-(fork TREX/1541ultimate, software/io/c64/trx_cart.cc); the app's auto-save task writes
-the changed image back to the .crt it was started from, 2 s after the last
-change (30 s at most), or before a reset.
+The bitstream's flash responder (cores/icepi/c64_flash_amd.v) answers command
+sequences, autoselect and status itself and stops at every program or erase
+until the base has applied it to the cartridge's image; the base writes the
+changed image back to the .crt it was started from.
 
 The suite builds its own one-bank CRT type 32 in code and assembles its 6502
 stimulus from the source beside it (ef_eapi_write.asm) with tools/64tass.sh.
 The stimulus calls the cartridge's own, unmodified EAPI (eapi-am29f040, from
-TRX_CRT_cli); with the TRX64 bitstream the app does not swap it for its own.
+TRX_CRT_cli).
 
-The board harness (class Board):
-
-- `install` puts the CRT on the board's storage over FTP (a directory on
-  the first USB drive by default) and removes the .bak an earlier write-back left there. The
-  cartridge has to run from a file there: an upload through POST run_crt lands
-  in /Temp, which the app never writes back to.
-- `run` sets "Save Changed Cartridge" to Auto (runtime only, never saved to
-  flash; the old value is put back afterwards), starts the CRT with
-  PUT /v1/runners:run_crt?file=..., reads the result block in C64 RAM and the
-  cartridge image in DDR2 (byte 0x1000000, the expansion-port block shared with the REU, 16 KiB per bank,
-  ROMH at +8 KiB)
-  over JTAG (tools/trxdbg.py), and follows the app's console over JTAG for its
-  write-back line. After the write-back it fetches the CRT over FTP and checks
-  the file itself.
-
-Checked by `run`:
+`run` uploads the CRT over the RPC (tests/board.py), sets "Save Changed
+Cartridge" to Auto (the old value is put back afterwards), starts the CRT from
+that file three times and reads the stimulus' result block in C64 RAM. Checked:
 
 - EAPIInit recognises the chip (manufacturer $01, device $A4, 64 banks).
 - Sector erase on ROML and ROMH leaves the whole sector blank.
 - EAPIWriteFlash programs a pattern into both chips and it reads back.
-- The image in DDR2 holds the pattern (or the blank sector).
-- The app writes the changed image back to the CRT file (console line), and
-  the file fetched over FTP holds what the image holds, as the whole chip:
-  64 banks of ROML and ROMH in bank order, erased ones included. The test
-  bank is not in the CRT that `install` puts there.
 - After loading the file again the pattern is still there (write persisted);
   the stimulus then erases it, and after the next load it is gone (erase
-  persisted). run_crt resets the machine into the cartridge from the file.
-
-Because a run leaves the file in the other state, two loads always cover both
-directions: the first load writes or erases, the second sees the result from
-the file and does the opposite. A third load proves the second direction from
-the file as well, without reading the file back: on the TRX64 board bulk
-transfers from the board stall (FTP RETR and large HTTP replies alike), so the
-FTP check of the file is reported as SKIP when the transfer fails.
+  persisted). So the changes went through the file, in both directions.
+- The file itself, read over FTP: it holds the pattern (or the blank sector)
+  as the whole chip, 64 banks of ROML and ROMH in bank order, erased ones
+  included. A transfer that fails is reported as SKIP; the three loads prove
+  the persistence without it.
 """
 
 from __future__ import annotations
@@ -58,21 +33,18 @@ from __future__ import annotations
 import argparse
 import ftplib
 import io
-import json
 import os
-import re
 import subprocess
 import sys
 import tempfile
 import time
-import urllib.error
-import urllib.parse
-import urllib.request
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
 SOURCE = HERE / "ef_eapi_write.asm"
+sys.path.insert(0, str(HERE.parent))
+import board as trx  # noqa: E402
 
 CRT_NAME = "ef_eapi_test.crt"
 
@@ -102,19 +74,8 @@ TEST_BANK = 8
 PATTERN = bytes([0xA5, 0x5A, 0xC3, 0x3C, 0x0F, 0xF0, 0x81, 0x7E,
                  0x12, 0x34, 0x56, 0x78, 0x9A, 0xBC, 0xDE, 0x01])
 
-# The board: the C64 Ultimate with the TRX64 bitstream and the Ultimate app.
-HOST = os.environ.get("TRX64_HOST", "192.0.2.189")
-BOARD_DIR = os.environ.get("TRX64_CART_DIR", "")   # empty: trx64-cart on the first USB drive, else SD
-BOARD_SUBDIR = "trx64-cart"
-CART_IMAGE = 0x1000000              # DDR2 byte address of the cartridge image: the app's expansion-port block (T60 §7, trx_io ROM_SEL 1; 0x3C00000 is Gideon's)
-BANK_STRIDE = 0x4000                # 16 KiB per bank, ROML at +0, ROMH at +8 KiB (io/c64/c64_crt.cc)
-CFG_CATEGORY = "C64 and Cartridge Settings"
-CFG_AUTOSAVE = "Save Changed Cartridge"
-# io/c64/c64_subsys.cc: the auto-save task and the reset path
-WRITEBACK = re.compile(r"\[CRT\] write-back(?: before reset)?: ([^\r\n]*)")
-
 DONE_TIMEOUT_SECONDS = 10.0
-COMMIT_TIMEOUT_SECONDS = 20.0       # 2 s quiet period, then the file onto the stick
+QUIET_SECONDS = 3.0                 # the base writes 2 s after the last change; writeback.flush then waits for nothing or writes the rest
 
 
 class Failure(Exception):
@@ -261,177 +222,44 @@ def whole_chip(image: bytes, banks: int, chips: int, eeprom: bool = False) -> st
 # The board
 # ---------------------------------------------------------------------------
 
-def _trxdbg():
-    sys.path.insert(0, str(ROOT / "tools"))
-    import trxdbg  # noqa: E402  (needs the JTAG venv: tests/run_cart_tests.sh)
-    return trxdbg
+class Board(trx.Board):
+    """tests/board.py's board with the write-back of a cartridge file."""
 
-
-class Board:
-    """The C64 Ultimate with the TRX64 bitstream: REST and FTP to the Ultimate app,
-    JTAG (tools/trxdbg.py) for C64 RAM, the DDR2 image and the app's console."""
-
-    def __init__(self, host: str = HOST, directory: str = BOARD_DIR, jtag: bool = True):
-        self.host = host
-        self.dir = directory.rstrip("/") or self._default_dir()
-        self.log = ""
-        self.mark = 0
-        self.autosave_before = None
-        self.dbg = None
-        if jtag:
-            self.dbg = _trxdbg().Dbg()
-            self.con = self.dbg.read(_trxdbg().CON_COUNT)    # only what comes from now on
-
-    def close(self) -> None:
-        if self.dbg:
-            self.dbg.close()
-            self.dbg = None
-
-    def _default_dir(self) -> str:
-        """The drives are named after their slot (USB0, USB1, SD), so look."""
-        ftp = self._ftp()
-        try:
-            drives = [d.strip("/") for d in ftp.nlst("/")]
-        finally:
-            ftp.quit()
-        for drive in sorted(d for d in drives if d.upper().startswith("USB")) + \
-                [d for d in drives if d.upper() == "SD"]:
-            return f"/{drive}/{BOARD_SUBDIR}"
-        raise Failure(f"no USB drive or SD card on the board (FTP root: {drives})")
-
-    def path(self, name: str) -> str:
-        return f"{self.dir}/{name}"
-
-    # REST ------------------------------------------------------------------
-
-    def http(self, method: str, path: str, body: bytes | None = None) -> bytes:
-        req = urllib.request.Request(f"http://{self.host}{path}", data=body, method=method)
-        try:
-            with urllib.request.urlopen(req, timeout=30) as r:
-                return r.read()
-        except urllib.error.HTTPError as exc:
-            raise Failure(f"{method} {path}: HTTP {exc.code} {exc.read()[:200]!r}") from None
-
-    def _cfg_path(self) -> str:
-        q = urllib.parse.quote
-        return f"/v1/configs/{q(CFG_CATEGORY)}/{q(CFG_AUTOSAVE)}"
-
-    def autosave(self) -> str:
-        reply = json.loads(self.http("GET", self._cfg_path()))
-        item = reply.get(CFG_CATEGORY, {}).get(CFG_AUTOSAVE)
-        if isinstance(item, dict):
-            item = item.get("current", item.get("value"))
-        if item is None:
-            raise Failure(f"no {CFG_AUTOSAVE!r} in {reply}")
-        return str(item)
-
-    def set_autosave(self, value: str) -> None:
-        self.http("PUT", f"{self._cfg_path()}?value={urllib.parse.quote(value)}")
+    def __init__(self) -> None:
+        super().__init__()
+        self.paths: dict[str, str] = {}
 
     def autosave_on(self) -> None:
-        """Auto for this run, in the running configuration only (never saved to flash)."""
-        self.autosave_before = self.autosave()
-        if self.autosave_before != "Auto":
-            self.set_autosave("Auto")
-        if self.autosave() != "Auto":
-            raise Failure(f"{CFG_AUTOSAVE} did not go to Auto")
+        self.set("Save Changed Cartridge", "Auto")
 
-    def autosave_restore(self) -> None:
-        if self.autosave_before and self.autosave_before != "Auto":
-            self.set_autosave(self.autosave_before)
+    def install(self, name: str, data: bytes) -> None:
+        """Upload the CRT; every start() of the name then runs that file."""
+        self.paths[name] = self.upload(name, data)
 
-    def run_crt(self, name: str) -> None:
-        self.http("PUT", f"/v1/runners:run_crt?file={urllib.parse.quote(self.path(name))}")
+    def start(self, name: str, clear: int) -> None:
+        """Clear the result block (a stale 'D' from the last run must not count), start the cartridge from its file."""
+        self.write(RESULT, bytes(clear))
+        self.mount(self.paths[name])
 
-    # FTP -------------------------------------------------------------------
-
-    def _ftp(self) -> ftplib.FTP:
-        ftp = ftplib.FTP(self.host, timeout=10)
-        ftp.login()
-        return ftp
-
-    def upload(self, name: str, data: bytes, stale: tuple[str, ...] = ()) -> None:
-        """Put the file into the board directory and remove what an earlier run left
-        (NAME.bak from the first write-back, NAME.tmp from a broken one)."""
-        ftp = self._ftp()
-        try:
-            try:
-                ftp.mkd(self.dir)
-            except ftplib.error_perm:
-                pass                                # already there
-            ftp.storbinary(f"STOR {self.path(name)}", io.BytesIO(data))
-            for other in (f"{name}.bak", f"{name}.tmp", *stale):
-                try:
-                    ftp.delete(self.path(other))
-                except ftplib.error_perm:
-                    pass
-        finally:
-            ftp.quit()
+    def written_back(self) -> None:
+        time.sleep(QUIET_SECONDS)
+        self.op("writeback.flush")
 
     def download(self, name: str) -> bytes | None:
-        """The file, or None when the transfer fails (seen on the TRX64 board: bulk
-        transfers from the board stall after the first segments, FTP and HTTP alike).
-        TRX64_SKIP_FILE=1 skips it: the next load then shows whether the write-back
-        reached the file."""
-        if os.environ.get("TRX64_SKIP_FILE"):
-            print(f"  SKIP CRT file over FTP: {self.path(name)} (TRX64_SKIP_FILE)")
-            return None
+        """The file as the base wrote it, or None when the transfer fails (then the next load shows whether it was written)."""
         out = io.BytesIO()
         try:
-            ftp = self._ftp()
+            ftp = ftplib.FTP()
+            ftp.connect(self.host, int(os.environ.get("TRX64_FTP_PORT", "21")), timeout=20)
             try:
-                ftp.retrbinary(f"RETR {self.path(name)}", out.write)
+                ftp.login()
+                ftp.retrbinary(f"RETR {self.paths[name]}", out.write)
             finally:
                 ftp.close()
         except (OSError, EOFError, ftplib.Error) as exc:
-            print(f"  SKIP CRT file over FTP: {self.path(name)}: {exc!r} after {len(out.getvalue())} bytes")
+            print(f"  SKIP CRT file over FTP: {self.paths[name]}: {exc!r} after {len(out.getvalue())} bytes")
             return None
         return out.getvalue()
-
-    # JTAG ------------------------------------------------------------------
-
-    def poll_console(self) -> str:
-        raw, self.con = self.dbg.console(self.con)
-        text = raw.decode("latin-1").replace("\r", "")
-        self.log += text
-        return text
-
-    def ram(self, address: int, length: int) -> bytes:
-        self.poll_console()
-        return bytes(v & 0xFF for v in self.dbg.read_many(range(address, address + length)))
-
-    def clear_ram(self, address: int, length: int) -> None:
-        self.dbg.write_bytes(address, bytes(length))
-
-    def image(self, offset: int, length: int) -> bytes:
-        """Bytes of the cartridge image in DDR2."""
-        first = (CART_IMAGE + offset) & ~3
-        words = [self.dbg.ddr32_read(a) for a in range(first, CART_IMAGE + offset + length, 4)]
-        raw = b"".join(w.to_bytes(4, "little") for w in words)
-        skip = CART_IMAGE + offset - first
-        return raw[skip:skip + length]
-
-    def start(self, name: str, clear: int) -> None:
-        """Clear the result block (a stale 'D' from the last run must not count), mark
-        the console, start the cartridge from its file."""
-        self.clear_ram(RESULT, clear)
-        self.poll_console()
-        self.mark = len(self.log)
-        self.run_crt(name)
-
-    def wait_writeback(self, seconds: float) -> str:
-        """The app's write-back line after the mark: 'done' or its error."""
-        end = time.monotonic() + seconds
-        while True:
-            self.poll_console()
-            match = WRITEBACK.search(self.log, self.mark)
-            if match:
-                self.mark = match.end()
-                print(f"  console: {match.group(0).strip()}")
-                return match.group(1).strip()
-            if time.monotonic() > end:
-                raise Failure(f"no write-back within {seconds:.0f} s; console: {self.log[-300:]!r}")
-            time.sleep(0.25)
 
 
 def check(name: str, condition: bool, detail: str = "") -> bool:
@@ -451,16 +279,8 @@ def alternate(statuses: list[int], name: str = "") -> None:
                           f"of load {n} did not survive the file")
 
 
-def check_writeback(board: Board, seconds: float) -> bool:
-    try:
-        outcome = board.wait_writeback(seconds)
-        return check("written back to the CRT file", outcome == "done", outcome)
-    except Failure as exc:
-        return check("written back to the CRT file", False, str(exc))
-
-
 def result_block(board: Board) -> dict[str, int]:
-    raw = board.ram(RESULT, RESULT_LEN)
+    raw = board.read(RESULT, RESULT_LEN)
     names = ["state", "status", "init_c", "init_a", "init_x", "init_y",
              "erase_lo", "erase_hi", "write_err", "verify_err", "blank_err"]
     return dict(zip(names, raw))
@@ -479,7 +299,7 @@ def load_and_wait(board: Board) -> dict[str, int]:
 
 
 def run_once(board: Board, number: int) -> int:
-    print(f"load {number}: run_crt {board.path(CRT_NAME)}")
+    print(f"load {number}: {board.paths[CRT_NAME]}")
     r = load_and_wait(board)
     ok = True
     ok &= check("EAPIInit", r["init_c"] == 0 and r["init_x"] == 0x01 and r["init_a"] == 0xA4,
@@ -488,20 +308,14 @@ def run_once(board: Board, number: int) -> int:
     ok &= check("sector erase", r["erase_lo"] == 0 and r["erase_hi"] == 0 and r["blank_err"] == 0,
                 f"C lo={r['erase_lo']} hi={r['erase_hi']}, non-blank bytes={r['blank_err']}")
 
-    base = TEST_BANK * BANK_STRIDE
-    roml, romh = board.image(base, len(PATTERN)), board.image(base + CHUNK_DATA, len(PATTERN))
     if r["status"] == STATUS_WRITTEN:
         ok &= check("program + read back", r["write_err"] == 0 and r["verify_err"] == 0,
                     f"write errors={r['write_err']}, mismatches={r['verify_err']}")
         want_l, want_h = PATTERN, bytes(b ^ 0xFF for b in PATTERN)
-        ok &= check("pattern in DDR2 image", roml == want_l and romh == want_h,
-                    f"ROML {roml.hex()} ROMH {romh.hex()}")
     else:
         want_l = want_h = b"\xff" * len(PATTERN)
-        ok &= check("sector blank in DDR2 image", roml == want_l and romh == want_h,
-                    f"ROML {roml.hex()} ROMH {romh.hex()}")
 
-    ok &= check_writeback(board, COMMIT_TIMEOUT_SECONDS)
+    board.written_back()
     image = board.download(CRT_NAME)
     if image is not None:
         packets = crt_packets(image)
@@ -517,21 +331,11 @@ def run_once(board: Board, number: int) -> int:
     return r["status"]
 
 
-def run(board: Board) -> None:
+def run(board: Board, crt: bytes) -> None:
     board.autosave_on()
-    try:
-        statuses = [run_once(board, n) for n in (1, 2, 3)]
-        alternate(statuses)
-        print("PASS: write and erase both survived the CRT write-back")
-    finally:
-        board.autosave_restore()
-
-
-def add_board_arguments(parser: argparse.ArgumentParser) -> None:
-    parser.add_argument("--host", default=HOST, help="the board (default: %(default)s, or TRX64_HOST)")
-    parser.add_argument("--dir", default=BOARD_DIR,
-                        help="directory on the board for the CRTs (default: TRX64_CART_DIR, or "
-                             f"{BOARD_SUBDIR} on the first USB drive, else on the SD card)")
+    board.install(CRT_NAME, crt)
+    alternate([run_once(board, n) for n in (1, 2, 3)])
+    print("PASS: write and erase both survived the CRT write-back")
 
 
 def main() -> int:
@@ -539,11 +343,8 @@ def main() -> int:
     sub = parser.add_subparsers(dest="action", required=True)
     p_build = sub.add_parser("build", help="write the test CRT to a file")
     p_build.add_argument("output", type=Path)
-    p_install = sub.add_parser("install", help="put the test CRT on the board over FTP")
-    p_run = sub.add_parser("run", help="run the test on the board (REST, FTP, JTAG)")
-    for p in (p_install, p_run):
-        add_board_arguments(p)
-    for p in (p_build, p_install):
+    p_run = sub.add_parser("run", help="run the test on the board (TRX64_HOST, see tests/board.py)")
+    for p in (p_build, p_run):
         p.add_argument("--eapi", type=Path, default=EAPI_IMAGE,
                        help="stock eapi-am29f040 .prg (default: %(default)s)")
     args = parser.parse_args()
@@ -552,17 +353,11 @@ def main() -> int:
         if args.action == "build":
             args.output.write_bytes(build(args.eapi))
             print(f"wrote {args.output}")
-        elif args.action == "install":
-            board = Board(args.host, args.dir, jtag=False)
-            board.upload(CRT_NAME, build(args.eapi))
-            print(f"wrote {board.path(CRT_NAME)} on {args.host}")
         else:
-            board = Board(args.host, args.dir)
-            try:
-                run(board)
-            finally:
-                board.close()
-    except Failure as exc:
+            crt = build(args.eapi)
+            with Board() as board:
+                run(board, crt)
+    except (Failure, trx.BoardError, trx.TrxmonError) as exc:
         print(f"FAIL: {exc}", file=sys.stderr)
         return 1
     return 0

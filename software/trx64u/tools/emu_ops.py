@@ -24,15 +24,16 @@ The run, in a work directory made for it (--work: a new or empty directory, else
    image the bundle carries.
  - The stick: cores/<id>.cor, and the core folder's ROMs cores/<id>/roms/{basic,kernal,chars,1541-ii}.bin from the emulator's ROM
    folder (copied into the work directory), with the three JiffyDOS test ROMs beside them (U45: a bare name is read there); k11/ holds
-   the test ROMs, files of a wrong size or reset vector, two long folders and three .cfg files of the ROM row checks (U45). The SD
+   the test ROMs, files of a wrong size or reset vector, two long folders and three .cfg files of the ROM row checks (U45); t56/ the
+   emulator's 1571 ROM, a two-sided .d71 and a REU with a GEOS 1571 RAM drive (T56). The SD
    card: an empty FAT volume, built by a first short ue2emu run with --usb-dir (ue2emu builds a volume from a directory only for a
    stick; --sd takes an image).
  - ue2emu headless at full speed, the hand-over page naming /Usb0/cores/<id>.cor: the application reads records 6, 7 and 8 from
    there. The control port (docs/specs/S08) and the forwards of the guest's TCP 80 (REST) and 4312 (the monitor library's TRX64
    runtime server) are on free ports of 127.0.0.1.
  - It waits for READY. from the C64 the application started (wait_ready: ue2emu's C64 shows READY. before the core's start) and
-   prints the screen with the times of the steps; exports the list (when the service asks for a token, as it does when the core
-   folder exists, POST /v1/ui/grant gets one); sends a JSON-RPC ping over WebSocket to TCP 4312 with that token (t=) and client=emu,
+   prints the screen with the times of the steps; exports the list (with the access key: the service asks for one when the core
+   folder exists, and a made-up one, KEY, lies in the emulated flash as the host keeps it); checks that none of the Ultimate's REST routes answers (issue #69, no_ultimate_rest); sends a JSON-RPC ping over WebSocket to TCP 4312 with that token (t=) and client=emu,
    prints the answer and checks its "device" and "limits" (U46 P2, u46_ping: the core's name and version are the .cor's, the firmware's
    the same as "build" says, the video's canvas the stream's frame); checks the handshake (U46 P1, u46_handshake: under the gate an upgrade without t= is refused with -32010 and one
    with a wrong t= with -32011, both close 1008 and hold nothing; with t= and client=emu the ping answers, and a second connection
@@ -48,16 +49,17 @@ The run, in a work directory made for it (--work: a new or empty directory, else
    and keys read back from CIA 1 by a program, a RESTORE tap's NMI, session/reset and the holder's end letting go); runs the Timewarp still
    checks (U47, u47_checks: the page opened through the menu shows the ring library's still, a scrub step paints it again, the page's close
    removes it, ring.still through REST, and no failure line of the still or the base's heap budget) and the scrub checks (u47_scrub_checks,
-   ue2emu 0.8 and later); runs the ROM row checks (U45 step 2, u45_checks: the six file rows set by path through REST, a wrong file
+   ue2emu 0.8 and later); runs the ROM row checks (U45 step 2, u45_checks: the ten file rows set by path through REST, a wrong file
    refused, "" back to the built-in ROM, a bare name read in the core's own roms folder, F3 is the row's operation) and the JiffyDOS checks (U42, k11_checks: test ROMs
    made from the emulator's own on the stick's k11/ and in the roms folder, the ROM set across menu Resets, the C64 reading the KERNAL
-   and the drive's ROM back); a failure is exit 2; ends ue2emu (control `quit`, then its process group) and prints the lines of its log
+   and the drive's ROM back) and the drive type checks (T56, t56_checks: the drive model and a .d71 refused on ue2emu's 1541-only
+   drive, the 1571 ROM row, the GEOS 1571 RAM drive's two sides); a failure is exit 2; ends ue2emu (control `quit`, then its process group) and prints the lines of its log
    that show the start: the image, the hand-over, the core identified, the libraries loaded, the menu's refusals, the files written,
    the monitor's server, a halt, the time emulated.
  - It writes the list to --out (else stdout). --check compares the list with the golden as sets of lines (blank and # lines of the
    golden left out, as descrec.py's load_ops does).
 Everything but the list goes to stderr. Exit 0: done (and the list equals the golden); 1: the list differs from the golden; 2: no
-list, no ping answer, a handshake, stream, upload, media, drive, machine, input, Timewarp still or scrub, ROM row or JiffyDOS check failed (the reason, and the end of ue2emu's log).
+list, no ping answer, a handshake, stream, upload, media, drive, machine, input, Timewarp still or scrub, ROM row, JiffyDOS or drive type check failed (the reason, and the end of ue2emu's log).
 Defaults: --ue2emu $UE2EMU, else ~/Development/u64-emulator/target/release/ue2emu; --roms $UE2EMU_ROMS, else
 ~/Development/u64-emulator/firmware/1541ultimate/roms; --timeout 300, the seconds from ue2emu's start to the ping's answer (ue2emu
 gets --max-seconds of that plus 60, so it ends by itself when this script cannot end it).
@@ -66,6 +68,7 @@ pre-release ships beside the .cor (U20 D22) cor_files and check_subapps.
 """
 import argparse
 import base64
+import gzip
 import hashlib
 import http.client
 import json
@@ -92,7 +95,10 @@ ROMS = os.environ.get("UE2EMU_ROMS", os.path.join(HOME, "Development", "u64-emul
 # folder's own chars.bin is not the character ROM but the 2 KiB font ue2emu draws the overlay with
 CORE_ROMS = (("basic.901226-01.bin", "basic.bin"), ("kernal.901227-03.bin", "kernal.bin"),
              ("characters.901225-01.bin", "chars.bin"), ("1541-ii.bin", "1541-ii.bin"))
-BOARD = ["--board", "c64u", "--caps", "25E40202", "--trx-io", "on"]
+# --icap: the ICAP loader our bitstream answers with (ultimate_sys.vhd), so that with the hand-over page the base takes the board for a MultiCore one, as when
+# the host starts the core: its settings beside the core, no Temp disk
+BOARD = ["--board", "c64u", "--caps", "25E40A02", "--trx-io", "on", "--icap"]
+CAPS = {"xc7a50t": "25E40A02", "xc7a100t": "35E40A02"}      # the FPGA type is the top nibble (2, 3); the .cor's manifest names the part
 COR_MAGIC = b"TRXCOR01"
 HEAP_MAGIC = b"TRXHEAP:"
 WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
@@ -273,6 +279,68 @@ def stop_group(proc, wait_s):
     return proc.poll()
 
 
+KEY = "trx_MadeUpKeyForTheTestsNotARealOne01234"     # the board's access key (MultiCore T360 D17, D18), made up: "trx_" and 36 letters and digits
+FAT_SECTOR = 4096
+
+
+def fat12_key(img, base, data):
+    """Writes /trx/ui.token into the FAT12 volume at `base` of the flash image `img`, as the firmware formatted it: one FAT, 4096-byte sectors, no
+    folder trx yet. ui.token is no 8.3 name: a long-name entry and its alias UI~1.TOK."""
+    spc, reserved, fats, nroot, total = struct.unpack_from("<BHBHH", img, base + 13)
+    fatsz = struct.unpack_from("<H", img, base + 22)[0]
+    if struct.unpack_from("<H", img, base + 11)[0] != FAT_SECTOR or fats != 1:
+        raise Failed("the flash volume at %#x is not laid out as the firmware formats it" % base)
+    fat, root = base + reserved * FAT_SECTOR, base + (reserved + fatsz) * FAT_SECTOR
+    data0, size = root + nroot * 32, spc * FAT_SECTOR
+    clusters = (total - (data0 - base) // FAT_SECTOR) // spc
+
+    def take(content):
+        """One free cluster with this content (what goes in here fits one), its chain ended."""
+        for n in range(2, clusters + 2):
+            at = fat + n * 3 // 2
+            w = struct.unpack_from("<H", img, at)[0]
+            if (w >> 4 if n & 1 else w & 0xFFF) == 0:
+                struct.pack_into("<H", img, at, w | (0xFFF0 if n & 1 else 0x0FFF))
+                img[data0 + (n - 2) * size:data0 + (n - 1) * size] = content.ljust(size, b"\0")
+                return n
+        raise Failed("the flash volume is full")
+
+    def dirent(name, attr, first, length, lower=0):
+        return name + bytes([attr, lower]) + bytes(13) + struct.pack("<HI", first, length)
+
+    names = [bytes(img[e:e + 11]) for e in range(root, root + nroot * 32, 32)]
+    if b"TRX        " in names:
+        raise Failed("the flash volume has a folder trx already")
+    slot = next(i for i, n in enumerate(names) if n[0] in (0, 0xE5))
+    alias = b"UI~1    TOK"
+    ck = 0
+    for c in alias:
+        ck = ((ck & 1) << 7) + (ck >> 1) + c & 0xFF
+    u = "ui.token".encode("utf-16le") + b"\0\0"
+    u += b"\xFF" * (26 - len(u))
+    long_name = b"\x41" + u[:10] + bytes([0x0F, 0, ck]) + u[10:22] + b"\0\0" + u[22:]
+    key = take(data)
+    folder = take(b"")
+    at = data0 + (folder - 2) * size
+    entries = dirent(b".".ljust(11), 0x10, folder, 0) + dirent(b"..".ljust(11), 0x10, 0, 0) + long_name + dirent(alias, 0x20, key, len(data))
+    img[at:at + len(entries)] = entries
+    img[root + slot * 32:root + slot * 32 + 32] = dirent(b"TRX        ", 0x10, folder, 0, 0x08)      # 0x08: the name in lower case (FatFs)
+
+
+def key_flash(work):
+    """The board's flash for the run: the volume the make_sd run formatted, with the access key where the host keeps it (/Flash/trx/ui.token)."""
+    with open(os.path.join(work, "mk_sd", "flash.bin"), "rb") as f:
+        img = bytearray(f.read())
+    at = [o for o in range(0, len(img), FAT_SECTOR) if img[o:o + 11] == b"\xEB\xFE\x90MSDOS5.0"]
+    if len(at) != 1:
+        raise Failed("the flash of the SD volume run holds %d FAT volumes, not one" % len(at))
+    fat12_key(img, at[0], KEY.encode("ascii"))
+    path = os.path.join(work, "flash.bin")
+    with open(path, "wb") as f:
+        f.write(img)
+    return path
+
+
 def make_sd(base, work):
     """An empty FAT volume for the SD card: ue2emu builds it from a directory for a stick; the image is taken once that run ends."""
     src, mk = os.path.join(work, "sd_src"), os.path.join(work, "mk_sd")
@@ -424,14 +492,17 @@ def wait_ready(ctl, proc, log, name, t0, deadline):
             say("           |" + l)
 
 
+POST_TIMEOUT = 120                                                          # s; a slow CI machine takes more than 20 for some
+
+
 # ---- REST -----------------------------------------------------------------------------------------------------------------------------
 class Rest:
     """The application's REST service on the forwarded TCP 80. No connection yet and 503 "starting" (rest.cc's start gate) are
-    waited out until the deadline; a 401 is answered with a token from POST /v1/ui/grant (busy: 503, waited out too), which the
-    service hands out while no token file exists."""
+    waited out until the deadline. The first call goes out without the access key: a service that asks for one (401) gets KEY from then on."""
 
-    def __init__(self, port, deadline):
+    def __init__(self, port, mon_port, deadline):
         self.base = "http://127.0.0.1:%d" % port
+        self.mon_port = mon_port                                    # TCP 4312, for Bench.reset
         self.deadline = deadline
         self.token = None
         self.opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
@@ -440,10 +511,14 @@ class Rest:
         url = self.base + path + ((("&" if "?" in path else "?") + "t=" + self.token) if self.token else "")
         req = urllib.request.Request(url, data=b"" if method in ("POST", "PUT") else None, method=method)
         try:
-            with self.opener.open(req, timeout=20) as r:
+            with self.opener.open(req, timeout=20 if method == "GET" else POST_TIMEOUT) as r:
                 return r.status, r.read()
         except urllib.error.HTTPError as e:
             return e.code, e.read()
+        except socket.timeout as e:                                 # sent, no answer: the application may still run it, so it is not sent again
+            if method != "GET":
+                raise Failed("%s %s: no answer in %d s" % (method, path, POST_TIMEOUT))
+            return None, str(e).encode()
         except (OSError, http.client.HTTPException) as e:
             return None, str(e).encode()
 
@@ -458,11 +533,8 @@ class Rest:
     def get(self, path):
         status, body = self._until("GET", path)
         if status == 401 and self.token is None:
-            g, gbody = self._until("POST", "/v1/ui/grant")
-            if g != 200:
-                raise Failed("GET %s asks for a token; POST /v1/ui/grant: %s %s" % (path, g, gbody[:300].decode("utf-8", "replace")))
-            self.token = json.loads(gbody.decode("utf-8"))["token"]
-            say("rest: the service asks for a token; POST /v1/ui/grant gave one")
+            self.token = KEY
+            say("rest: the service asks for the access key: the one in the flash")
             status, body = self._until("GET", path)
         if status != 200:
             raise Failed("GET %s: %s %s" % (path, status, body[:300].decode("utf-8", "replace")))
@@ -516,6 +588,32 @@ def export(rest):
     lines += ["state\t%s" % s["name"] for s in states]
     say("rest: %d ops (%d page(s) of /v1/ops), %d states (%d page(s) of /v1/state)" % (len(ops), op_pages, len(states), st_pages))
     return lines, len(ops), len(states)
+
+
+# The Ultimate's REST routes, which trx64u leaves out (issue #69, desc.toml no_ultimate_rest): the methods and paths of the SDK's block ultimate_rest
+# (api.md 5.7.2, 5.7.3), with the arguments a call of them needs, so that a route that is there would do its work.
+ULTIMATE_REST = (
+    ("PUT", "/v1/machine:reset"), ("PUT", "/v1/machine:reboot"), ("PUT", "/v1/machine:poweroff"), ("PUT", "/v1/machine:reload_roms"),
+    ("GET", "/v1/machine:readmem?address=0400&length=1"), ("PUT", "/v1/machine:writemem?address=C000&data=00"),
+    ("POST", "/v1/machine:writemem?address=C000"), ("GET", "/v1/machine:input"), ("POST", "/v1/machine:input"),
+    ("PUT", "/v1/runners:run_prg?file=/Usb0/none.prg"), ("PUT", "/v1/runners:load_prg?file=/Usb0/none.prg"),
+    ("PUT", "/v1/runners:run_crt?file=/Usb0/none.crt"), ("POST", "/v1/runners:run_prg"), ("POST", "/v1/runners:load_prg"),
+    ("POST", "/v1/runners:run_crt"), ("GET", "/v1/drives"), ("PUT", "/v1/drives/a:mount?image=/Usb0/none.d64"), ("PUT", "/v1/drives/a:remove"),
+    ("PUT", "/v1/drives/a:on"), ("PUT", "/v1/drives/a:off"), ("PUT", "/v1/drives/a:reset"), ("PUT", "/v1/streams/video:start?ip=192.0.2.2"),
+    ("PUT", "/v1/streams/video:stop"), ("PUT", "/v1/streams/audio:stop"), ("GET", "/v1/configs"), ("PUT", "/v1/configs:reset_to_default"),
+    ("PUT", "/v1/apps:run_file?app=/Usb0/none.u2a"), ("GET", "/v1/version"))
+
+
+def no_ultimate_rest(rest):
+    """Every route of ULTIMATE_REST answers 404 "No such route" with the token, and /v1/info says so; the base's own doors still answer."""
+    for method, path in ULTIMATE_REST:
+        status, body = rest._until(method, path)
+        if status != 404 or b"No such route" not in body:
+            raise Failed("rest: %s %s: want 404 No such route, got %s %s" % (method, path, status, body[:200].decode("utf-8", "replace")))
+    info = rest.get("/v1/info")
+    if info.get("ultimate_rest") is not False:
+        raise Failed("rest: /v1/info does not say ultimate_rest false: %s" % json.dumps(info)[:400])
+    say("rest: %d routes of the Ultimate's REST API answer 404 No such route; /v1/info: ultimate_rest false" % len(ULTIMATE_REST))
 
 
 # ---- TCP 4312 -------------------------------------------------------------------------------------------------------------------------
@@ -705,11 +803,11 @@ VIDEO_KEYS = ("model", "videoStandard", "chip", "cyclesPerLine", "linesPerFrame"
 def u46_ping(answer, man):
     """ping's "device" and "limits" (§3.9): product a name, core and core_version the .cor's (the hand-over names the core; pack_cor.sh's
     --version is the manifest's and the app's), firmware_version and firmware_git what "build" says, video trxmon's identity with the canvas of
-    the stream's frame (384 x 272, 384 x 240 at 60 Hz); limits max_upload 8454144 and max_chunk 11904."""
+    the stream's frame (384 x 272, 384 x 240 at 60 Hz); the limits of U46 and U52."""
     r = json.loads(answer)["result"]
     d, lim, b = r.get("device"), r.get("limits"), r.get("build", {})
     bad = []
-    if lim != {"max_upload": 8454144, "max_chunk": 11904}:
+    if lim != {"max_upload": 8454144, "max_chunk": 11904, "max_frame": 16384, "stores": ["ram", "medium"], "stream_to_caller": True}:
         bad.append("limits %s" % json.dumps(lim))
     if not isinstance(d, dict) or sorted(d) != sorted(["product", "core", "core_version", "firmware_version", "firmware_git", "video"]):
         raise Failed("u46: ping's device is not the six members of §3.9: %s" % json.dumps(d))
@@ -851,9 +949,9 @@ def audio_check(dgrams):
 def u46_streams(port, token, host, deadline):
     """stream/start sends the FPGA's picture and sound (in ue2emu its stream generators, S24) to `host`, the address the guest sees this script's
     connections come from (the busy refusal names it): ue2emu's user-mode network hands a datagram to that address to this machine's 127.0.0.1. Each
-    kind: started, the datagrams arrive as S24 §3 lays them out, stream/stop answers and they stop; ping lists both methods; a kind of its own and no ip
-    are refused with -32602; then both started and the holder's connection closed: its end stops them (D9). The two-byte datagrams the base's
-    stream.start_to sends while it asks ARP for the address are not stream datagrams and are left out."""
+    kind: started without an ip (U52 D6), the datagrams arrive as S24 §3 lays them out, stream/stop answers and they stop; ping lists both methods; a kind
+    of its own and a bad port are refused with -32602; then both started and the holder's connection closed: its end stops them (D9). Nothing but
+    stream datagrams comes."""
     def call(sock, f, method, params):
         a = json.loads(ws_call(sock, f, method, params=params))
         if "result" not in a:
@@ -861,7 +959,7 @@ def u46_streams(port, token, host, deadline):
         return a["result"]
 
     def data(s, seconds):
-        return [d for d in udp_take(s, seconds) if len(d) != 2]
+        return udp_take(s, seconds)
 
     def silent(s, what):
         data(s, 1.0)                                               # what was on its way when the stream stopped
@@ -877,14 +975,14 @@ def u46_streams(port, token, host, deadline):
             methods = json.loads(ws_call(sock, f, "ping"))["result"]["capabilities"]["methods"]
             if "stream/start" not in methods or "stream/stop" not in methods:
                 raise Failed("u46: ping's methods lack stream/start or stream/stop: %s" % methods)
-            for params, want in (({"kind": "debug", "ip": host}, "kind must be"), ({"kind": "video"}, "ip is needed")):
+            for params, want in (({"kind": "debug", "ip": host}, "kind must be"), ({"kind": "video", "port": 0}, "port must be")):
                 a = json.loads(ws_call(sock, f, "stream/start", params=params))
                 if a.get("error", {}).get("code") != -32602 or want not in a["error"].get("message", ""):
                     raise Failed("u46: stream/start %s: want -32602 (%s), got %s" % (json.dumps(params), want, json.dumps(a)))
-            say("u46: streams: ping lists stream/start and stream/stop; kind \"debug\" and no ip refused with -32602")
+            say("u46: streams: ping lists stream/start and stream/stop; kind \"debug\" and port 0 refused with -32602")
             for kind, s, check in (("video", lv, vic_check), ("audio", la, audio_check)):
                 dest = "%s:%d" % (host, ports[kind])
-                r = call(sock, f, "stream/start", {"kind": kind, "ip": host, "port": ports[kind]})
+                r = call(sock, f, "stream/start", {"kind": kind, "port": ports[kind]})
                 if r != {"kind": kind, "dest": dest, "message": "Streaming to %s" % dest}:
                     raise Failed("u46: stream/start %s: %s" % (kind, json.dumps(r)))
                 got = data(s, 3.0)
@@ -898,7 +996,7 @@ def u46_streams(port, token, host, deadline):
                 silent(s, "stream/stop %s" % kind)
                 say("u46: stream/stop %s -> %s; none came 1 to 3 s after it" % (kind, json.dumps(r)))
             for kind in ("video", "audio"):
-                call(sock, f, "stream/start", {"kind": kind, "ip": host, "port": ports[kind]})
+                call(sock, f, "stream/start", {"kind": kind, "port": ports[kind]})
             n = (len(data(lv, 1.0)), len(data(la, 1.0)))
             if not all(n):
                 raise Failed("u46: both streams started: video %d, audio %d datagrams in 1 s" % n)
@@ -946,7 +1044,7 @@ def u46_uploads(port, token, deadline, rest, ctl, stick, cid):
 
     def begin(sock, f, name, data, sha=None):
         r = result(sock, f, "upload/begin", {"name": name, "size": len(data), "sha256": sha or hashlib.sha256(data).hexdigest()})
-        if set(r) != {"id", "max_chunk"} or r["max_chunk"] != 11904:
+        if set(r) != {"id", "frame_id", "max_chunk"} or r["max_chunk"] != 11904 or r["id"] != "u%d" % r["frame_id"]:
             raise Failed("u46: upload/begin %s: %s" % (name, r))
         return r["id"]
 
@@ -968,6 +1066,8 @@ def u46_uploads(port, token, deadline, rest, ctl, stick, cid):
         refused(sock, f, "upload/chunk", {"id": uid, "offset": 0, "data_b64": base64.b64encode(b"\0" * 11905).decode()}, -32602, "at most 11904")
         chunks(sock, f, uid, prg)
         r = result(sock, f, "upload/end", {"id": uid})
+        if set(r.pop("ms", {})) != {"receive", "write", "hash"}:
+            raise Failed("u46: upload/end without its times: %s" % r)
         if r != {"path": "%s/%s-hello.prg" % (folder, uid[1:]), "size": len(prg), "sha256": hashlib.sha256(prg).hexdigest()}:
             raise Failed("u46: upload/end of the PRG: %s" % r)
         name = os.path.basename(r["path"])
@@ -979,6 +1079,8 @@ def u46_uploads(port, token, deadline, rest, ctl, stick, cid):
         uid = begin(sock, f, "disk.bin", d64)
         chunks(sock, f, uid, d64)
         r = result(sock, f, "upload/end", {"id": uid})
+        if set(r.pop("ms", {})) != {"receive", "write", "hash"}:
+            raise Failed("u46: upload/end without its times: %s" % r)
         if r != {"path": "%s/%s-disk.d64" % (folder, uid[1:]), "size": len(d64), "sha256": hashlib.sha256(d64).hexdigest()}:
             raise Failed("u46: upload/end of the D64: %s" % r)
         dname = os.path.basename(r["path"])
@@ -1109,6 +1211,20 @@ class Rpc:
             self.ok("upload/chunk", {"id": r["id"], "offset": o, "data_b64": base64.b64encode(data[o:o + 11904]).decode()})
         return self.ok("upload/end", {"id": r["id"]})["path"]
 
+    def download(self, path, remove=False):
+        """The device's file at `path` over download/* (U51), its hash checked; with `remove` it is gone from the device after."""
+        r = self.ok("download/begin", {"path": path})
+        data = b""
+        while True:
+            c = self.ok("download/chunk", {"id": r["id"], "offset": len(data)})
+            data += base64.b64decode(c["data_b64"], validate=True)
+            if c["last"]:
+                break
+        e = self.ok("download/end", {"id": r["id"], "remove": remove})
+        if len(data) != r["size"] or e["sha256"] != hashlib.sha256(data).hexdigest() or not e["complete"] or e["removed"] != remove:
+            raise Failed("%s: download %s: %d bytes of %d, %s" % (self.tag, path, len(data), r["size"], json.dumps(e)))
+        return data
+
     def mem(self, addr, n, lens="ram"):
         return bytes(self.ok("session/read_memory", {"addr": addr, "length": n, "lens": lens})["bytes"])
 
@@ -1123,14 +1239,178 @@ class Rpc:
                                                                           "\n".join("  |" + l for l in self.ctl.c64_screen() if l.strip())))
 
     def where(self, method, r, want):
-        """A result of a media, program, drive or machine method: `want`'s members as given, then "paused" false and a "pc" (§3)."""
-        rest = {k: v for k, v in r.items() if k not in ("paused", "pc")}
+        """A result of a media, program, drive or machine method: `want`'s members as given, then "paused" false and a "pc" (§3). What U52 added to the
+        media's results (revision, mount_id, ms) is u52_checks' to look at, unless `want` names it."""
+        rest = {k: v for k, v in r.items() if k not in ("paused", "pc") and (k in want or k not in ("revision", "mount_id", "ms"))}
+        if isinstance(rest.get("disk"), dict):
+            rest["disk"] = {k: v for k, v in rest["disk"].items() if k not in ("revision", "mount_id")}
         if rest != want or r.get("paused") is not False or not isinstance(r.get("pc"), int):
             raise Failed("%s: %s: %s, want %s and paused false, a pc" % (self.tag, method, json.dumps(r), json.dumps(want)))
         say("%s: %s -> %s" % (self.tag, method, json.dumps(r)))
 
     def close(self):
         ws_close(self.sock)
+
+
+class FrameRpc(Rpc):
+    """U52: a holder that also sends and takes binary frames; notifications and frames that come while it waits for an answer are kept."""
+
+    def __init__(self, port, token, deadline, ctl, tag):
+        Rpc.__init__(self, port, token, deadline, ctl, tag)
+        self.notes, self.frames, self.rid = [], [], 100
+
+    def read(self):
+        """One message: a frame or a notification kept (None), or an answer."""
+        m = ws_message(self.f, self.sock)
+        if m[:1] == b"{":
+            j = json.loads(m)
+            if j.get("id") is not None or "method" not in j:
+                return j
+            self.notes.append((j["method"], j["params"]))
+        else:
+            self.frames.append(m)
+        return None
+
+    def ask(self, method, params=None):
+        self.rid += 1
+        ws_send(self.sock, 1, json.dumps({"jsonrpc": "2.0", "id": self.rid, "method": method, "params": params or {}}).encode())
+
+    def answer(self, method, params=None):
+        self.ask(method, params)
+        while True:
+            j = self.read()
+            if j and j.get("id") == self.rid:
+                return j
+
+    def begin(self, name, data, store):
+        return self.ok("upload/begin", {"name": name, "size": len(data), "sha256": hashlib.sha256(data).hexdigest(), "store": store})
+
+    def frame(self, r, off, data):
+        ws_send(self.sock, 2, struct.pack("<II", r["frame_id"], off) + data)
+
+    def send(self, name, data, store):
+        r = self.begin(name, data, store)
+        for o in range(0, len(data), 16384):
+            self.frame(r, o, data[o:o + 16384])
+        return self.ok("upload/end", {"id": r["id"]})
+
+    def fetch(self, path):
+        """The file at `path` as frames the device sends by itself: download/begin's answer and the bytes, their hash checked."""
+        self.frames = []
+        r = self.ok("download/begin", {"path": path, "frames": True})
+        got = b""
+        while len(got) < r["size"]:
+            if self.frames:
+                m = self.frames.pop(0)
+                if struct.unpack("<II", m[:8]) != (r["frame_id"], len(got)):
+                    raise Failed("u52: a frame of %s says %s, want %s" % (path, struct.unpack("<II", m[:8]), (r["frame_id"], len(got))))
+                got += m[8:]
+            else:
+                self.read()
+        e = self.ok("download/end", {"id": r["id"]})
+        if not e["complete"] or e["sha256"] != hashlib.sha256(got).hexdigest() or len(got) != r["size"]:
+            raise Failed("u52: %s: %d bytes of %d, %s" % (path, len(got), r["size"], json.dumps(e)))
+        return r, got
+
+
+def d64_names(d64):
+    """The file names of a D64's first directory block (18/1)."""
+    at = (17 * 21 + 1) * 256
+    return [d64[at + i * 32 + 5:at + i * 32 + 21].rstrip(b"\xa0").decode("ascii", "replace") for i in range(8) if d64[at + i * 32 + 2]]
+
+
+def u52_checks(port, token, deadline, ctl, stick, cid):
+    """U52 (docs/specs/U52-like-the-emulator.md): files as binary frames into RAM and onto the medium and back, a request between the frames answered, a
+    frame that does not fit; a cartridge run from RAM and session/cart_status; a disk in RAM the C64 saves to: its revision counts, the download of the
+    mounted file has the save and the disk stays in, a new connection still finds it, media/unmount answers a copy with the save. The stick holds
+    nothing of what went into RAM. Not here: a cartridge's flash and EEPROM, which ue2emu does not have (the board test)."""
+    host = os.path.join(stick, "cores", cid, "c64re")
+
+    def on_stick():
+        ctl.cmd("usb-sync")
+        return sorted(os.listdir(host)) if os.path.isdir(host) else []
+
+    x = FrameRpc(port, token, deadline, ctl, "u52")
+    try:
+        x.ok("upload/abort", {"id": x.begin("clean.bin", b"1", "medium")["id"]})
+        blob = b"".join(hashlib.sha256(struct.pack("<I", i)).digest() for i in range(32768)) + b"tail"
+        r = x.begin("big.bin", blob, "ram")
+        for o in range(0, len(blob), 16384):
+            x.frame(r, o, blob[o:o + 16384])
+            if o == 16384 * 20:
+                x.ok("session/drive_status")
+        e = x.ok("upload/end", {"id": r["id"]})
+        seen = [p["received"] for m, p in x.notes if m == "upload/progress"]
+        want = list(range(32768, len(blob), 32768)) + [len(blob)]
+        if not e["path"].startswith("/C64RE-RAM/c64re/") or seen != want:
+            raise Failed("u52: 1 MB into RAM: %s, progress %s" % (json.dumps(e), seen))
+        if x.fetch(e["path"])[1] != blob:
+            raise Failed("u52: the file in RAM is not the one sent")
+        say("u52: %d bytes as frames into RAM and back: %s" % (len(blob), json.dumps(e)))
+        m = x.send("small.bin", blob[:40000], "medium")
+        ctl.cmd("usb-sync")
+        if open(os.path.join(host, os.path.basename(m["path"])), "rb").read() != blob[:40000] or x.fetch(m["path"])[1] != blob[:40000]:
+            raise Failed("u52: the file on the medium is not the one sent")
+        before = on_stick()
+        r = x.begin("bad.bin", blob[:40000], "ram")
+        x.frame(r, 5, b"x" * 512)
+        x.refused("upload/end", {"id": r["id"]}, -32013, "not the next byte")
+        if x.notes[-1][0] != "upload/failed":
+            raise Failed("u52: no upload/failed: %s" % (x.notes[-1],))
+        x.refused("upload/begin", {"name": "x.crt", "size": 6 << 20, "sha256": "0" * 64, "store": "ram"}, -32013, "no room in the store")
+
+        if x.ok("session/cart_status") is not None:
+            raise Failed("u52: cart_status without a cartridge is not null")
+        c = x.send("Test.bin", u46_crt(), "ram")["path"]
+        a = x.ok("media/mount", {"path": c})
+        x.wait_mem(0xC000, CART_MARK, "the cartridge from RAM")
+        s = x.ok("session/cart_status")
+        if a["revision"] != 0 or not a["mount_id"] or s != {"type": "normal_8k", "bank": 0, "activity": "read", "booted": False, "sourceName": "Test.crt",
+                                                           "revision": 0, "mount_id": a["mount_id"], "path": c}:
+            raise Failed("u52: the cartridge: mount %s, status %s" % (json.dumps(a), json.dumps(s)))
+        b = x.ok("media/mount", {"path": c})
+        if b["mount_id"] == a["mount_id"]:
+            raise Failed("u52: the same cartridge mounted again has the mount_id %d of before" % b["mount_id"])
+        r, got = x.fetch(c)
+        if got[:16] != b"C64 CARTRIDGE   " or r["mount_id"] != b["mount_id"]:
+            raise Failed("u52: the running cartridge fetched: %s" % json.dumps(r))
+        x.ok("media/unmount", {"role": "cartridge"})
+        say("u52: the cartridge from RAM: %s; status %s" % (json.dumps(a), json.dumps(s)))
+
+        for _ in range(100):
+            ctl.cmd("wait 200")
+            if ready_last(ctl.c64_screen()):
+                break
+        disk = u46_d64("U52 DISK", [("HELLO", u46_basic())])
+        d = x.send("disk.bin", disk, "ram")["path"]
+        a = x.ok("media/mount", {"path": d})
+        typed(ctl, 'save"saved",8', lambda sc: ready_last(sc) and any("SAVING" in l for l in sc), "SAVE", x)
+        for _ in range(50):
+            ctl.cmd("wait 200")
+            s = x.ok("session/drive_status")["disk"]
+            if s["revision"]:
+                break
+        else:
+            raise Failed("u52: the C64 saved to the disk and its revision stays 0")
+        ctl.cmd("wait 4000")
+        r, got = x.fetch(d)
+        if d64_names(got) != ["HELLO", "SAVED"] or not r["revision"] or r["mount_id"] != a["mount_id"]:
+            raise Failed("u52: the mounted disk fetched: %s, files %s" % (json.dumps(r), d64_names(got)))
+        x.close()
+        x = FrameRpc(port, token, deadline, ctl, "u52")
+        s = x.ok("session/drive_status")["disk"]
+        if s["path"] != d or s["mount_id"] != a["mount_id"] or s["revision"] < r["revision"]:
+            raise Failed("u52: a new connection finds the disk %s" % json.dumps(s))
+        u = x.ok("media/unmount", {"unit": 8})
+        if not u["path"] or u["path"] == d or d64_names(x.fetch(u["path"])[1]) != ["HELLO", "SAVED"]:
+            raise Failed("u52: media/unmount's copy: %s" % json.dumps(u))
+        have = on_stick()
+        if have != before:
+            raise Failed("u52: the stick's folder holds %s, before the uploads into RAM %s" % (have, before))
+        say("u52: a disk in RAM saved to by the C64: revision %d, the save in the fetched file, still there for a new connection, in the copy of "
+            "media/unmount %s; nothing on the stick" % (r["revision"], json.dumps(u)))
+    finally:
+        x.close()
 
 
 def typed(ctl, line, done, what, x, seconds=60):
@@ -1221,7 +1501,7 @@ def u46_media(port, token, deadline, rest, ctl, stick, cid):
         x.refused("media/mount", {"path": p}, -32602, "a PRG goes to runtime/run_prg")
         if os.path.basename(d) not in on_stick():
             raise Failed("u46: the mounted D64 was removed by the next upload/begin")
-        x.where("media/unmount", x.ok("media/unmount", {"unit": 8}), {"ok": True})
+        x.where("media/unmount", x.ok("media/unmount", {"unit": 8}), {"ok": True, "path": None})
         if b.state("drive.drive_a.path"):
             raise Failed("u46: media/unmount left drive A holding %r" % b.state("drive.drive_a.path"))
 
@@ -1237,7 +1517,7 @@ def u46_media(port, token, deadline, rest, ctl, stick, cid):
         if os.path.basename(c) not in on_stick():
             raise Failed("u46: the running cartridge's file was removed by the next upload/begin (plat_media role 0 did not name it)")
         say("u46: the cartridge %s runs (RAM $C000 \"CRT\", CBM80 at $8004 through the CPU); the next upload/begin kept its file" % c)
-        x.where("media/unmount", x.ok("media/unmount", {"role": "auto"}), {"ok": True})
+        x.where("media/unmount", x.ok("media/unmount", {"role": "auto"}), {"ok": True, "path": None})
         for _ in range(100):
             ctl.cmd("wait 200")
             if ready_last(ctl.c64_screen()) and x.mem(0x8004, 5, "cpu") != sig:
@@ -1534,6 +1814,64 @@ def k11_files(roms, stick, own):
     return k[ko:ko + 4], d[do:do + 4]
 
 
+def u51_ring(data):
+    """A .c64rering has the members TRX64 needs to take it (c64re_snapshot.rs IecSnapshot, IntStatusSnapshot, DrivePart: a missing one refuses the file)."""
+    need = {"iec": {"cpu_bus": int, "cpu_port": int, "drv_port": int, "iec_old_atn": int, "drv_bus": list, "drv_data": list},
+            "cpuIntStatus": {"pendingInt": list, "intNames": list, "nirq": int, "nnmi": int, "irqClk": int, "nmiClk": int, "irqDelayCycles": int,
+                             "nmiDelayCycles": int, "irqPendingClk": int, "globalPendingInt": int, "lastStolenCyclesClk": int},
+            "drivePart": {"powered": bool, "resetHeld": bool, "stopped": bool, "resetLineConnected": bool, "unit": int, "unitJumpers": int}}
+    entries = json.loads(gzip.decompress(data[9:]))["checkpoint_ring"]["entries"]
+    for e in entries:
+        ram, under = (base64.b64decode(v["b64"]) for v in (e["payload"]["ram"], e["payload"]["trx64Hw"]["ramUnderIo"]))
+        if ram[0xD800:0xDC00] != under:
+            raise Failed("u51: entry %s: ram at $D800 is not the RAM under the I/O" % e["id"])
+        for node, members in need.items():
+            have = e["payload"][node]
+            if node == "drivePart" and have is None:
+                continue
+            wrong = [k for k, t in members.items() if type(have.get(k)) is not t]
+            if wrong:
+                raise Failed("u51: entry %s: %s has no %s: %s" % (e["id"], node, ", ".join(wrong), json.dumps(have)))
+    say("u51: the ring file's %d entries have TRX64's members; iec of the newest: %s" % (len(entries), json.dumps(entries[-1]["payload"]["iec"])))
+
+
+def u50_files(port, token, deadline, ctl):
+    """The machine and the ring as files over the RPC: written, and read back into the machine (U50: they take their memory on the monitor library's
+    account). A mark in the C64's RAM is changed after the dump and is the old one again after the load."""
+    r = Rpc(port, token, deadline, ctl, "u50")
+    try:
+        folder = r.upload("u50.bin", b"U50").rsplit("/", 1)[0]
+        for write, extra, read, name in (("snapshot/dump", {}, "snapshot/undump", "u50.c64re"),
+                                         ("ringbuffer/dump", {"seconds": 1, "stride": 25}, "ringbuffer/restore", "u50.c64rering")):
+            r.ok("monitor/exec", {"command": "wr ram c000 55 35 30"})
+            ctl.cmd("wait 2000")                                              # frames with the mark in the ring
+            for left in range(20, -1, -1):                                    # the reset before emptied the ring: it has no frame for a moment
+                try:
+                    w = r.ok(write, dict(extra, path=folder + "/" + name))
+                    break
+                except Failed as e:
+                    if left == 0 or not re.search("No such frame|holds no frame", str(e)):
+                        raise
+                    say("u50: %s: the ring has no frame yet" % write)
+                    ctl.cmd("wait 500")
+            r.ok("monitor/exec", {"command": "wr ram c000 00 00 00"})
+            ctl.cmd("wait 200")
+            r.ok(read, {"path": folder + "/" + name})
+            r.wait_mem(0xC000, b"U50", "the mark after " + read, seconds=5)
+            say("u50: %s %s, then %s: the machine is back" % (write, w.get("fileBytes", w.get("message", "")), read))
+            data = r.download(folder + "/" + name, remove=True)
+            r.refused("download/begin", {"path": folder + "/" + name}, -32013, "no such file")
+            if read == "ringbuffer/restore":
+                u51_ring(data)
+            path = r.upload(name, data)                                       # the way back: up again and into the machine
+            r.ok("monitor/exec", {"command": "wr ram c000 00 00 00"})
+            r.ok(read, {"path": path})
+            r.wait_mem(0xC000, b"U50", "the mark after %s of the uploaded copy" % read, seconds=5)
+            say("u51: %s: %d bytes over download/*, removed on the device, uploaded and loaded again" % (name, len(data)))
+    finally:
+        r.close()
+
+
 class Bench:
     """The application and the C64 as the checks drive them: operations through REST, BASIC lines typed, memory read, the bytes at the two marker places,
     the menu's Reset. `tag` heads every line and failure."""
@@ -1541,10 +1879,10 @@ class Bench:
     def __init__(self, rest, ctl, tag):
         self.rest, self.ctl, self.tag = rest, ctl, tag
 
-    def op(self, name, want_ok=True, **a):
-        j = self.rest.post("/v1/ops/%s?%s" % (name, urllib.parse.urlencode(a)))
+    def op(self, op_name, want_ok=True, **a):                       # op_name: the operations' own argument "name" goes in **a
+        j = self.rest.post("/v1/ops/%s?%s" % (op_name, urllib.parse.urlencode(a)))
         if bool(j.get("code", 0) == 0) != want_ok:
-            raise Failed("%s: %s %s: %s (wanted %s)" % (self.tag, name, a, j, "success" if want_ok else "a refusal"))
+            raise Failed("%s: %s %s: %s (wanted %s)" % (self.tag, op_name, a, j, "success" if want_ok else "a refusal"))
         return j
 
     def setting(self, key):
@@ -1605,11 +1943,12 @@ class Bench:
 
     def reset(self):
         """The menu's Reset (task "Reset": machine.cold_reset), then the C64's start screen: the banner's BYTES FREE and READY., none of our lines.
-        Through the alias PUT /v1/machine:reboot with the token: POST /v1/ops/machine.cold_reset asks in the menu first (rest.cc D18), the alias
-        takes the token as the person's consent (serve_alias, T268 D2)."""
-        j = self.rest.post("/v1/machine:reboot", "PUT")
-        if j.get("code", 0) != 0 or j.get("errors"):
-            raise Failed("%s: PUT /v1/machine:reboot: %s" % (self.tag, j))
+        Over TCP 4312 (session/reset, a connection of its own): POST /v1/ops/machine.cold_reset asks in the menu first (rest.cc D18)."""
+        r = Rpc(self.rest.mon_port, self.rest.token, self.rest.deadline, self.ctl, self.tag)
+        try:
+            r.ok("session/reset", {"mode": "cold"})
+        finally:
+            r.close()
         for _ in range(100):
             self.ctl.cmd("wait 200")
             screen = self.ctl.c64_screen()
@@ -1639,6 +1978,7 @@ def u45_files(roms, stick):
     b = open(os.path.join(roms, "basic.901226-01.bin"), "rb").read()
     c = open(os.path.join(roms, "characters.901225-01.bin"), "rb").read()
     d = open(os.path.join(roms, "1541-ii.bin"), "rb").read()
+    d32 = open(os.path.join(roms, "1581.bin"), "rb").read()         # a 32 KB drive ROM for the 1571's and 1581's rows (T56): the rows are read back only
     bo, co = U45_BAT - 0xA000, U45_CAT - 0xD000
     if len(b) != 8192 or len(c) != 4096 or b[bo:bo + 4] != b"\xaa" * 4:
         raise Failed("u45: the BASIC's marker place is no filler, or the character ROM is not 4 KB")
@@ -1647,6 +1987,7 @@ def u45_files(roms, stick):
     os.makedirs(longer)
     for where, data in ((os.path.join(k11, "u45b.bin"), b[:bo] + U45_BMARK + b[bo + 4:]), (os.path.join(k11, "u45c.bin"), c[:co] + U45_CMARK + c[co + 4:]),
                         (os.path.join(k11, "jd1541bad.bin"), d[:-4] + b"\0\0" + d[-2:]),
+                        (os.path.join(k11, "r32.bin"), d32), (os.path.join(k11, "r32bad.bin"), d32[:-4] + b"\0\0" + d32[-2:]),
                         (os.path.join(longer, "jd1541.bin"), open(os.path.join(k11, "jd1541.bin"), "rb").read())):
         with open(where, "wb") as f:
             f.write(data)
@@ -1656,17 +1997,21 @@ def u45_files(roms, stick):
     return b[bo:bo + 4], c[co:co + 4]
 
 
-# the six rows: key, operation (F3's "Set as ..." too), a file of the wrong size; then the files of a bad reset vector
+# the ten rows (T56: the 1571's and 1581's four): key, operation (F3's "Set as ..." too), a file of the wrong size; then the files of a bad reset vector
 U45_ROWS = (("Kernal ROM", "c64.set_kernal_rom", "u45c.bin"), ("Basic ROM", "c64.set_basic_rom", "u45c.bin"), ("Char ROM", "c64.set_char_rom", "jk.bin"),
             ("ROM for 1541 mode", "drive.set_1541_rom", "jk.bin"), ("JiffyDOS Kernal", "c64.set_jiffy_kernal", "jd1541.bin"),
-            ("JiffyDOS 1541 ROM", "drive.set_jiffy_rom", "jk.bin"))
-U45_NOVEC = (("Kernal ROM", "jkbad.bin"), ("ROM for 1541 mode", "jd1541bad.bin"), ("JiffyDOS Kernal", "jkbad.bin"), ("JiffyDOS 1541 ROM", "jd1541bad.bin"))
+            ("JiffyDOS 1541 ROM", "drive.set_jiffy_rom", "jk.bin"), ("ROM for 1571 mode", "drive.set_1571_rom", "jd1541.bin"),
+            ("ROM for 1581 mode", "drive.set_1581_rom", "jd1541.bin"), ("JiffyDOS 1571 ROM", "drive.set_jiffy_rom1571", "jd1541.bin"),
+            ("JiffyDOS 1581 ROM", "drive.set_jiffy_rom1581", "jd1541.bin"))
+U45_NOVEC = (("Kernal ROM", "jkbad.bin"), ("ROM for 1541 mode", "jd1541bad.bin"), ("JiffyDOS Kernal", "jkbad.bin"), ("JiffyDOS 1541 ROM", "jd1541bad.bin"),
+             ("ROM for 1571 mode", "r32bad.bin"), ("ROM for 1581 mode", "r32bad.bin"), ("JiffyDOS 1571 ROM", "r32bad.bin"), ("JiffyDOS 1581 ROM", "r32bad.bin"))
 
 
 def u45_checks(rest, ctl, stock):
-    """S3 (step 2): the six rows are file rows, empty at the start; each set by path through REST settings.set (the row's operation) is kept and reads
+    """S3 (step 2): the ten rows are file rows, empty at the start; each set by path through REST settings.set (the row's operation) is kept and reads
     back as the path, a file of the wrong size or (KERNAL, drive ROM) without reset vector is refused with the row unchanged; Kernal, Basic and Char
-    act at once, the 1541 at the drive's next reset (ue2emu's drive takes a ROM only then), the JiffyDOS rows at the next reset (k11_checks); "" (No
+    act at once, the 1541 at the drive's next reset (ue2emu's drive takes a ROM only then), the 1571's and 1581's rows are read back as rows only (the
+    drive is neither here, T56), the JiffyDOS rows at the next reset (k11_checks); "" (No
     file) clears a row and the built-in ROM runs again. D1: a bare name, through the operation and from a .cfg ("Load settings" keeps the text without
     the operation), is read in the own roms folder. D4: F3's operation is the row's, which keeps up to 127 characters (REST settings.set 63).
     stock: the stock bytes at the markers: KERNAL, drive ROM, BASIC, character ROM."""
@@ -1682,7 +2027,8 @@ def u45_checks(rest, ctl, stock):
         msg = b.op("settings.set", want_ok=False, key=key, value=usb + bad).get("msg", "")
         b.expect("D3 %s: %s (no reset vector) refused, the row unchanged" % (key, bad), (b.setting(key), "reset vector" in msg), ("", True))
     for key, name in (("Kernal ROM", "jk.bin"), ("Basic ROM", "u45b.bin"), ("Char ROM", "u45c.bin"), ("ROM for 1541 mode", "jd1541.bin"),
-                      ("JiffyDOS Kernal", "jk.bin"), ("JiffyDOS 1541 ROM", "jd1541.bin")):
+                      ("JiffyDOS Kernal", "jk.bin"), ("JiffyDOS 1541 ROM", "jd1541.bin"), ("ROM for 1571 mode", "r32.bin"), ("ROM for 1581 mode", "r32.bin"),
+                      ("JiffyDOS 1571 ROM", "r32.bin"), ("JiffyDOS 1581 ROM", "r32.bin")):
         msg = b.op("settings.set", key=key, value=usb + name).get("msg", "")
         b.expect("D3 %s set by path: kept, the text is the path" % key, (b.setting(key), msg.startswith("%s is the %s" % (name, key))), (usb + name, True))
     b.expect("D3 Kernal ROM: its marker at once", b.kernal(), K11_KMARK)
@@ -1735,6 +2081,85 @@ def u45_checks(rest, ctl, stock):
 
 
 # ---- U42: JiffyDOS, the ROM set (continued) -----------------------------------------------------------------------------------------------------
+# ---- T56: the 1571 (drive model, its disks, the GEOS 1571 RAM drive) ------------------------------------------------------------------------------
+# ue2emu runs with --trx-io (BOARD), where its drive type register takes no write and reads 0 (ue2-core devices/drives.rs, S43): the drive library finds a
+# 1541 only (d1541_drive.cc attach: neither multi_ nor can_1571), as on a gateware before T56. So what runs here is the app's side that needs no 1571: the
+# row "Drive model" and the library's refusal on such a gateware, the 1571 ROM row, Create blank D71 and a .d71 refused with the reason, and the GEOS RAM
+# drive of type $82 with its two sides apart. That the 1571 runs is the gateware bench's (designs/c64_basic/sim/drive1571) and the board's (T56 S1-S3).
+T56_DIR = "t56"
+T56_SIDE = 174848                                                   # one side of a .d71 (683 blocks)
+T56_SIDE1_AT = 700 * 256                                            # where a 1571 RAM drive keeps side 1 (Gideon's filetype_d64.cc loadMP3_st)
+T56_BANK = 2                                                        # the RAM drive's first bank ($7DC7): REU byte 0x20000
+
+
+def t56_files(roms, stick):
+    """t56/: 1571.bin (the emulator's 1571 ROM), side2.d71 (two sides of different bytes) and geos1571.reu (a REU whose GEOS RAM drive A is a 1571 at bank 2:
+    type $82 at $BB0E, $02 at $7DC7). Returns the .d71's bytes."""
+    d = os.path.join(stick, T56_DIR)
+    os.makedirs(d)
+    shutil.copyfile(os.path.join(roms, "1571.bin"), os.path.join(d, "1571.bin"))
+    img = bytes(i % 251 for i in range(T56_SIDE)) + bytes((i % 241) ^ 0x5A for i in range(T56_SIDE))
+    with open(os.path.join(d, "side2.d71"), "wb") as f:
+        f.write(img)
+    reu = bytearray((T56_BANK << 16) + T56_SIDE1_AT + T56_SIDE)       # zeros over the drive's place too, so each load of it clears what was there
+    reu[0x7DC7] = T56_BANK
+    reu[0xBB0E] = 0x82
+    with open(os.path.join(d, "geos1571.reu"), "wb") as f:
+        f.write(reu)
+    return img
+
+
+def t56_reu(b, at, n=8):
+    """n bytes of the REU at `at`, as the C64 sees them: its REU's DMA ($DF01-$DF0A, REU to C64, immediate) into $033C, then read from there."""
+    b.basic("1poke57090,60:poke57091,3:poke57092,%d:poke57093,%d:poke57094,%d" % (at & 0xFF, (at >> 8) & 0xFF, at >> 16))
+    b.basic("2poke57095,%d:poke57096,0:poke57098,0:poke57089,145" % n)
+    b.basic("run")
+    return base64.b64decode(b.op("machine.read_mem", address=828, length=n).get("data", ""))
+
+
+def t56_checks(rest, ctl, stick, img):
+    """S1 "Drive model" is Auto, drive A the 1541; on ue2emu's 1541-only drive 1571 is refused with the reason and the drive stays; S2 the 1571 ROM row (F3's
+    operation) keeps the path; S3 Create blank D71 and a .d71 to mount, both needing a 1571, are refused with the reason; S6 the GEOS 1571 RAM drive:
+    the menu sees its type, a .d71 goes in with side 1 at 700 blocks (read back through the C64's REU DMA), Save MP3 writes both sides in order (saved to
+    the medium the menu saves to, cleared, loaded again, read back)."""
+    b = Bench(rest, ctl, "t56")
+    usb = "/Usb0/%s/" % T56_DIR
+    b.expect("S1 Drive model: Auto at the start", b.setting("Drive model"), "Auto")
+    b.expect("S1 Auto without a disk: drive A is the 1541", b.state("hw.drive_a"), "1541")
+    b.op("settings.set", key="Drive model", value="1571")          # REST answers "<label>: <value>" (settings_ops.cc); the apply's message is its op's
+    msg = b.op("drive.set_model", value=2).get("msg", "")
+    b.expect("S1 Drive model 1571 on a drive without it (ue2emu): the library says so, drive A stays the 1541",
+             (msg, b.state("hw.drive_a")), ("This gateware has no 1571.", "1541"))
+    b.op("settings.set", key="Drive model", value="Auto")
+    msg = b.op("drive.set_1571_rom", path=usb + "1571.bin").get("msg", "")
+    b.expect("S2 F3 Set as 1571 ROM: the row holds the path", (b.setting("ROM for 1571 mode"), msg.startswith("1571.bin is the ROM for 1571 mode")),
+             (usb + "1571.bin", True))
+    msg = b.op("drive.create", want_ok=False, path=usb + "blank.d71", format="d71", name="").get("msg", "")
+    b.expect("S3 Create blank D71 on a 1541-only drive: refused with the reason, no file",
+             ("needs the 1571" in msg, os.path.exists(os.path.join(stick, T56_DIR, "blank.d71"))), (True, False))
+    msg = b.op("drive.mount", want_ok=False, slot="iec:drive_a", path=usb + "side2.d71", mode="rw").get("msg", "")
+    b.expect("S3 Mount a .d71 on a drive without the 1571: refused (the library's \"no disk image\"), drive A the 1541",
+             (msg, b.state("hw.drive_a")), ("side2.d71 is no disk image (.d64, .g64 or .d81).", "1541"))
+    b.op("reu.load", path=usb + "geos1571.reu")
+    b.expect("S6 GEOS RAM drive A of type $82: the menu sees a 1571", b.state("reu.mp3.a"), "1571")
+    msg = b.op("reu.load_mp3", path=usb + "side2.d71", drive=0).get("msg", "")
+    b.expect("S6 Load into MP3 drv A: both sides", msg.startswith("Bytes loaded: %d " % (2 * T56_SIDE)), True)
+    b.op("settings.set", key="RAM Expansion Unit", value="Enabled")
+    at = T56_BANK << 16
+    want = (img[:8], img[T56_SIDE:T56_SIDE + 8], bytes(8))
+    b.expect("S6 the REU (the C64's DMA): side 0 at the drive's bank, side 1 at 700 blocks after it, nothing between",
+             (t56_reu(b, at), t56_reu(b, at + T56_SIDE1_AT), t56_reu(b, at + T56_SIDE)), want)
+    msg = b.op("machine.save_mp3", drive=0, name="t56mp3").get("msg", "")
+    saved = re.match(r"Saved (\S+) \(", msg)
+    b.expect("S6 Save MP3 drv A: a .d71 of both sides", (saved is not None and saved.group(1).endswith("/t56mp3.d71"), "(342 KB)" in msg), (True, True))
+    b.op("reu.load", path=usb + "geos1571.reu")                      # the drive's place cleared, the file back in
+    b.op("reu.load_mp3", path=saved.group(1), drive=0)
+    b.expect("S6 the saved .d71 loaded again: side 0 and side 1 in their places (save took both sides in order)",
+             (t56_reu(b, at), t56_reu(b, at + T56_SIDE1_AT), t56_reu(b, at + T56_SIDE)), want)
+    b.op("settings.set", key="RAM Expansion Unit", value="Disabled")
+    b.op("drive.set_1571_rom", path="")
+
+
 def k11_checks(rest, ctl, stock_k, stock_d):
     """S1-S4 and the moment (Alex 2026-12-16, T185 D3): a choice changes nothing until the menu's Reset (machine.cold_reset), not even when another
     row's live apply runs in between; after it the set runs. Standard runs the stock ROMs, JiffyDOS both files, a refused KERNAL leaves the stock
@@ -1759,7 +2184,7 @@ def k11_checks(rest, ctl, stock_k, stock_d):
     reset()
     expect("S2 JiffyDOS after the reset: the KERNAL marker (by bare name)", kernal(), K11_KMARK)
     expect("S3 JiffyDOS after the reset: the 1541 file's marker (M-R)", drive(), K11_DMARK)
-    expect("S3 the row In use", note(), "Kernal JiffyDOS, 1541 JiffyDOS")
+    expect("S3 the row In use", note(), "Kernal JiffyDOS, 1541 JiffyDOS, 1571 stock, 1581 stock")
     op("settings.set", want_ok=False, key="JiffyDOS Kernal", value=usb + "jkbad.bin")
     expect("U45 D3 the row's operation refuses a KERNAL without reset vector", b.setting("JiffyDOS Kernal"), "jk.bin")
     op("settings.load_file", path=usb + "bad.cfg")
@@ -2340,13 +2765,15 @@ def run(args, work, state):
         f.write(cor)
     stock_k, stock_d = k11_files(roms, stick, core)
     stock_b, stock_c = u45_files(roms, stick)
+    img71 = t56_files(roms, stick)
     u47_scrub_files(stick)
 
-    base = [args.ue2emu, "run"] + BOARD + ["--firmware", image, "--roms", roms, "--c64-roms", roms]
+    board = [CAPS.get(man.get("fpga"), x) if x == CAPS["xc7a50t"] else x for x in BOARD]
+    base = [args.ue2emu, "run"] + board + ["--firmware", image, "--roms", roms, "--c64-roms", roms]
     sd = make_sd(base, work)
 
     ctl_port, rest_port, mon_port = free_ports(3)
-    cmd = base + ["--flash", os.path.join(work, "flash.bin"), "--usb-dir", stick, "--usb-dir-work", os.path.join(work, "usbwork"),
+    cmd = base + ["--flash", key_flash(work), "--usb-dir", stick, "--usb-dir-work", os.path.join(work, "usbwork"),
                   "--sd", sd, "--headless", "--speed", "max", "--control", "127.0.0.1:%d" % ctl_port, "--net", "user",
                   "--hostfwd", "tcp:127.0.0.1:%d:80,tcp:127.0.0.1:%d:4312" % (rest_port, mon_port),
                   "--handover", "path=/Usb0/cores/%s.cor,core=%s,id=%s,version=%s" % (cid, name, cid, version),
@@ -2361,10 +2788,11 @@ def run(args, work, state):
     deadline = t0 + args.timeout
     state["ctl"] = ctl = Control(ctl_port, deadline, proc)
     wait_ready(ctl, proc, Log(log), name, t0, deadline)
-    rest = Rest(rest_port, deadline)
+    rest = Rest(rest_port, mon_port, deadline)
     state["lines"], state["ops"], state["states"] = export(rest)
     if not rest.token:
         raise Failed("the REST service asked for no token: the base does not gate, which the U46 handshake checks need")
+    no_ultimate_rest(rest)
     answer = ping(mon_port, deadline, holder_target(rest.token))
     say("ping (TCP 4312 at 127.0.0.1:%d, t= and client=emu), %.1f s after ue2emu's start: %s" % (mon_port, time.time() - t0, answer))
     u46_ping(answer, man)
@@ -2379,6 +2807,9 @@ def run(args, work, state):
     u46_machine(mon_port, rest.token, deadline, rest, ctl, log)
     say("u46: drive and machine checks done, %.1f s after ue2emu's start" % (time.time() - t0))
     u46_input(mon_port, rest.token, deadline, ctl)
+    u50_files(mon_port, rest.token, deadline, ctl)
+    u52_checks(mon_port, rest.token, deadline, ctl, stick, cid)
+    say("u52: checks done, %.1f s after ue2emu's start" % (time.time() - t0))
     say("u46: key and joystick checks done, %.1f s after ue2emu's start" % (time.time() - t0))
     u47_checks(rest, ctl, log)
     say("u47: Timewarp still checks done, %.1f s after ue2emu's start" % (time.time() - t0))
@@ -2393,6 +2824,8 @@ def run(args, work, state):
     say("u45: ROM row checks done, %.1f s after ue2emu's start" % (time.time() - t0))
     k11_checks(rest, ctl, stock_k, stock_d)
     say("k11: JiffyDOS checks done, %.1f s after ue2emu's start" % (time.time() - t0))
+    t56_checks(rest, ctl, stick, img71)
+    say("t56: drive type checks done, %.1f s after ue2emu's start" % (time.time() - t0))
 
 
 def finish(state):

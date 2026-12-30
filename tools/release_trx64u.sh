@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # PROVENANCE: the form of TRX64U-MultiCore tools/release_mc.sh (t239.3 d9ddadeb1; Alex Damhuis' code in both repositories), U20 B. Replaces the Gitea
 # release of this repository (ci/release.sh and .gitea/workflows/release.yml, gone with U20 A5).
-# One release of trx64u.cor and the sub-app it carries (trex_crt.u2a; U20 D22), taken over from a finished pre-release of the builds
+# One release of trx64u.cor (XC7A50T), trx64u_100T.cor (XC7A100T, U54) and the sub-app they carry (trex_crt.u2a; U20 D22), taken over from a finished pre-release of the builds
 # repository into a GitHub release of this repository.
 #
 #   tools/release_trx64u.sh <pre-release tag> [--publish --notes FILE] [--out DIR]
@@ -18,16 +18,17 @@
 #   1. downloads every asset (tools/builds.sh: each file against the SHA-256 GitHub lists and the release's SHA256SUMS), then all of them against
 #      SHA256SUMS; every asset must be listed there;
 #   2. manifest.json: its commit starts with the tag's <sha8>, its source repository is this one, its `files` name every other asset but SHA256SUMS
-#      (trx64u.cor and trex_crt.u2a at least) with the downloaded file's SHA-256 and size, and nothing else;
-#   3. the .cor (software/trx64u/tools/emu_ops.py's reader): its own manifest (record 1) says id trx64u and the version manifest.json names, and it
-#      carries trex_crt.u2a (record 8, apps/trex_crt.u2a) byte for byte;
+#      (trx64u.cor, trx64u_100T.cor and trex_crt.u2a at least) with the downloaded file's SHA-256 and size, and nothing else;
+#   3. each .cor (software/trx64u/tools/emu_ops.py's reader): its own manifest (record 1) says id trx64u and the version manifest.json names, and it
+#      carries trex_crt.u2a (record 8, apps/trex_crt.u2a) byte for byte; the two hold one app and
+#      the bitstream of their part (software/trx64u/tools/cor_part.py same-app);
 #   4. with --publish: the version is a plain x.y.z (a release is made from the pre-release of its tag build), the public-tree check passes on every file
 #      (tools/check_public_tree.py --files, U20 A8: no ROM of ci/private.txt whole or in part, no text rule hit), and the tag v<x.y.z> exists in this
 #      repository and names the commit
 #      (Alex makes the tag, on a commit whose VERSION names x.y.z: the tag build refuses another, U38; gh release create --verify-tag never makes one);
 #   5. without --publish: prints what would be published; with it: gh release create v<x.y.z> as a draft with every file of the pre-release, then
 #      published once the draft holds them all. The publish (a person's token: a release made with GITHUB_TOKEN starts no workflow) starts
-#      .github/workflows/registry.yml, which hands the release's trx64u.cor to the registry of MultiCore cores (U39).
+#      .github/workflows/registry.yml, which hands the release's .cor files to the registry of MultiCore cores (U39).
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$HERE/.." && pwd)"
@@ -71,7 +72,7 @@ for f in $files; do
     if [ "$f" != SHA256SUMS ] && ! awk -v f="$f" '$2 == f { found = 1 } END { exit !found }' "$PKG/SHA256SUMS"; then die "$f is not listed in SHA256SUMS: release stopped"; fi
     assets+=("$PKG/$f")
 done
-for f in trx64u.cor trex_crt.u2a manifest.json; do [ -s "$PKG/$f" ] || die "pre-release $VER has no $f"; done
+for f in trx64u.cor trx64u_100T.cor trex_crt.u2a manifest.json; do [ -s "$PKG/$f" ] || die "pre-release $VER has no $f"; done
 echo "    $(echo "$files" | wc -w | tr -d ' ') files downloaded, SHA256SUMS ok"
 
 # the commit and the version go to a file: macOS's bash 3.2 expands the braces of a here-document inside <(...)
@@ -97,19 +98,22 @@ for n, b in data.items():
         sys.exit("%s is not the file manifest.json names (SHA-256 and size)" % n)
 sys.path.insert(0, tools)
 import emu_ops
-try:
-    man, recs, _ = emu_ops.read_cor(os.path.join(pkg, "trx64u.cor"))
-    emu_ops.check_subapps(recs, data)
-except emu_ops.Failed as e:
-    sys.exit("trx64u.cor: %s" % e)
-if man.get("id") != "trx64u" or man.get("version") != m.get("version"):
-    sys.exit("the .cor says id %r version %r, manifest.json version %r" % (man.get("id"), man.get("version"), m.get("version")))
+import cor_part
+for n in ("trx64u.cor", "trx64u_100T.cor"):
+    try:
+        man, recs, _ = emu_ops.read_cor(os.path.join(pkg, n))
+        emu_ops.check_subapps(recs, data)
+    except emu_ops.Failed as e:
+        sys.exit("%s: %s" % (n, e))
+    if man.get("id") != "trx64u" or man.get("version") != m.get("version"):
+        sys.exit("the .cor says id %r version %r, manifest.json version %r" % (man.get("id"), man.get("version"), m.get("version")))
+cor_part.same_app(os.path.join(pkg, "trx64u.cor"), os.path.join(pkg, "trx64u_100T.cor"))
 open(res, "w").write("%s %s\n" % (m["commit"], m["version"]))
 PY
 read -r COMMIT REL < "$RES"
 rm -f "$RES"
-echo "    commit $COMMIT, version $REL (manifest.json and the .cor's record 1 agree; every asset is the file manifest.json names;"
-echo "    trex_crt.u2a is the file the .cor carries)"
+echo "    commit $COMMIT, version $REL (manifest.json and record 1 of both .cor files agree; every asset is the file manifest.json names;"
+echo "    trex_crt.u2a is the file both .cor files carry)"
 
 echo ">>> would publish v$REL in $MC_SRC_REPO from $PKG:"
 printf '    %s\n' $files

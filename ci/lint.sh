@@ -29,6 +29,8 @@
 #  - c64_basic's TOML A against designs/c64_basic (the same SDK's rtl_check.py check)
 #  - the monitor socket's handshake and gate (U24 T2, U46 P1, P1b): software/trx64u/tests/monsrv/run.sh, a host test against the same SDK's headers
 #  - the device's methods of the monitor socket (U46 P2-P7): software/trx64u/tests/devrpc/run.sh, a host test against the same SDK's headers
+#  - the bank order of a ring file's cartridge flash (U51): software/trx64u/tests/ringfile/run.sh, a host test
+#  - trex_crt's DUMP and FLASH against models of cartridges (issue #75): software/trx64u/tests/trexcart/run.sh, a host test against the same SDK's headers
 #  - the Timewarp still's place (U47 part 3): software/trx64u/tests/twgeom/check.py, ring/twgeom.h against hdmi_modes.vh's modes and scales (the
 #    still's rectangle is the live picture's, every row and scale), and its selftest
 set -uo pipefail
@@ -47,13 +49,17 @@ check() { # check <name> <command...>
   local name="$1"; shift
   if "$@"; then echo "ok   $name"; else echo "FAIL $name"; fails+=("$name"); fi
 }
-# ci/keys.sh (the builder's names, U20 A7) prints exactly the gateware key the Gitea bitstream stage computes for the same part
+# ci/keys.sh prints the entry of each FPGA part (U54), exactly the gateware key ci/bitstream.sh computes for the same part
 keys_agree() {
-  local part k
-  part="$(sed -n 's/^  c64u) part=\([^;]*\);.*/\1/p' ci/bitstream.sh)"
+  local part k b want=""
   k="$(ci/keys.sh)" || return 1
-  echo "    $k (part $part)"
-  [ "$k" = "c64u-$(env -u TRX_SID -u T16_SLOT -u TRX_FEATURES bash -c '. ci/lib.sh; gateware_key "$1"' _ "$part")" ]
+  for b in c64u c64u_100t; do
+    part="$(sed -n "s/^  $b) part=\([^;]*\);.*/\1/p" ci/bitstream.sh)"
+    echo "    $b: part $part"
+    want+="$b-$(env -u TRX_SID -u T16_SLOT -u TRX_FEATURES bash -c '. ci/lib.sh; gateware_key "$1"' _ "$part")"$'\n'
+  done
+  printf '%s\n' "$k"
+  [ "$k"$'\n' = "$want" ]
 }
 
 if group_has tree; then
@@ -65,13 +71,6 @@ check "ruff" bash -c 'git ls-files -- "*.py" | xargs ruff check --no-cache --sel
 
 check "select.sh" bash -c '
   t() { [ "$(env -i HOME="$HOME" PATH="$PATH" CI_MSG= "${@:2}" ci/select.sh $1)" = "$EXPECT" ]; }
-  EXPECT=no  t ue2 GITHUB_REF_NAME=main GITHUB_EVENT_NAME=push &&
-  EXPECT=no  t ue2 GITHUB_REF_NAME=main GITHUB_EVENT_NAME=workflow_dispatch UE2_INPUT=false &&
-  EXPECT=yes t ue2 GITHUB_REF_NAME=main GITHUB_EVENT_NAME=workflow_dispatch UE2_INPUT=true &&
-  EXPECT=yes t ue2 GITHUB_REF_NAME=main GITHUB_EVENT_NAME=workflow_call UE2_INPUT=true &&
-  EXPECT=no  t ue2 GITHUB_REF_NAME=main GITHUB_EVENT_NAME=workflow_call UE2_INPUT= &&
-  EXPECT=yes t ue2 GITHUB_REF_NAME=v1.0 GITHUB_REF_TYPE=tag GITHUB_EVENT_NAME=push &&
-  EXPECT=yes t ue2 GITHUB_REF_NAME=release/1 GITHUB_EVENT_NAME=push &&
   EXPECT=1   t sims-tier GITHUB_REF_NAME=t40 GITHUB_EVENT_NAME=push &&
   EXPECT=2   t sims-tier GITHUB_REF_NAME=main GITHUB_EVENT_NAME=push &&
   EXPECT=2   t sims-tier GITHUB_REF_NAME=integ-m1 GITHUB_EVENT_NAME=push &&
@@ -189,6 +188,12 @@ check "the device methods of the monitor socket (host test, U46 P2-P7)" bash -c 
   [ -f "$T/sdk.pin" ] || exit 0
   sh "$T/build.sh" --check || exit 1
   sh "$T/tests/devrpc/run.sh"'
+check "a ring file's cartridge flash in TRX64's bank order (host test, U51)" sh software/trx64u/tests/ringfile/run.sh
+check "the cartridge tools against cartridge models (host test, issue #75)" bash -c '
+  T="$PWD/software/trx64u"
+  [ -f "$T/sdk.pin" ] || exit 0
+  sh "$T/build.sh" --check || exit 1
+  sh "$T/tests/trexcart/run.sh"'
 check "the Timewarp still's place (host test, U47 part 3)" bash -c '
   python3 -I software/trx64u/tests/twgeom/check.py && python3 -I software/trx64u/tests/twgeom/check.py --selftest'
 fi

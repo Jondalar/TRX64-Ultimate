@@ -416,9 +416,28 @@ void cart_switch_bank(int bank, int crt_hw_type)
 //  Cart presence detection
 // =========================================================================
 
+// The GAME (b0) and EXROM (b1) pins as they are now
+static uint8_t cart_pins(void) { return DRV_u64_sys_cart_detect_RD() & 3; }
+
+// Writes a cartridge register that moves GAME/EXROM and reads the pins once they had time to follow
+static uint8_t poke_then_pins(uint16_t addr, uint8_t val)
+{
+    C64_POKE(addr, val);
+    (void)C64_PEEK(0x8000); // the write is on the bus before this read
+    for (volatile int d = 0; d < 100; d++) {
+    }
+    return cart_pins();
+}
+
 bool cart_detect_present(cart_base_t *cb)
 {
-    uint8_t detect = DRV_u64_sys_cart_detect_RD() & 3;
+    uint8_t detect = cart_pins();
+    if (detect == 3 && s_session_live) {
+        // Both lines high: nothing there, or a program switched the cartridge off. Its registers still listen.
+        C64_POKE(0xDE00, 0x00);
+        detect = poke_then_pins(0xDF00, 0x00);
+        LOG("[CartBase] no lines low; after $DE00 = $DF00 = 0: %d\n", detect);
+    }
     cb->det_game = detect & 1;
     cb->det_exrom = (detect >> 1) & 1;
 
@@ -451,6 +470,9 @@ bool cart_detect_easyflash(void)
     } // settle
     uint8_t back = C64_PEEK(0xDF00);
     C64_POKE(0xDF00, old); // restore
+    if (back != 0xA5) {
+        C64_POKE(0xDF00, 0x00); // no RAM: $DF00 can be a register ($A5 switches a C64MegaCart off), and `old` was an open bus
+    }
 
     LOG("[CartBase] $DF00 RAM test: wrote $A5, read $%02X → %s\n", back, (back == 0xA5) ? "EasyFlash!" : "no RAM");
     if (back != 0xA5 || g_core != CORE_TRX) {
@@ -472,9 +494,48 @@ bool cart_detect_easyflash(void)
     C64_POKE(0xDF00, old);
     C64_POKE(0xDF01, old1);
     bool ram = (a0 == 0xA5 && a1 == 0x5A && b0 == 0x5A && b1 == 0xA5);
+    if (!ram) {
+        C64_POKE(0xDF00, 0x00); // as above: a register, not a cell to put back
+    }
     LOG("[CartBase] $DF00/$DF01 echo test: %02X %02X / %02X %02X → %s\n", a0, a1, b0, b1,
         ram ? "RAM" : "open bus");
     return ram;
+}
+
+// =========================================================================
+//  C64MegaCart: $DF00 bits 7:6 = 00 8K, 10 off, 11 writes to $E000 reach the
+//  flash (reads there stay the C64's own memory, so they tell nothing)
+// =========================================================================
+
+bool cart_detect_megacart(const cart_base_t *cb)
+{
+    if (!(cb->det_exrom == 0 && cb->det_game == 1)) {
+        return false;
+    }
+    uint8_t on0 = poke_then_pins(0xDF00, 0x00);
+    uint8_t off = poke_then_pins(0xDF00, 0x80);
+    uint8_t on1 = poke_then_pins(0xDF00, 0x00);
+    C64_POKE(0xDE00, 0x00);
+    bool mega = (on0 == 1 && off == 3 && on1 == 1);
+    LOG("[CartBase] $DF00 = 00/80/00: pins %d/%d/%d → %s\n", on0, off, on1, mega ? "C64MegaCart" : "no C64MegaCart");
+    return mega;
+}
+
+bool cart_megacart_is_large(void)
+{
+    static uint8_t ref[256], buf[256];
+    bool large = false;
+    C64_POKE(0xDE00, 0x00);
+    C64_POKE(0xDF00, 0x00);
+    C64_READ(0x8000, ref, 256);
+    for (int hi = 1; hi <= 2 && !large; hi++) {     // banks 256 and 512
+        C64_POKE(0xDF00, (uint8_t)hi);
+        C64_READ(0x8000, buf, 256);
+        large = (memcmp(ref, buf, 256) != 0);
+    }
+    C64_POKE(0xDF00, 0x00);
+    LOG("[CartBase] C64MegaCart: %s\n", large ? "more than 256 banks" : "256 banks");
+    return large;
 }
 
 // =========================================================================

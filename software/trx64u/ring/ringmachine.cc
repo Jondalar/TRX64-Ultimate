@@ -54,6 +54,8 @@ static void cart_rom_write(void *, uint32_t off, const uint8_t *src, uint32_t n)
     }
 }
 
+uint32_t g_cart_changes, g_disk_changes;
+
 static int cart_for_state(void *, const char *path)
 {
     const C64CartApi *cc = R_TABLE(C64CartApi, RX_C64CART, for_state);
@@ -63,6 +65,7 @@ static int cart_for_state(void *, const char *path)
     char m[96];
     m[0] = 0;
     int rc = cc->for_state(path, m, sizeof(m));
+    g_cart_changes++;
     if (rc) {
         r_log("[C64RE] the state's cartridge: %s\n", m);
     }
@@ -106,6 +109,7 @@ static int drive_mount(void *, const char *spec)
         return 1;
     }
     char m[96];
+    g_disk_changes++;
     return d->slot_mount(spec, m, sizeof(m));
 }
 
@@ -121,7 +125,7 @@ void ring_machine_build(RingMachine *m, bool load)
     memset(&info, 0, sizeof(info));
     info.size = sizeof(info);
     if (drv && drv->drive_info(0, &info)) {
-        s->drive_type = info.type == CBM1541_TYPE_1581 ? "1581" : "1541";
+        s->drive_type = info.type == CBM1541_TYPE_1581 ? "1581" : info.type == CBM1541_TYPE_1571 ? "1571" : "1541";
         s->drive_power = info.powered != 0;
         s->drive_unit = info.unit;
         slot_path(RING_SLOT_DRIVE_A, m->disk_path, sizeof(m->disk_path), &s->disk_mode);

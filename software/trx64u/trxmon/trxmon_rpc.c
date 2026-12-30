@@ -158,6 +158,14 @@ static void note_send(void)
     srv_broadcast(NB.p, NB.len);
 }
 
+jw_t *rpc_note(const char *method)
+{
+    note_begin(method);
+    return &NW;
+}
+
+void rpc_note_end(void) { note_send(); }
+
 static void registers_str(jw_t *w, const char *key)
 {
     char t[96];
@@ -1843,6 +1851,24 @@ static void m_upload_abort(void)
     devrpc_upload_abort(&r);
 }
 
+static void m_download_begin(void)
+{
+    devrpc_req_t r = dev_req();
+    devrpc_download_begin(&r);
+}
+
+static void m_download_chunk(void)
+{
+    devrpc_req_t r = dev_req();
+    devrpc_download_chunk(&r);
+}
+
+static void m_download_end(void)
+{
+    devrpc_req_t r = dev_req();
+    devrpc_download_end(&r);
+}
+
 static void m_media_mount(void)
 {
     devrpc_req_t r = dev_req();
@@ -1865,6 +1891,12 @@ static void m_load_prg(void)
 {
     devrpc_req_t r = dev_req();
     devrpc_load_prg(&r);
+}
+
+static void m_cart_status(void)
+{
+    devrpc_req_t r = dev_req();
+    devrpc_cart_status(&r);
 }
 
 static void m_drive_status(void)
@@ -1989,10 +2021,14 @@ static const struct
     { "upload/chunk", m_upload_chunk },
     { "upload/end", m_upload_end },
     { "upload/abort", m_upload_abort },
+    { "download/begin", m_download_begin },
+    { "download/chunk", m_download_chunk },
+    { "download/end", m_download_end },
     { "media/mount", m_media_mount },
     { "media/unmount", m_media_unmount },
     { "runtime/run_prg", m_run_prg },
     { "session/load_prg", m_load_prg },
+    { "session/cart_status", m_cart_status },
     { "session/drive_status", m_drive_status },
     { "session/drive_power", m_drive_power },
     { "session/drive_reset", m_drive_reset },

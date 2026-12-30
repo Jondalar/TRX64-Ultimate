@@ -255,8 +255,25 @@ uint32_t hw_drv_stat(void) { return rd32(P3(0x0C4)); }
 
 #define DRIVE_IMAGE 0x0EE0000u /* drive_unit.vhd g_ram_base of drive A */
 
+#define DRIVE_TYPE  0x1002000Du /* drive_registers.vhd c_drvreg_drivetype: 0 1541, 1 1571, 2 1581 */
+
+const char *hw_drive_type(void)
+{
+    uint8_t t = IO8(DRIVE_TYPE) & 3;
+    return (t == 2) ? "1581" : (t == 1) ? "1571" : "1541";
+}
+
+/* mm_drive_cpu.vhd's maps: below $8000 the 1571 has 2 K RAM at $0000, the 1581
+ * 8 K, both only chips and open bus above it */
 int hw_drive_peek(uint16_t a)
 {
+    uint8_t t = IO8(DRIVE_TYPE) & 3;
+    if (((t == 1) && (a >= 0x0800) && (a < 0x8000)) || ((t == 2) && (a >= 0x2000) && (a < 0x8000))) {
+        return -1;
+    }
+    if (t == 2) {
+        return IO8(DRIVE_IMAGE + a);
+    }
     if (a < 0x1800) {
         return IO8(DRIVE_IMAGE + (a & 0x07FFu)); /* 2 K RAM, mirrored */
     }

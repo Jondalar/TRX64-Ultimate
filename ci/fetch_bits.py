@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
 # PROVENANCE: TRX64U-MultiCore ci/fetch_bits.py (t239.3 d9ddadeb1; Alex Damhuis' code in both repositories), U20 B.
-# Changed here: our one entry (c64u-<key>) and tag prefix (ci/pkg.env BUILDS_TAG_PREFIX); no targets, no imported entries, no host_sha checks (one
+# Changed here: our entries (c64u-<key>, c64u_100t-<key>) and tag prefix (ci/pkg.env BUILDS_TAG_PREFIX); no targets, no imported entries, no host_sha checks (one
 # flat bitstream, no partials routed against a host).
 """U20 B (MultiCore T239.1 D19, D40): restore the cache entries of $CI_BIT_CACHE from the <prefix>bit-<entry> releases of the builds repository, so the
-core lane reads c64_basic.bit as ci/bitstream.sh leaves it in its cache (CI_BIT_CACHE/c64u-<key>/).
+core lane reads c64_basic.bit as ci/bitstream.sh leaves it in its cache (CI_BIT_CACHE/<entry>/, one per FPGA part: U54).
 
   ci/fetch_bits.sh            every entry of ci/keys.sh
   ci/fetch_bits.sh --names    print the entry names only
@@ -35,7 +35,7 @@ import urllib.parse
 import urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-ENTRY = re.compile(r"^(c64u)-([0-9a-f]{16})$")
+ENTRY = re.compile(r"^(c64u|c64u_100t)-([0-9a-f]{16})$")
 NAME_OK = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._+-]{0,99}$")
 MAX_FILE = 1900 * 1024 * 1024
 MAX_MEMBERS = 200
@@ -99,7 +99,7 @@ class Api:
             with self._open("%s/repos/%s/releases/tags/%s" % (self.base, self.repo, urllib.parse.quote(tag)), hdr) as r:
                 return json.load(r)
         except urllib.error.HTTPError:
-            raise FetchError("no release %s in %s: the builder has not published this entry" % (tag, self.repo))
+            raise FetchError("no release %s in %s: this entry is not published" % (tag, self.repo))
 
     def download(self, url, dest, limit=MAX_FILE):
         """The file at url (a public asset address: no credential is sent) into dest; returns its SHA-256."""

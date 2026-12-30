@@ -7,4 +7,6 @@ tool's own poll function); the three tools share one session on the port; the wr
 erase locks R/S with its reason; the file of the Flash screen and the destination of the Dump screen are chosen on the screen; the Inspector shows 16 lines of 16 bytes and
 also takes PAGE UP, PAGE DOWN and HOME; `cart_check_dma_access()` always grants access (it did before where the ID block reads TRX2; the refusal on Gideon's core, an external
 cartridge with Cartridge Preference Auto or External, is gone); `ui_snprintf` is the SDK's `u2p_snprintf`, which also skips an `l`. `eapi_drivers.c` carries the EAPI notice
-of its sources. Against MultiCore's copy, only the Makefile's include (the SDK's `mk/app.mk`), this README and the paths that comments name are changed here.
+of its sources. Against MultiCore's copy, the Makefile's include (the SDK's `mk/app.mk`), this README and the paths that comments name are changed here, and since 1.2 (issue #75)
+the C64MegaCart: `cart_detect_megacart()` tells it by its EXROM line, a cartridge that is off is switched on before "No cartridge", the EasyFlash test leaves `$DF00`
+at 0, the writer reads the flash's status at `$8000`, and the type is in the list. Host test: `software/trx64u/tests/trexcart/run.sh`.

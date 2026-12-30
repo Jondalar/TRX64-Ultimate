@@ -1,52 +1,42 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""T74: what does a CPU read of an address nobody answers return? Same script for Gideon's core and ours.
+"""T74: what does a CPU read of an address nobody answers return? The numbers in data/ of
+Gideon's core were read with this program over his REST.
 
-    TM_IP=<board> tests/openbus/openbus.py [--speed N]
+    tests/openbus/openbus.py [--speed N]          (TRX64_HOST, see tests/board.py)
 
 Setup: no cartridge in the port; Command Interface and Ultimate Audio off (they answer $DF1C-$DFFF), REU off for the
 first run and on for a second one (then $DF00-$DF0A are the REU's; $DF0B, $DF80, $DFFF tell whether the REU mirrors
-or leaves the rest open). --speed N: Turbo Control = Manual and CPU Speed N MHz (U64 Specific Settings, memory only) for the run,
-restored to Turbo Registers / 1 at the end (a machine reset is not needed; the post-reset hold is waited out).
+or leaves the rest open). --speed N: Turbo Control = Manual and CPU Speed N MHz for the run, the old values
+put back at the end (a machine reset is not needed; the post-reset hold is waited out).
 
-Runs openbus.prg (REST runners:run_prg). It switches the display off (DEN) and puts a known byte at $3FFF (the VIC's
+Runs openbus.prg. It switches the display off (DEN) and puts a known byte at $3FFF (the VIC's
 idle fetch), another at $3F00-$3FFE (the 5 refresh reads per line) and a third at $07F8-$07FF (the 8 sprite pointer
 reads per line, also with no sprite on), then reads $DE00, $DEFF, $DF00, $DF0B, $DF80, $DFFF and $D800 (colour RAM)
 256 times each, with and without a write of $A5 to the same address before every read, for two fixture sets. A real
 C64 returns the VIC's byte of the phi1 before the read (one of the three bytes); a core that echoes the CPU's write
 returns $A5. Prints one histogram and a verdict per case."""
-import os, sys, time, json, urllib.parse, urllib.request
+import os, sys, time
 
-IP = os.environ.get("TM_IP", "192.0.2.189")
-BASE = f"http://{IP}/v1"
 HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.dirname(HERE))
+from board import Board  # noqa: E402
+
+B = None
 PRG = os.path.join(HERE, "openbus.prg")
 
 
-def req(method, path, body=None, **q):
-    url = BASE + path + ("?" + urllib.parse.urlencode(q) if q else "")
-    r = urllib.request.Request(url, method=method, data=body,
-                               headers={"Content-Type": "application/octet-stream"} if body else {})
-    with urllib.request.urlopen(r, timeout=30) as f:
-        return f.read()
-
-
 def rd(addr, n):
-    return req("GET", "/machine:readmem", address=f"{addr:04X}", length=str(n))
+    return B.read(addr, n)
 
 
 def wr(addr, data):
-    req("PUT", "/machine:writemem", address=f"{addr:04X}", data=bytes(data).hex())
-
-
-def cfg(item, value):
-    p = "/configs/" + urllib.parse.quote("U64 Specific Settings") + "/" + urllib.parse.quote(item)
-    return json.loads(req("PUT", p, value=value))
+    B.write(addr, data)
 
 
 def start():
     wr(0xC0FE, [0])
-    req("POST", "/runners:run_prg", open(PRG, "rb").read())
+    B.run_prg("openbus.prg", open(PRG, "rb").read())
     for _ in range(100):
         time.sleep(0.2)
         if rd(0xC0FE, 1)[0] == 0xA5:
@@ -95,8 +85,8 @@ def main():
     speed = None
     if "--speed" in sys.argv:
         speed = int(sys.argv[sys.argv.index("--speed") + 1])
-        cfg("Turbo Control", "Manual")
-        cfg("CPU Speed", f"{speed:>2}")
+        B.set("Turbo Control", "Manual")
+        B.set("CPU Speed", str(speed))
     start()
     time.sleep(float(os.environ.get("TM_HOLD_WAIT", "5")))   # past the post-reset 1 MHz hold
     bad = 0
@@ -108,11 +98,9 @@ def main():
                 bad += v not in ("VIC byte", "upper nibble VIC")
                 print("idle $%02X refresh $%02X ptr $%02X  $%04X write-first %d: %-48s -> %s" % (
                     fx + (target, pre, " ".join("%02X:%d" % kv for kv in sorted(h.items())), v)))
-    if speed:
-        cfg("CPU Speed", " 1")
-        cfg("Turbo Control", "U64 Turbo Registers")
     print("openbus: %s" % ("every case is the VIC byte" if not bad else "%d case(s) are not the VIC byte" % bad))
 
 
 if __name__ == "__main__":
-    main()
+    with Board() as B:
+        main()

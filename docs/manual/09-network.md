@@ -21,6 +21,9 @@ Wired Ethernet or Wi-Fi ([4. Settings](04-settings.md#network)). Each service ca
 
 ## REST API
 
+This is the API of release 0.3.1. The core `trx64u` has none of these routes but `/v1/info` (issue #69): they
+answer 404. Programs drive `trx64u` over the RPC on TCP 4312 ([Connecting C64RE](06-monitor.md#connecting-c64re)).
+
 All routes start with `/v1`. `GET /v1/help` lists them.
 
 | Route | Methods | Effect |

@@ -19,5 +19,7 @@ const char *monsrv_status(void);
 bool monsrv_listening(void);
 bool monsrv_has_client(void);          // a holder is connected (handshake done or not)
 void monsrv_drop_client(void);
+// The address of the holder's computer without its port, "" without a holder (U52 D6: where stream/start sends)
+const char *monsrv_peer_ip(void);
 
 #endif

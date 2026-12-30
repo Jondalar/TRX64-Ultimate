@@ -116,6 +116,7 @@ op	drive.put_rom	data:blob:0:0:0:
 op	drive.put_rom1581	data:blob:0:0:0:
 op	drive.set_power	value:int:0:1:0:
 op	drive.set_bus_id	value:int:0:3:0:
+op	drive.set_model	value:int:0:3:0:
 op	drive.set_ram	value:int:0:1:0:
 op	drive.set_swap_delay	value:int:0:9:0:
 op	drive.poll
@@ -199,8 +200,12 @@ op	c64.set_kernal_rom	path:string:0:0:519:
 op	c64.set_basic_rom	path:string:0:0:519:
 op	c64.set_char_rom	path:string:0:0:519:
 op	drive.set_1541_rom	path:string:0:0:519:
+op	drive.set_1571_rom	path:string:0:0:519:
+op	drive.set_1581_rom	path:string:0:0:519:
 op	c64.set_jiffy_kernal	path:string:0:0:519:
 op	drive.set_jiffy_rom	path:string:0:0:519:
+op	drive.set_jiffy_rom1571	path:string:0:0:519:
+op	drive.set_jiffy_rom1581	path:string:0:0:519:
 op	c64.fx_romset	value:int:-2000:2000:0:
 op	drive.unlink
 op	c64.load_kernal	path:path:0:0:519:

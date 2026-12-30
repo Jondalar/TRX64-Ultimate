@@ -77,8 +77,18 @@ static cart_probe_result_t probe_cart_type(cart_dumper_t *d)
     // =====================================================================
     // STEP 3: Count banks (from CartBase)
     // =====================================================================
+    // C64MegaCart before the other tests: they write its bank and mode registers, and the GMod2 test takes it for one
+    const bool megacart = !ef && cart_detect_megacart(&d->base);
+
     int bank_count = 1;
-    if (de00_data && !ef) {
+    if (megacart) {
+        bank_count = 256;
+        if (cart_megacart_is_large()) {
+            cart_notify("This C64MegaCart has more\n"
+                        "than 256 banks. Only the\n"
+                        "first 256 (2 MB) are read.");
+        }
+    } else if (de00_data && !ef) {
         bank_count = cart_count_banks();
     } else if (ef) {
         bank_count = 64; // EasyFlash always has 64 banks
@@ -88,7 +98,7 @@ static cart_probe_result_t probe_cart_type(cart_dumper_t *d)
     // STEP 3b: MegaByter — $DE02=$03 + bank_count ≥ 128
     // Only test if NOT EasyFlash (both share $DE02)
     // =====================================================================
-    if (!ef && de00_data && bank_count >= 128) {
+    if (!ef && !megacart && de00_data && bank_count >= 128) {
         uint8_t e000_before[16], e000_after[16];
         C64_READ(0xE000, e000_before, 16);
         C64_POKE(0xDE02, 0x03);
@@ -102,9 +112,8 @@ static cart_probe_result_t probe_cart_type(cart_dumper_t *d)
     }
 
     // =====================================================================
-    // STEP 4: $DF00 — C64MegaCart and Super Games
+    // STEP 4: $DF00 — Super Games
     // =====================================================================
-    bool megacart = false;
     bool supergames = false;
 
     if (is_16k && !ef) {
@@ -115,19 +124,6 @@ static cart_probe_result_t probe_cart_type(cart_dumper_t *d)
         supergames = (memcmp(ref, buf, 256) != 0);
         C64_POKE(0xDF00, 0);
         LOG("[CartDumper] $DF00 Super Games: %s\n", supergames ? "YES" : "NO");
-    }
-
-    if (is_8k && de00_data && !ef && !megabyter) {
-        uint8_t e000_before[16], e000_after[16];
-        C64_READ(0xE000, e000_before, 16);
-        C64_POKE(0xDF00, 0xC0);
-        C64_READ(0xE000, e000_after, 16);
-        C64_POKE(0xDF00, 0x00);
-
-        if (memcmp(e000_before, e000_after, 16) != 0 && bank_count >= 256) {
-            megacart = true;
-            LOG("[CartDumper] C64MegaCart (%d banks + $DF00)\n", bank_count);
-        }
     }
 
     // =====================================================================
@@ -215,10 +211,10 @@ static int select_cart_type(cart_dumper_t *d, const cart_probe_result_t *probe)
     bool is_16k = (d->base.det_exrom == 0 && d->base.det_game == 0);
 
     // Types natively supported by U64 cart emulation
-    // 61 (C64MegaCart) and 86 (MegaByter) map to Ocean 8K for playback
+    // 86 (MegaByter) maps to Ocean 8K for playback
     bool u64_native = (probe->hw_type == 0 || probe->hw_type == 5 || probe->hw_type == 8 || probe->hw_type == 15 ||
                        probe->hw_type == 19 || probe->hw_type == 32 || probe->hw_type == 60 ||
-                       probe->hw_type == 61 || probe->hw_type == 86 || probe->hw_type == 88);
+                       probe->hw_type == 86 || probe->hw_type == 88);
 
     if (u64_native) {
         // Auto-detected type works on U64 — just confirm
@@ -244,10 +240,11 @@ static int select_cart_type(cart_dumper_t *d, const cart_probe_result_t *probe)
             "Magic Desk (19)",  // works on U64 + VICE
             "Ocean type 1 (5)", // works on U64 + VICE
             "MegaByter (86)",   // VICE only
+            "C64MegaCart (88)", // our core
             "Normal 8K (0)"     // universal
         };
-        static const int types[] = { 19, 5, 86, 0 };
-        int choice = u2p_ui_menu(header, opts, 4);
+        static const int types[] = { 19, 5, 86, 88, 0 };
+        int choice = u2p_ui_menu(header, opts, 5);
         return (choice < 0) ? -1 : types[choice];
     } else if (is_16k) {
         static const char *opts[] = { "Normal 16K (0)", "Ocean 16K (5)", "Super Games (8)" };
@@ -447,6 +444,8 @@ static FRESULT do_dump(cart_dumper_t *d)
     if (save_type < 0)
         return FR_OK; // cancelled
     d->crt_hw_type = save_type;
+    if (save_type == 88)
+        d->det_banks = 256; // picked by hand: the cartridge always has them, whatever the probe counted
 
     // Where to save: what the screen showed, else ask (a folder, then the name)
     char dest_path[200] = ""; // empty: the picker opens where the last pick went
