@@ -14,6 +14,21 @@ no `.ue2` of this repository any more (the last was release 0.3.1).
 Please be aware *INSTALLING MULTICORE YOU ARE LEAVING THE WARRANTY SPACE OF COMMODORE & Gideon* !!! This is a choice you make.
 I will by no means be responsible for a bricked board! If you want to be safe, get a USB Blaster or FT232H device.
 
+# What this core is for, and what it is not
+
+**This bitstream does what we at TREX need: a C64 runtime for debugging and reverse engineering. That is its measure.**
+
+"101 % accuracy" is not a goal of this core. A test program, a demo or a chip corner case that behaves differently here than on
+a real C64 or on another core is no reason for us to change it, as long as our own work does not need it.
+
+If you need more than that, you have two good choices:
+
+- **Use the original**: Commodore's or Gideon Zweijtzer's bitstream and firmware.
+- **Take the sources and make your own core.** They are all here under open licences ([LICENSING.md](LICENSING.md)), and
+  [MultiCore](https://github.com/Jondalar/TRX64U-MultiCore) runs your core beside this one.
+
+The same goes for functions of Gideon's firmware that are missing here: [what TRX64U leaves out, and why](docs/gap-audit-gideon-app.md).
+
 # Reason for this Firmware
 
 It is built to serve as a hardware-based runtime for [C64RE](https://github.com/Jondalar/C64ReverseEngineeringMCP)
@@ -35,11 +50,11 @@ in C64 projects: the real machine, with the inside view a reverse engineer needs
 
 ## Compatibility
 
-Where TRX64 Ultimate aims for the behaviour of Gideon Zweijtzer's Ultimate firmware, measured on his core:
+Where TRX64 Ultimate follows the behaviour of Gideon Zweijtzer's Ultimate firmware, as far as our work needs it:
 
 - the C64 itself: CPU, VIC-II, CIAs, timing, PAL/NTSC, palettes, open bus;
-- the Ultimate functions: 1541 emulation and D64, CRT cartridges, REU up to 16 MB, UCI, USB, SD,
-  Ethernet (REST, FTP, telnet), the freeze menu on HDMI, audio and debug streams over UDP;
+- the Ultimate functions: one drive as a 1541, 1571 or 1581, CRT cartridges, REU up to 16 MB, UCI, USB, SD,
+  Ethernet, the freeze menu on HDMI, video and audio streams over UDP;
 - the keyboard, joysticks, the case and keyboard LEDs.
 
 Where it deliberately differs:
@@ -50,6 +65,7 @@ Where it deliberately differs:
 - **Lighting**: no LED strip or lighting effects (keyboard and case LEDs stay).
 - **Cartridge I/O**: no internal I/O devices (UCI, REU, Ultimate Audio) in `$DE00-$DFFF` while a
   cartridge is active.
+- **Network control**: C64RE's RPC on TCP 4312 instead of the Ultimate's REST routes.
 - **Gideon's unmodified application** does not run on this bitstream; it runs with its own app.
 
 ## More

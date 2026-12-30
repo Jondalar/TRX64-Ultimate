@@ -24,6 +24,8 @@ finish.
   What this core deliberately does differently is listed in the [README](README.md#compatibility) — no analog video, reDIP SID instead of UltiSID, no
   lighting, no internal I/O devices while a cartridge is active, and Gideon's unmodified application
   does not run on this bitstream. None of that is a defect.
+- **Accuracy for its own sake is not a goal** ([what this core is for](README.md#what-this-core-is-for-and-what-it-is-not)). We do not take reports
+  that a test program or a corner case differs from a real C64 when nothing we use the core for depends on it.
 - **The machine has to run MultiCore with the core `trx64u`.** We cannot look at a fault on the stock firmware,
   nor on the old stand-alone firmware (0.3.1 and before).
 
@@ -73,8 +75,8 @@ maintainer merges into `integration` and `main`. Open your pull request against 
 - **Closed does not mean refused.** A refusal says so in words, with the reason.
 - The specifications (`docs/specs`), the decisions (`docs/adr`) and the task list (`TODO.md`) are written by us, with the code they
   describe. Point the pull request at the spec it touches and describe the behaviour you want; we change the spec.
-- The history before release 0.2.0 is not here, because it carries ROMs. Gideon's application (the firmware's former submodule) is not
-  in the tree; the bench ROMs are fetched by the benches themselves (`roms/README.md`).
+- The history before release 0.2.0 is not here, because it carries ROMs. Gideon's application is not
+  in the tree and not built here; the bench ROMs are fetched by the benches themselves (`roms/README.md`).
 
 The rules for the patch itself:
 
