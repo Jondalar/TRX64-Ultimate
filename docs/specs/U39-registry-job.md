@@ -44,6 +44,8 @@ releases go into the registry. No pre-release stuff." The registry refuses pre-r
 
 ## 4. History
 
+- **2026-12-30:** the publish of v0.4.5 started run 52841799948 (success), the first with two files: registry PR #183 "trx64u 0.4.5 (v0.4.5)" names
+  `trx64u.cor` as `[t50]` and `trx64u_100T.cor` as `[t100]`.
 - **2026-12-22:** the publish of v0.4.4 started run 51023957230 (success), which opened registry PR #63 "trx64u 0.4.4 (v0.4.4)" for the
   release's `trx64u.cor`, SHA-256 80481432…, size 3974261; its checks passed and the registry merged it.
 - **2026-12-27:** the pin moved to `7f571837` (U54): the same workflow file, its tools know both FPGA parts and make one entry with a table per part from
