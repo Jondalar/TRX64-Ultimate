@@ -33,7 +33,7 @@ The run, in a work directory made for it (--work: a new or empty directory, else
    runtime server) are on free ports of 127.0.0.1.
  - It waits for READY. from the C64 the application started (wait_ready: ue2emu's C64 shows READY. before the core's start) and
    prints the screen with the times of the steps; exports the list (with the access key: the service asks for one when the core
-   folder exists, and a made-up one, KEY, lies in the emulated flash as the host keeps it); checks that none of the Ultimate's REST routes answers (issue #69, no_ultimate_rest); sends a JSON-RPC ping over WebSocket to TCP 4312 with that token (t=) and client=emu,
+   folder exists, and a made-up one, KEY, lies in the emulated flash as the host keeps it); checks that none of the Ultimate's REST routes answers (issue #69, no_ultimate_rest) and that GET / is the core's web page (U56, web_page); sends a JSON-RPC ping over WebSocket to TCP 4312 with that token (t=) and client=emu,
    prints the answer and checks its "device" and "limits" (U46 P2, u46_ping: the core's name and version are the .cor's, the firmware's
    the same as "build" says, the video's canvas the stream's frame); checks the handshake (U46 P1, u46_handshake: under the gate an upgrade without t= is refused with -32010 and one
    with a wrong t= with -32011, both close 1008 and hold nothing; with t= and client=emu the ping answers, and a second connection
@@ -614,6 +614,20 @@ def no_ultimate_rest(rest):
     if info.get("ultimate_rest") is not False:
         raise Failed("rest: /v1/info does not say ultimate_rest false: %s" % json.dumps(info)[:400])
     say("rest: %d routes of the Ultimate's REST API answer 404 No such route; /v1/info: ultimate_rest false" % len(ULTIMATE_REST))
+
+
+def web_page(rest):
+    """GET / is the running core's web page (the SDK's block web, U56), and /v1/ui/hello names this application and says it has a page: by that word the host's
+    page in a browser loads itself again when the board starts the core."""
+    status, body = rest._until("GET", "/")
+    if body[:2] == b"\x1f\x8b":
+        body = gzip.decompress(body)
+    if status != 200 or b"<html" not in body[:4000].lower():
+        raise Failed("web: GET /: want the page, got %s, %d bytes: %s" % (status, len(body), body[:200].decode("utf-8", "replace")))
+    hello = rest.get("/v1/ui/hello")
+    if hello.get("app") in (None, "host") or hello.get("page") is not True:
+        raise Failed("web: /v1/ui/hello does not offer the core's page: %s" % json.dumps(hello)[:400])
+    say("web: GET / is the core's page, %d bytes; /v1/ui/hello: %s" % (len(body), json.dumps(hello)))
 
 
 # ---- TCP 4312 -------------------------------------------------------------------------------------------------------------------------
@@ -2793,6 +2807,7 @@ def run(args, work, state):
     if not rest.token:
         raise Failed("the REST service asked for no token: the base does not gate, which the U46 handshake checks need")
     no_ultimate_rest(rest)
+    web_page(rest)
     answer = ping(mon_port, deadline, holder_target(rest.token))
     say("ping (TCP 4312 at 127.0.0.1:%d, t= and client=emu), %.1f s after ue2emu's start: %s" % (mon_port, time.time() - t0, answer))
     u46_ping(answer, man)

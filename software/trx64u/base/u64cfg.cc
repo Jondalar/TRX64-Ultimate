@@ -13,6 +13,7 @@
 #include "u64cfg.h"
 #include "trx64u_lib.h"
 #include "sid_decide.h"
+#include "sid_kick.h"
 #include "resid8_filter.h"
 #include <string.h>
 
@@ -738,7 +739,7 @@ static int detect_remakes(int s)
         sr_wr(s, 0x1e, (uint8_t)(224 + i));
         v[i] = sr_rd(s, 0x1d);
     }
-    sr_wr(s, 0x1f, 0xfd);
+    sr_wr(s, 0x1f, 0x00);                                             // U56: ends the pico's configuration mode, the Teensy version's times out; not $FD (sid_kick.h)
     static const uint8_t pico[] = { 0x53, 0x4b, 0x10, 0x09, 0x03, 0x0f };
     static const uint8_t teen[] = { 0x53, 0x49, 0x44, 0x4b, 0x09, 0x03, 0x0b };
     if (!memcmp(v, pico, sizeof(pico))) {
@@ -831,6 +832,19 @@ static void fsid_put(int s)
     g_fhave[s] = true;
 }
 
+// U56: RESET low for 4,000,000 clocks makes a SIDKick change its bus timing, 8,000,000 give it its factory settings, both kept in its flash (SKpico.c
+// MILLISECONDS_TO_TIMING_CHANGE, _FACTORY_RESET). Our holds have no upper limit (a cartridge or a REU image is read from the card meanwhile), so with a
+// SIDKick found the sockets are off for the hold: no socket on, no clock at them. A cartridge in the port keeps the clock running (slot_port.v any_act).
+static bool g_sock_hold;
+static SidKickDue g_kick_due;
+static bool kick_any(void);
+static void sock_enables(void)
+{
+    const bool off = g_sock_hold && kick_any();
+    HW_WR(c64_sid_sock_socket1_en, !off && V(K_S1_EN) ? 1 : 0);
+    HW_WR(c64_sid_sock_socket2_en, !off && V(K_S2_EN) ? 1 : 0);
+}
+
 // FW access_socket_pre/post (u64_config.cc:2915): the machine stops, the sockets are at the detection addresses, and afterwards the addresses are the settings' again
 static bool g_in_detect;                                          // the start: the machine is stopped and the sockets are at the detection addresses already
 static bool sock_run(int s, void (*fn)(int))
@@ -856,8 +870,7 @@ static bool sock_run(int s, void (*fn)(int))
     detect_addresses();
     fn(s);
     write_sid_addressing();
-    HW_WR(c64_sid_sock_socket1_en, V(K_S1_EN) ? 1 : 0);
-    HW_WR(c64_sid_sock_socket2_en, V(K_S2_EN) ? 1 : 0);
+    sock_enables();
     if (!was) {
         c64_stop(false);
     }
@@ -924,10 +937,12 @@ static const struct {
     { "SwinSID", 3, { "Fundamental Mode", "Pitch", "Audio In", 0, 0 } },
     { "ARMSID", 5, { "Fundamental Mode", "6581 Filter Strength", "6581 Lowest Filt Freq", "8580 Highest Filt Freq", "8580 Lowest Filt Freq" } },
     { "PDsid", 1, { "Emulation Mode", 0, 0, 0, 0 } },
-    { "SidKick", 1, { "Emulation Mode", 0, 0, 0, 0 } } };
+    { "SidKick", 1, { "Mode", 0, 0, 0, 0 } } };                         // U56: 0 as in the chip, else its mode + 1
 static int g_ckind[2] = { -1, -1 };
 static int g_clast[2][5];
 static bool g_chave[2];
+static bool g_kick_teensy[2];                                     // the SIDKick found is the Teensy version (type 10)
+static bool kick_any(void) { return g_ckind[0] == CK_KICK || g_ckind[1] == CK_KICK; }
 static char g_armver[2][12];
 static bool g_flash_save;                                         // a change the person made: the ARMSID's own flash takes it, not only its RAM
 
@@ -1024,17 +1039,17 @@ static void ck_put(int s)
         sr_wr(s, 31, CV(s, 0) ? 0x01 : 0x00); PEEK2();
         sr_wr(s, 29, 0); PEEK2();
         break;
-    case CK_KICK:                                                  // SidKickConfig::effectuate, sid_device_sidkick.cc:117
-        sr_wr(s, 0x1f, 0xFF);
-        sr_wr(s, 0x1e, 0x00);
-        sr_wr(s, 0x1d, (uint8_t)(CV(s, 0) & 3));
-        sr_wr(s, 0x1f, 0xFD);
-        wait_ms(5);
+    case CK_KICK:                                                  // U56: not as FW does (sid_device_sidkick.cc:117), which never applies the byte it stores
+        if (CV(s, 0) > 0) {
+            sid_kick_put(g_kick_teensy[s], (uint8_t)(CV(s, 0) - 1), [s](uint32_t r, uint8_t v) { sr_wr(s, r, v); },
+                         [s](uint32_t r) { return (uint8_t)sr_rd(s, r); }, [] { PEEK2(); }, [](uint32_t ms) { wait_ms(ms); });
+        }
         break;
     }
 }
 
-// what the chip is in, into the settings: ARMSID readParams (sid_device_armsid.cc:101), PDsid at_open_config (:89), SidKick at_open_config (:146)
+// what the chip is in, into the settings: ARMSID readParams (sid_device_armsid.cc:101), PDsid at_open_config (:89). Not the SIDKick (U56): its setting is the
+// person's, and byte 0 read back was no mode on the board (MultiCore, 2026-12-31).
 static void ck_read(int s)
 {
     switch (g_ckind[s]) {
@@ -1077,26 +1092,13 @@ static void ck_read(int s)
         ck_store(s, 0, sr_rd(s, 31) & 1);
         sr_wr(s, 29, 0);
         break;
-    case CK_KICK: {
-        sr_wr(s, 0x1f, 0xFF);
-        sr_wr(s, 0x1e, 0x00);
-        uint8_t first = 0;
-        for (int i = 0; i < 64; i++) {
-            uint8_t v = sr_rd(s, 0x1d);
-            first = i ? first : v;
-        }
-        sr_wr(s, 0x1f, 0xFD);
-        ck_store(s, 0, first & 3);
-        wait_ms(5);
-        break;
-    }
     }
 }
 
-// FW SidDeviceArmSid::at_open_config (:177): the page opens, the chip's own settings are read again (and PDsid, SidKick the same, :89, :146)
+// FW SidDeviceArmSid::at_open_config (:177): the page opens, the chip's own settings are read again (and PDsid the same, :89)
 static int ck_open(int s)
 {
-    if (!settings_ready() || g_ckind[s] < 0 || g_ckind[s] == CK_SWIN) {
+    if (!settings_ready() || g_ckind[s] < 0 || g_ckind[s] == CK_SWIN || g_ckind[s] == CK_KICK) {
         return OPE_OK;
     }
     if (!sock_run(s, ck_read)) {
@@ -1112,6 +1114,7 @@ int fx_arm_read2(CoreCtx *, const OpArgs &, OpOut &) { return ck_open(1); }
 static void ck_init(int s, int type)
 {
     g_ckind[s] = ck_of_type(type);
+    g_kick_teensy[s] = type == 10;
     g_chave[s] = false;
     g_armver[s][0] = 0;
     if (g_ckind[s] < 0) {
@@ -1119,7 +1122,7 @@ static void ck_init(int s, int type)
     }
     if (g_ckind[s] == CK_SWIN) {
         ck_put(s);
-    } else {
+    } else if (g_ckind[s] != CK_KICK) {                               // the SIDKick is written after the reset (u64cfg_kick_poll)
         ck_read(s);
     }
     ck_snapshot(s);
@@ -1137,6 +1140,10 @@ int fx_chip(CoreCtx *, const OpArgs &, OpOut &)
             same = same && g_clast[s][i] == CV(s, i);
         }
         if (same) {
+            continue;
+        }
+        if (g_ckind[s] == CK_KICK && CV(s, 0) == 0) {                 // "As in the chip": nothing is written, the next reset brings the mode of its flash back
+            ck_snapshot(s);
             continue;
         }
         g_flash_save = true;
@@ -1322,8 +1329,57 @@ static void write_sid_sockets(void)
             lib_logf("[u64cfg] SID socket %d: the board refused its settings (%d)", s + 1, rc);
         }
     }
-    HW_WR(c64_sid_sock_socket1_en, V(K_S1_EN) ? 1 : 0);
-    HW_WR(c64_sid_sock_socket2_en, V(K_S2_EN) ? 1 : 0);
+    sock_enables();
+    static int last = -1;                                             // a socket switched on gives its chip power: a SIDKick starts with the mode of its flash
+    const int en = (V(K_S1_EN) ? 1 : 0) | (V(K_S2_EN) ? 2 : 0);
+    if (en != last && kick_any()) {
+        g_kick_due.arm(now_ms(), 500);
+    }
+    last = en;
+}
+
+// The machine is about to be held in RESET (true), or its hold is over (false). On, a SIDKick's sockets go off, which stops their clock.
+void u64cfg_sock_hold(bool on)
+{
+    if (on == g_sock_hold) {
+        return;
+    }
+    g_sock_hold = on;
+    if (kick_any()) {
+        sock_enables();
+    }
+}
+
+// The release: the clock runs again for 20 ms with RESET still low, so that the chip sees its reset, and the mode follows (u64cfg_kick_poll).
+void u64cfg_sock_release(void)
+{
+    u64cfg_sock_hold(false);
+    if (kick_any()) {
+        wait_ms(20);
+        g_kick_due.arm(now_ms());
+    }
+}
+
+// c64.service, every 20 ms while the machine runs: a reset by any way is seen here too (the board's button holds it for 200 ms).
+void u64cfg_kick_poll(void)
+{
+    if (!kick_any() || !settings_ready()) {
+        return;
+    }
+    const bool in_reset = (CART_RD(clock_detect) & DRV_cart_regs_clock_detect_reset_seen_MASK) != 0;
+    if (!g_kick_due.poll(now_ms(), in_reset)) {
+        return;
+    }
+    bool ok = true;
+    for (int s = 0; s < 2; s++) {
+        if (g_ckind[s] == CK_KICK && CV(s, 0) > 0) {
+            ok = sock_run(s, ck_put) && ok;
+        }
+    }
+    g_kick_due.done(now_ms(), ok);
+    if (!ok && !g_kick_due.tries) {
+        lib_logf("[u64cfg] SIDKick: the machine did not stop, its mode was not written");
+    }
 }
 
 // The reSID8 filter (TREX/1541ultimate:software/io/c64/trx_io.cc trx_io_resid8, _filter, _bypass): the TOML A's block resid8, a core block (Alex's

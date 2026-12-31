@@ -325,6 +325,17 @@ Braucht den MultiCore-Host ab 0.4.0. Details: [U55](todo/U55.md).
 | U55-S3 | Im Browser `http://<board>/` oeffnen, PIN eingeben. | Menue, Laufwerke und Einstellungen des Cores. | Alex | 2 min |
 | U55-S4 | Update ueber einen Core mit trex_crt 1.1, dann F7. | trex_crt meldet Version 1.2. | Alex | 2 min |
 
+## 1m. U56: SIDKick und Webseite des Cores
+
+Braucht eine `.cor` mit U56, S1 bis S3 einen SIDKick im Sockel. Details: [U56](todo/U56.md).
+
+| ID | Was | Erwartet | Wer | Dauer |
+|---|---|---|---|---|
+| U56-S1 | Musik laufen lassen, im Menue "SID Socket n: SidKick", Emulation mode zwischen 6581 und 8580 wechseln. | Der Klang aendert sich. | Alex | 3 min |
+| U56-S2 | Mit 6581 Reset im Menue, dann Reset am Board, dann eine CRT starten; jedes Mal Musik anhoeren. | Klingt jedes Mal nach 6581. | Alex | 5 min |
+| U56-S3 | "As in the chip" waehlen, Reset. | Klingt wie vom Chip selbst eingestellt. | Alex | 2 min |
+| U56-S4 | Webseite des Hosts im Browser offen lassen, trx64u starten; danach zurueck in den Host. | Die Seite wechselt von selbst zum Core und wieder zurueck. | Alex | 2 min |
+
 ## 1j. U52: C64RE auf dem Board wie im Emulator
 
 Details: [U52](todo/U52.md).
