@@ -61,6 +61,12 @@ const char *state_sid_map1(CoreCtx *c);
 const char *state_sid_map2(CoreCtx *c);
 const char *state_sid_map3(CoreCtx *c);
 
+// U56: a SIDKick in a SID socket. _hold(true) before the machine is held in RESET, _hold(false) when a hold did not come about; _release in the release hook,
+// before RESET goes up; _poll from c64.service writes the chip's mode after a reset. A task that holds the core lock.
+void u64cfg_sock_hold(bool on);
+void u64cfg_sock_release(void);
+void u64cfg_kick_poll(void);
+
 // The mute of the SIDs and the speaker (U47, issue #58): silent while any holder holds it, the settings' gains once none does (u64cfg.cc). The freeze
 // holds it from the core hook freeze_start to menu_closed (lib_trx64u.cc), the ring's scrub through the operation u64.mute_sids (ring.cc scrub_hold).
 // u64cfg_mute_init makes the mutex that orders the holders (the init hook, c64core.cc). Any task.

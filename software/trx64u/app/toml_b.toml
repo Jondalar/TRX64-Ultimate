@@ -128,7 +128,7 @@ bind = "ftp_bind"
 [[library]]
 name = "trx64u"
 sources = ["lib_trx64u.cc", "trx64u_ops.cc", "u64cfg.cc", "c64core.cc", "c64_go.cc", "setting.cc"]
-headers = ["trx64u_lib.h", "trx64u_ops.h", "u64cfg.h", "c64core.h", "c64_go.h", "libc_extra.h", "resid8_filter.h", "sid_decide.h"]
+headers = ["trx64u_lib.h", "trx64u_ops.h", "u64cfg.h", "c64core.h", "c64_go.h", "libc_extra.h", "resid8_filter.h", "sid_decide.h", "sid_kick.h"]
 register = "trx64u_register"
 exports = [{ name = "corehooks", major = 1 }]
 needs = ["c64cart", "cbm1541", "uci", "tempdisk", "cbmprg", "ring"]

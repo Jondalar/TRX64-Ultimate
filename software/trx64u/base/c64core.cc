@@ -469,11 +469,12 @@ static void service_job(void)
     g_st.job = J_NONE;
 }
 
-// c64.service (desc.toml [core] service_op, every 20 ms while the machine runs): the source of the still's colours until the base takes it (u64cfg.h), the
-// program job, then the drive's write-back on the same task (T104.1 D15).
+// c64.service (desc.toml [core] service_op, every 20 ms while the machine runs): the source of the still's colours until the base takes it (u64cfg.h), a
+// SIDKick's mode after a reset, the program job, then the drive's write-back on the same task (T104.1 D15).
 int c64_service(CoreCtx *, const OpArgs &, OpOut &o)
 {
     u64cfg_still_palette();
+    u64cfg_kick_poll();
     service_job();
     const Cbm1541Api *d = X_GET(X_DRIVE, Cbm1541Api, service);
     o.more = d && d->service();
@@ -709,9 +710,11 @@ static int cart_run(const char *path, char *msg, int msglen)
         snprintf(msg, msglen, "No cartridge library: the cartridge cannot be started");
         return 1;
     }
+    u64cfg_sock_hold(true);                                            // the library holds the machine while it reads the image
     int rc = k->run(path, msg, msglen);
     g_cart_changes++;
     if (rc) {
+        u64cfg_sock_hold(false);                                       // refused before the hold: the machine runs on
         return 1;
     }
     forget_program();
@@ -832,6 +835,7 @@ int c64_hook_init(char *, int)
 {
     u64cfg_mute_init();
     u64cfg_power_on_keys();
+    u64cfg_sock_hold(true);
     c64_mode_reset(true);
     if (setting_ix("Resets when C64 resets", 1)) {
         const Cbm1541Api *d = X_GET(X_DRIVE, Cbm1541Api, reset);
@@ -850,6 +854,7 @@ int c64_hook_init(char *, int)
 // release: the application's reset let go; the only place its hold is taken away
 int c64_hook_release(char *, int)
 {
+    u64cfg_sock_release();
     c64_mode_reset(false);
     return 0;
 }

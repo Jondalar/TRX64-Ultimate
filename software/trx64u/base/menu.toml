@@ -1292,7 +1292,7 @@ arm_filt6 = ["Follin-", "Follin", "Follin+", "Galway-", "Galway", "Galway+", "Av
 arm_low6 = ["150", "215", "310"]
 arm_hi8 = ["12 kHz", "10 kHz", "8 kHz", "6 kHz", "5 kHz", "4 kHz", "3 kHz"]
 arm_low8 = ["  30", " ~45", " ~70", " 100", "~150", "~220", " 330"]
-kick_modes = ["6581", "8580", "8580 DigiBoost", "None"]
+kick_modes = ["As in the chip", "6581", "8580", "8580 DigiBoost"]     # U56: no "None", which the chip plays as an 8580
 onoff = ["Off", "On"]
 splash = ["Off", "On"]
 caps = ["470 pF", "22 nF"]
@@ -2035,17 +2035,9 @@ when = "live"
 apply = "u64.fx_chip"
 show_state = "u64.s1_pd"
 
-[[node]]
-anchor = "F5/audio/Socket_1_SidKick"
-kind = "state"
-state = "u64.s1_kick"
-label = "SidKick 1 chip"
-order = 10
-ui = { hide = "@u64.s1_kick", open = "u64.arm_read1" }   # never shown (hidden while the page itself shows): the page's open runs the chip read, as FW at_open_config
-
 [[core_setting]]
 group = "Socket_1_SidKick"
-key = "SidKick 1 Emulation Mode"
+key = "SidKick 1 Mode"
 label = "Emulation mode"
 list = "kick_modes"
 default = 0
@@ -2409,17 +2401,9 @@ when = "live"
 apply = "u64.fx_chip"
 show_state = "u64.s2_pd"
 
-[[node]]
-anchor = "F5/audio/Socket_2_SidKick"
-kind = "state"
-state = "u64.s2_kick"
-label = "SidKick 2 chip"
-order = 10
-ui = { hide = "@u64.s2_kick", open = "u64.arm_read2" }   # never shown (hidden while the page itself shows): the page's open runs the chip read, as FW at_open_config
-
 [[core_setting]]
 group = "Socket_2_SidKick"
-key = "SidKick 2 Emulation Mode"
+key = "SidKick 2 Mode"
 label = "Emulation mode"
 list = "kick_modes"
 default = 0
