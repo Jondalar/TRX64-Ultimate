@@ -107,6 +107,8 @@ and steps; its D2: "this pipeline setup can then basically also be 'copied' by t
   `ring.u2a` (`ring/twfont.py` from `designs/c64_basic/mem/ovl_font8.mem`, the font of Gideon's character generator, GPL-3) holds 64 bytes
   equal to `characters.901225-01.bin`. `tools/check_public_tree.py` `COR_ALLOWED` lets a window (never the whole file) of that ROM through in a
   file named `trx64u.cor` only; every other ROM and every other file still fails. As MultiCore's T239.1 D44 for `trx64g.cor`.
+  **2026-12-30 (Alex): `trx64u_100T.cor` too.** Both files hold the same application, byte for byte. Measured in 0.4.5: not 64 but 678 of the
+  ROM's 4096 bytes, in three runs (245, 224 and 209 bytes).
 - **D24 (Alex, 2026-11-25): F runs now, beside MultiCore's T239.3.** "T239.3 läuft bei Multicore parallel .. wenn wir das hier gewuppt
   bekommen super. Also mach mal einen Testlauf ob das überhaupt geht". D19 is lifted for F. Alex made the Hetzner project, its token and
   the GitHub token (7 days, until 2026-12-02), both as repository secrets; F-a ran green (§6 "F-a, the run").

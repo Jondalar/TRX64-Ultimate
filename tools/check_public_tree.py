@@ -445,9 +445,9 @@ def members(path):
         yield path, open(path, "rb").read()
 
 
-# Which .cor may hold windows (never the whole file) of which private file: the character ROM in trx64u.cor (U20 D23, Alex 2026-11-25: the Timewarp
-# bar's font in ring.u2a, ring/twfont.py from Gideon's character generator, holds 64 bytes equal to it), as MultiCore's T239.1 D44 for trx64g.cor.
-COR_ALLOWED = (("characters.901225-01.bin", ("trx64u.cor",)),)
+# Which .cor may hold windows (never the whole file) of which private file: the character ROM in trx64u.cor (U20 D23, Alex 2026-11-25) and in
+# trx64u_100T.cor (Alex 2026-12-30), which hold the same application: a font in it has 678 bytes in three runs equal to that ROM.
+COR_ALLOWED = (("characters.901225-01.bin", ("trx64u.cor", "trx64u_100T.cor")),)
 
 
 def cor_allowed(path, hit):
@@ -587,6 +587,11 @@ def selftest():
         open(fp, "wb").write(part)
         want("COR_ALLOWED: a character ROM window in trx64u.cor passes", check_files([fp], files, cwins) == [])
         want("COR_ALLOWED: another ROM's window in trx64u.cor is red", check_files([fp], files, wins) != [])
+        fh = os.path.join(td, "trx64u_100T.cor"); open(fh, "wb").write(part)
+        want("COR_ALLOWED: a character ROM window in trx64u_100T.cor passes", check_files([fh], files, cwins) == [])
+        want("COR_ALLOWED: another ROM's window in trx64u_100T.cor is red", check_files([fh], files, wins) != [])
+        open(fh, "wb").write(rom)
+        want("a whole private file in trx64u_100T.cor", check_files([fh], files, cwins) != [])
         fg = os.path.join(td, "trx64g.cor"); open(fg, "wb").write(part)
         want("COR_ALLOWED: a character ROM window in another .cor is red", check_files([fg], files, cwins) != [])
     with tempfile.TemporaryDirectory() as td:        # gen-private from a folder of pinned files, against a scratch tree
