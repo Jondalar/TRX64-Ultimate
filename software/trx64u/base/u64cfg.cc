@@ -739,7 +739,7 @@ static int detect_remakes(int s)
         sr_wr(s, 0x1e, (uint8_t)(224 + i));
         v[i] = sr_rd(s, 0x1d);
     }
-    sr_wr(s, 0x1f, 0xfd);
+    sr_wr(s, 0x1f, 0x00);                                             // U56: ends the pico's configuration mode, the Teensy version's times out; not $FD (sid_kick.h)
     static const uint8_t pico[] = { 0x53, 0x4b, 0x10, 0x09, 0x03, 0x0f };
     static const uint8_t teen[] = { 0x53, 0x49, 0x44, 0x4b, 0x09, 0x03, 0x0b };
     if (!memcmp(v, pico, sizeof(pico))) {
@@ -941,6 +941,7 @@ static const struct {
 static int g_ckind[2] = { -1, -1 };
 static int g_clast[2][5];
 static bool g_chave[2];
+static bool g_kick_teensy[2];                                     // the SIDKick found is the Teensy version (type 10)
 static bool kick_any(void) { return g_ckind[0] == CK_KICK || g_ckind[1] == CK_KICK; }
 static char g_armver[2][12];
 static bool g_flash_save;                                         // a change the person made: the ARMSID's own flash takes it, not only its RAM
@@ -1040,7 +1041,8 @@ static void ck_put(int s)
         break;
     case CK_KICK:                                                  // U56: not as FW does (sid_device_sidkick.cc:117), which never applies the byte it stores
         if (CV(s, 0) > 0) {
-            sid_kick_put((uint8_t)(CV(s, 0) - 1), [s](uint32_t r, uint8_t v) { sr_wr(s, r, v); }, [] { PEEK2(); }, [](uint32_t ms) { wait_ms(ms); });
+            sid_kick_put(g_kick_teensy[s], (uint8_t)(CV(s, 0) - 1), [s](uint32_t r, uint8_t v) { sr_wr(s, r, v); },
+                         [s](uint32_t r) { return (uint8_t)sr_rd(s, r); }, [] { PEEK2(); }, [](uint32_t ms) { wait_ms(ms); });
         }
         break;
     }
@@ -1112,6 +1114,7 @@ int fx_arm_read2(CoreCtx *, const OpArgs &, OpOut &) { return ck_open(1); }
 static void ck_init(int s, int type)
 {
     g_ckind[s] = ck_of_type(type);
+    g_kick_teensy[s] = type == 10;
     g_chave[s] = false;
     g_armver[s][0] = 0;
     if (g_ckind[s] < 0) {

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// U56: base/sid_kick.h against a model of the SIDKick pico (github.com/frntc/SIDKick-pico, Source/SKpico.c): what the mode's bytes do to the chip, and when
-// they are due after a reset. The model is written from the chip's source; no chip was measured for it.
+// U56: base/sid_kick.h against a model of the two SIDKicks (github.com/frntc/SIDKick-pico, Source/SKpico.c; github.com/frntc/SIDKick,
+// Source/SIDKick/SIDKick.ino, the Teensy version): what the mode's bytes do to the chip, and when they are due after a reset. The model is written from
+// the chips' sources; no chip was measured for it.
 #include "../../base/sid_kick.h"
 #include <stdio.h>
 
@@ -8,65 +9,76 @@ static int g_fail;
 #define CHECK(x) do { if (!(x)) { printf("FAIL line %d: %s\n", __LINE__, #x); g_fail++; } } while (0)
 
 struct Chip {
-    uint8_t flash0 = 1, ram0 = 1, plays = 1;     // configuration byte 0 in flash and in RAM, and what the SID emulation runs with
-    bool cfg = false, flashed = false, restarted = false;
+    bool teensy;
+    uint8_t flash[704] = {}, ram[704] = {};      // the Teensy version: ten profiles of 64 bytes, then the number of the active one; the pico: one of 64
+    int plays;                                   // what the SID emulation runs with
+    bool cfg = false, flashed = false, write_only = false;
     int ix = 0;
-    void reset() { ram0 = plays = flash0; cfg = false; }
+    Chip(bool t, uint8_t mode, int profile) : teensy(t), plays(mode)
+    {
+        flash[profile * 64] = mode;
+        if (teensy) {
+            flash[640] = (uint8_t)profile;
+        }
+        load();
+    }
+    void load() { for (int i = 0; i < 704; i++) ram[i] = flash[i]; }
+    int active() const { return teensy ? ram[640] * 64 : 0; }
+    uint8_t &at(int i) { return ram[teensy ? i : i & 63]; }
+    void restart() { load(); plays = ram[active()]; cfg = write_only = false; }
     void wr(uint32_t r, uint8_t v)
     {
-        if (!cfg) {
-            cfg = r == 0x1F && v == 0xFF;
+        if (write_only) {
             return;
         }
-        if (r == 0x1E) {
+        if (r == 0x1F) {
+            cfg = v == 0xFF || (cfg && teensy);
+            write_only = teensy && v == 0xFD;
+        } else if (cfg && r == 0x1E) {
             ix = v * 64;
-        } else if (r == 0x1D && v == 0xFF) {
-            flash0 = plays = ram0;
-            flashed = true;
-        } else if (r == 0x1D && v == 0xFE) {
-            plays = ram0;
-        } else if (r == 0x1D && v == 0xFB) {
-            restarted = true;
-        } else if (r == 0x1D && v < 0xFA) {
-            if (ix++ == 0) {
-                ram0 = v;
-            }
-        } else if (r == 0x1F && v == 0xFD) {
+        } else if (cfg && r == 0x1D && v >= 0xFE) {
+            plays = ram[active()];
+            flashed = flashed || v == 0xFF;
             cfg = false;
+        } else if (cfg && r == 0x1D) {
+            at(ix++) = v;
         }
     }
+    uint8_t rd(uint32_t r) { return cfg && !write_only && r == 0x1D ? at(ix++) : 0; }
 };
 
 static void put(Chip &c, uint8_t mode, uint32_t *waited)
 {
-    sid_kick_put(mode, [&](uint32_t r, uint8_t v) { c.wr(r, v); }, [] {}, [&](uint32_t ms) { *waited += ms; });
+    sid_kick_put(c.teensy, mode, [&](uint32_t r, uint8_t v) { c.wr(r, v); }, [&](uint32_t r) { return c.rd(r); }, [] {}, [&](uint32_t ms) { *waited += ms; });
 }
 
 int main()
 {
-    for (uint8_t m = 0; m < 3; m++) {
-        Chip c;
-        c.flash0 = c.ram0 = c.plays = (uint8_t)((m + 1) % 3);
-        const uint8_t flash = c.flash0;
-        uint32_t ms = 0;
-        put(c, m, &ms);
-        CHECK(c.plays == m && !c.cfg && !c.flashed && !c.restarted && c.flash0 == flash && ms >= 20);
-        c.reset();
-        CHECK(c.plays == flash);                 // the reset brings the flash's mode back: hence the write after each one
-        put(c, m, &ms);
-        CHECK(c.plays == m);
-    }
-    {                                            // the bytes before U56: stored, never applied
-        Chip c;
-        c.wr(0x1F, 0xFF); c.wr(0x1E, 0); c.wr(0x1D, 0); c.wr(0x1F, 0xFD);
-        CHECK(c.ram0 == 0 && c.plays == 1);
-    }
-    {
-        Chip c;
+    static const struct { bool teensy; int profile; } chips[] = { { false, 0 }, { true, 0 }, { true, 4 } };
+    for (const auto &k : chips) {
+        for (uint8_t m = 0; m < 3; m++) {
+            const uint8_t flash = (uint8_t)((m + 1) % 3);
+            Chip c(k.teensy, flash, k.profile);
+            uint32_t ms = 0;
+            put(c, m, &ms);
+            CHECK(c.plays == m && !c.cfg && !c.flashed && !c.write_only && ms >= 20);
+            CHECK(k.profile == 0 || c.ram[0] == 0);          // only the active profile
+            put(c, flash, &ms);                              // a second change without a reset
+            CHECK(c.plays == flash);
+            c.restart();
+            put(c, m, &ms);
+            CHECK(c.plays == m);
+        }
+        Chip c(k.teensy, 1, k.profile);
         uint32_t ms = 0;
         put(c, 3, &ms);
         put(c, 0xFF, &ms);
         CHECK(c.plays == 1 && !c.cfg && !c.flashed && ms == 0);
+    }
+    {                                            // the bytes before U56: stored, never applied
+        Chip c(false, 1, 0);
+        c.wr(0x1F, 0xFF); c.wr(0x1E, 0); c.wr(0x1D, 0); c.wr(0x1F, 0xFD);
+        CHECK(c.ram[0] == 0 && c.plays == 1);
     }
     {
         SidKickDue d;
